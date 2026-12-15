@@ -3,6 +3,7 @@ import {
   ListBullets, PlusCircle, ShieldCheck, TreeStructure, Users, type Icon,
 } from "@phosphor-icons/react";
 import type { Role } from "./api";
+import { roleIs } from "../components/data";
 
 export type NavItem = { label: string; to: string; icon: Icon };
 export type SettingsItem = NavItem & { roles: Role[]; soon?: boolean };
@@ -23,7 +24,7 @@ export const SETTINGS: SettingsItem[] = [
   { label: "TR-069", to: "/settings/tr069", icon: Broadcast, roles: MANAGERS },
 ];
 
-export const settingsFor = (role: Role) => SETTINGS.filter((s) => s.roles.includes(role));
+export const settingsFor = (role: Role) => SETTINGS.filter((s) => s.roles.some((r) => roleIs(role, r)));
 
 export const HEADER: NavItem[] = [
   { label: "Dashboard", to: "/", icon: House },

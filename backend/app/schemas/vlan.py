@@ -11,6 +11,7 @@ from pydantic import Field, field_validator, model_validator
 
 from app.core.exceptions import short_repr
 from app.schemas.base import IdInt, PatchModel, RequestModel, StrictInt
+from app.schemas.master_data import clean_optional_text
 
 
 def _no_control_chars(value):
@@ -55,7 +56,12 @@ class VlanCreate(RequestModel):
     @field_validator("description", mode="after")
     @classmethod
     def _cli_safe_text(cls, v):
-        return _no_control_chars(v)
+        # Kanonis seperti teks opsional master lain (putaran
+        # 359): spasi tepi dibuang, kosong menjadi None.
+        # Description spasi saja sebelumnya truthy sehingga
+        # cadangan nama VLAN pada push_create tidak pernah
+        # dipakai dan perintah description kosong terkirim.
+        return clean_optional_text(v)
 
     @model_validator(mode="after")
     def _tag_pair(self):
@@ -103,7 +109,12 @@ class VlanUpdate(PatchModel):
     @field_validator("description", mode="after")
     @classmethod
     def _cli_safe_text(cls, v):
-        return _no_control_chars(v)
+        # Kanonis seperti teks opsional master lain (putaran
+        # 359): spasi tepi dibuang, kosong menjadi None.
+        # Description spasi saja sebelumnya truthy sehingga
+        # cadangan nama VLAN pada push_create tidak pernah
+        # dipakai dan perintah description kosong terkirim.
+        return clean_optional_text(v)
 
 
 class VlanPorts(RequestModel):

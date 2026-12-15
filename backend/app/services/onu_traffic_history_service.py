@@ -24,7 +24,7 @@ from types import SimpleNamespace
 
 logger = logging.getLogger(__name__)
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.payload_int import safe_float
@@ -36,6 +36,7 @@ from app.drivers.zte_c320 import (
     OID_ONU_SERIAL,
     _oid_suffix_ints,
     _serial_by_position,
+    _snmp_int,
     _valid_position,
     decode_optical_ifindex,
 )
@@ -94,6 +95,55 @@ def max_delta_s_for(interval_minutes: int) -> float:
     return max(1, int(interval_minutes)) * 60 * 4
 
 
+# Interval sampler efektif proses worker ini (putaran 305 C3):
+# jadwal sampler dipasang sekali dari pengaturan boot sampai
+# worker restart, tetapi batas delta sampler membaca
+# pengaturan segar tiap siklus. Operator menurunkan interval
+# 60 ke 1 menit membuat jendela _previous menyusut menjadi
+# 240 detik selagi scheduler tetap menyampel tiap 60 menit:
+# sampel sebelumnya tidak pernah ditemukan dan bps null pada
+# semua sampel sampai restart. Satu potret boot untuk kedua
+# pembaca; restart worker adalah titik berlakunya interval
+# baru untuk jadwal dan delta sekaligus.
+_boot_interval_minutes: int | None = None
+
+
+def set_boot_traffic_interval(adv: dict) -> int:
+    """Pasang interval boot dari pengaturan yang sama dengan
+    jadwal sampler; dipanggil start_scheduler."""
+    global _boot_interval_minutes
+    _boot_interval_minutes = traffic_interval_minutes(adv)
+    return _boot_interval_minutes
+
+
+def effective_traffic_interval_minutes(adv: dict) -> int:
+    """Interval yang benar-benar menjadwalkan sampler proses
+    ini: potret boot bila sudah dipasang, parse segar hanya
+    sebagai cadangan jalur tanpa scheduler (tes/panggilan
+    langsung)."""
+    if _boot_interval_minutes is not None:
+        return _boot_interval_minutes
+    return traffic_interval_minutes(adv)
+
+
+async def _sample_max_delta_s(db: AsyncSession) -> int:
+    """Batas jeda delta sampler siklus ini.
+
+    Potret boot selalu menang atas pengaturan segar
+    (effective_traffic_interval_minutes), dan worker selalu
+    memasangnya lewat start_scheduler: membaca
+    get_advanced_settings dari DB pada tiap siklus per OLT
+    hanya membuang satu statement scalar yang hasilnya
+    dibuang (putaran 318 E). Pengaturan hanya dibaca pada
+    jalur cadangan tanpa potret boot."""
+    if _boot_interval_minutes is not None:
+        return max_delta_s_for(_boot_interval_minutes)
+    from app.services.olt_service import get_advanced_settings
+
+    adv = await get_advanced_settings(db)
+    return max_delta_s_for(effective_traffic_interval_minutes(adv))
+
+
 def traffic_interval_minutes(adv: dict) -> int:
     """Interval sampler traffic dari pengaturan lanjutan, satu definisi
     untuk scheduler dan perhitungan delta sampler.
@@ -114,10 +164,12 @@ def traffic_interval_minutes(adv: dict) -> int:
     elif isinstance(raw, float) and raw.is_integer():
         value = int(raw)
     elif isinstance(raw, str):
-        try:
-            value = int(raw.strip())
-        except ValueError:
-            value = None
+        # strict_int, bukan int() mentah (putaran 305 C7,
+        # pola 272 C2): int() menerima "1_0" dan digit
+        # Unicode sebagai interval sah diam-diam.
+        from app.core.payload_int import strict_int
+
+        value = strict_int(raw.strip())
     if value is None:
         logger.warning(
             "pengaturan traffic_sample_minutes tidak sah (%r); "
@@ -182,9 +234,16 @@ async def _walk_table(snmp: SnmpTransport, base_oid: str) -> dict[tuple[int, int
         slot, port = decode_optical_ifindex(suffix[0])
         if not _valid_position(slot, port, suffix[1]):
             continue  # posisi mustahil hasil decode: bukan sampel ONU mana pun
-        try:
-            octets = int(str(value))
-        except (TypeError, ValueError):
+        # Parse counter memakai disiplin _snmp_int driver, sama
+        # dengan jalur LIVE (putaran 301 D7): int(str(value))
+        # menerima "1_000", "+7", digit Unicode, dan OctetString
+        # berteks digit dari agen rusak sebagai counter karangan,
+        # lalu nilai itu tertulis ke histori dan bps dihitung
+        # darinya. Sampler terlewat dari perbaikan 301 itu
+        # (putaran 314 D314-1). Nilai bukan angka dilewati,
+        # bukan menggagalkan seluruh OLT (kontrak fungsi ini).
+        octets = _snmp_int(value)
+        if octets is None:
             continue
         bits = counter_bits(value)
         if not 0 <= octets < (1 << bits):
@@ -276,8 +335,14 @@ async def _previous(db: AsyncSession, onu_ids: list[int], *,
         if until is not None:
             probe_stmt = probe_stmt.where(
                 OnuTrafficHistory.sampled_at < until)
+        # Tiebreaker id (putaran 288): dua sampel satu ONU bisa
+        # berbagi sampled_at (siklus sampler bertumpuk, diakui
+        # _points_by_onu), dan tanpa penentu seri baseline delta
+        # bisa memilih baris yang salah. Baris ber-id terbesar
+        # adalah tulisan terakhir pada cap yang sama.
         probe = (probe_stmt
-                 .order_by(OnuTrafficHistory.sampled_at.desc())
+                 .order_by(OnuTrafficHistory.sampled_at.desc(),
+                           OnuTrafficHistory.id.desc())
                  .limit(1).lateral("prev_probe"))
         stmt = (select(probe.c.onu_id, probe.c.sampled_at,
                        probe.c.in_octets, probe.c.out_octets,
@@ -289,7 +354,8 @@ async def _previous(db: AsyncSession, onu_ids: list[int], *,
         select(*cols)
         .where(id_in(db, OnuTrafficHistory.onu_id, onu_ids, "prev_onu_ids"),
                OnuTrafficHistory.sampled_at >= since)
-        .order_by(OnuTrafficHistory.onu_id, OnuTrafficHistory.sampled_at.desc())
+        .order_by(OnuTrafficHistory.onu_id, OnuTrafficHistory.sampled_at.desc(),
+                  OnuTrafficHistory.id.desc())
         .distinct(OnuTrafficHistory.onu_id)
     )
     if until is not None:
@@ -299,7 +365,6 @@ async def _previous(db: AsyncSession, onu_ids: list[int], *,
 
 async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
     """Satu siklus sampler untuk satu OLT. Dipanggil handler job `sample_onu_traffic`."""
-    now = datetime.now(UTC)
     snmp = SnmpTransport(str(olt.host), decrypt_credential(olt.snmp_community_enc, "Komunitas SNMP OLT"), olt.snmp_port, olt.snmp_version)
     # Walk sejajar (putaran 21, pola sama dengan LIVE): engine SNMP
     # dibuat per walk, jadi latensi siklus menjadi walk terlama
@@ -313,6 +378,14 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
         _walk_table(snmp, OID_OLT_TX_OCTETS),   # OLT kirim -> ONU = download
         snmp.bulkwalk(OID_ONU_SERIAL),
     )
+    # Cap waktu diambil SESUDAH counter terbaca (putaran 314
+    # D314-2, pola jalur LIVE putaran 21): cap sebelum walk
+    # membuat sampled_at mengaku counter dibaca lebih awal
+    # dari kenyataannya dan latensi walk (0,7-0,9 detik
+    # terukur, bisa sampai batas walk pada agen lambat) ikut
+    # terhitung ke jeda delta antar siklus, sehingga bps
+    # bergeser mengikuti latensi yang berubah-ubah.
+    now = datetime.now(UTC)
     serials = _serial_by_position(serial_rows)
 
     # Hanya id/onu_index/serial yang dibaca siklus ini: entitas Onu
@@ -331,10 +404,7 @@ async def sample_olt(db: AsyncSession, olt: Olt) -> dict:
     # Batas jeda mengikuti interval yang dikonfigurasi operator, dibaca dari
     # pengaturan yang sama dengan jadwal sampler (schedules.py). Dibaca
     # sebelum _previous: jendela since-nya adalah max_delta yang sama.
-    from app.services.olt_service import get_advanced_settings
-
-    adv = await get_advanced_settings(db)
-    max_delta = max_delta_s_for(traffic_interval_minutes(adv))
+    max_delta = await _sample_max_delta_s(db)
     previous = await _previous(
         db, [onu.id for onu in onus.values()],
         since=now - timedelta(seconds=max_delta), until=now)
@@ -458,10 +528,22 @@ async def _points_raw_bucketed(db: AsyncSession, onu_ids: list[int],
     # (onu_id, sampled_at) dan titiknya diurutkan di Python per
     # ONU: terukur produksi 2026-12-07, 30d/2h 186,2 -> 69,4 ms
     # dan 7d/30m 34,1 -> 25,8 ms, baris hasil identik (EXCEPT 0).
+    # Plausibilitas per baris sebelum dirata-rata (putaran 288):
+    # avg mentah atas campuran satu baris warisan 50 Gbps dan
+    # sebelas sampel sah 10 Mbps menjawab sekitar 4 Gbps, dan
+    # _safe_bps sesudah agregasi tidak menangkapnya karena hasil
+    # campuran itu di bawah batas. Baris tak plausibel menjadi
+    # NULL sebelum avg, cermin _value_exprs Graph Data.
+    _in_ok = case(((OnuTrafficHistory.in_bps >= 0)
+                     & (OnuTrafficHistory.in_bps <= MAX_PLAUSIBLE_BPS),
+                    OnuTrafficHistory.in_bps))
+    _out_ok = case(((OnuTrafficHistory.out_bps >= 0)
+                      & (OnuTrafficHistory.out_bps <= MAX_PLAUSIBLE_BPS),
+                     OnuTrafficHistory.out_bps))
     stmt = (
         select(OnuTrafficHistory.onu_id, bin_.label("bucket"),
-               func.avg(OnuTrafficHistory.in_bps),
-               func.avg(OnuTrafficHistory.out_bps))
+               func.avg(_in_ok),
+               func.avg(_out_ok))
         .where(OnuTrafficHistory.onu_id.in_(onu_ids),
                OnuTrafficHistory.sampled_at >= since)
         .group_by(OnuTrafficHistory.onu_id, bin_)
@@ -531,7 +613,8 @@ async def _points_via_rollup(db: AsyncSession, onu_ids: list[int],
     # ikut rollup karena tidak ada sampel sesudah end.
     rollup_end = hi if hi < end else gd._ceil_bucket(end)
     parts = [gd._rollup_inner_stmt(db, "traffic", since, rollup_end,
-                                   onu_ids, bucket_min)]
+                                   onu_ids, bucket_min,
+                                   exclude_onu_ids=uncovered)]
     if ceil_start > since:
         parts.append(gd._raw_inner_stmt(db, "traffic", since, ceil_start,
                                         onu_ids, bucket_min))
@@ -606,8 +689,13 @@ async def _points_by_onu(db: AsyncSession, onu_ids: list[int],
                       OnuTrafficHistory.id)
         )
         for onu_id, at, in_bps, out_bps in await db.execute(stmt):
+            # Titik mentah melewati _safe_bps yang sama dengan
+            # jalur berbucket (putaran 288): baris warisan di atas
+            # batas plausibel tampil sebagai celah, bukan lonjakan
+            # mentah apa adanya.
             points.setdefault(onu_id, []).append(
-                OnuTrafficPoint(sampled_at=at, in_bps=in_bps, out_bps=out_bps))
+                OnuTrafficPoint(sampled_at=at, in_bps=_safe_bps(in_bps),
+                                out_bps=_safe_bps(out_bps)))
         return points
     bucket_min = int(bucket.total_seconds() // 60)
     bucketed: dict[int, list[OnuTrafficPoint]] | None = None

@@ -3,8 +3,8 @@ import { ListBullets } from "@phosphor-icons/react";
 import { useQuery } from "@tanstack/react-query";
 import { useState } from "react";
 import { Link } from "react-router";
-import { MetaItem, MobileCard, TableCard, dashSr, headLink, onuCardNameLink, onuRowLink, orDashSr, tableScrollLg, tblFixed, blockBreak, cellSubMono, mutedTextXs, strongBreak, strongInk, unitMuted } from "../crud";
-import { NoticeBanner, PairedTime, StaleBanner, UptimeValue, fmt1, nf, onuDisplayName, onuStatusKey, pluralUnit, ponLabel, vendorLabel } from "../data";
+import { MetaItem, MobileCard, TableCard, dashSr, headLink, onuCardNameLink, onuRowLink, orDashSr, retryRestoringFocus, tableScrollLg, tblFixed, blockBreak, cellSubMono, mutedTextXs, strongBreak, strongInk, unitMuted } from "../crud";
+import { NoticeBanner, PairedTime, StaleBanner, UptimeValue, fmt1, nf, onuDisplayName, onuPickLabel, oltLastErrorTone, oltNameOf, oltTotalCapacity, onuStatusKey, pluralUnit, ponLabel, vendorLabel, healthLatestAt, oltStatusIs } from "../data";
 import { OpticalBadge } from "../ui/OpticalBadge";
 /* Satu kapsul status ui untuk status OLT dan ONU di tab ini
    (putaran 138): alias OnuStatusBadge lama hanya ada karena status
@@ -25,6 +25,10 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
   const q = useQuery({
     queryKey: ["onus", { olt_id: oltId, preview: true }],
     queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId, page: 1, size: 10 })}`),
+    /* Pratinjau menyegar semenit seirama tab Daftar ONU
+       (putaran 299): status dan Rx pratinjau lama membeku
+       sejak tab dibuka. */
+    refetchInterval: 60_000,
   });
   const rows = { ...q, data: q.data?.items };
   const total = q.data?.total ?? 0;
@@ -42,7 +46,12 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
           <button type="button" onClick={onOpenAll} className={headLink}>
             {/* Total hanya disebut sesudah data tiba: selama memuat angka
                 0 akan terbaca sebagai OLT tanpa ONU. */}
-            {q.data ? <>View all <span className="font-mono-num">{nf.format(total)}</span> {pluralUnit("ONU", total)}</> : "View all ONUs"}
+            {/* Satu span membungkus seluruh label (putaran 291):
+                headLink adalah inline-flex, jadi teks, angka,
+                dan satuan sebagai anak flex terpisah kehilangan
+                spasi tepinya dan tampil tergabung
+                ("View all264ONUs" di tangkapan mobile). */}
+            {q.data ? <span>View all <span className="font-mono-num">{nf.format(total)}</span> {pluralUnit("ONU", total)}</span> : "View all ONUs"}
           </button>
         )}
       </div>
@@ -71,7 +80,12 @@ function OnuPreview({ oltId, onOpenAll }: { oltId: number; onOpenAll: () => void
                 kartu Daftar ONU di halaman yang sama dan kartu mobile
                 Configured (putaran 108/109): font-medium lama membuat
                 nama pratinjau lebih lemah dari sel utama tabelnya. */}
-            <Link to={`/onu/${o.id}`} className={onuCardNameLink}>
+            {/* Tautan nama berkualifikasi serial seperti kartu
+                Daftar ONU (putaran 329): serial di subbaris
+                bawahnya bukan bagian nama tautan, jadi nama
+                senama tidak terbedakan bagi pembaca layar
+                (putaran 330). */}
+            <Link to={`/onu/${o.id}`} aria-label={`${onuPickLabel(o)}: ONU details`} className={onuCardNameLink}>
               <span className={blockBreak}>{onuDisplayName(o)}</span>
             </Link>
             {/* Subbaris seri mt-0.5 setoken subbaris seri kartu
@@ -132,6 +146,11 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
     queryKey: ["olt-settings", oltId],
     queryFn: () => api<OltSettings>(`/api/olts/${oltId}/settings`),
     enabled: isManager,
+    /* Tabel pengaturan menyegar semenit (putaran 299):
+       modal Edit settings menyegar kunci yang sama 15
+       detik selagi terbuka, tetapi tabel di belakangnya
+       lama membeku sesudah modal ditutup. */
+    refetchInterval: 60_000,
   });
   /* Baris Save configuration membaca pengaturan lanjutan
      nyata: teks statis lama mengklaim simpan otomatis tiap
@@ -141,11 +160,10 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
     queryKey: ["advanced-settings"],
     queryFn: () => api<AdvancedSettings>("/api/olts/settings/advanced"),
     enabled: isManager,
+    refetchInterval: 60_000,
   });
   const extra = settingsQ.data;
-  const totalCapacity = d.pon_ports.length > 0
-    ? d.pon_ports.reduce((sum, p) => sum + p.capacity, 0)
-    : d.pon_port_count * d.max_onu_per_port;
+  const totalCapacity = oltTotalCapacity(d);
   const autoSaveValue = advancedQ.data
     ? advancedQ.data.auto_save_config_enabled
       ? `Every ${nf.format(advancedQ.data.auto_save_config_minutes)} ${pluralUnit("minute", advancedQ.data.auto_save_config_minutes)} automatically, or on demand`
@@ -184,8 +202,13 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
     ["CLI Password", "Stored encrypted", false],
     ["SNMP Port", String(d.snmp_port), true],
     ["SNMP Community", "Stored encrypted", false],
-    ["System name (sysName)", d.sys_name ?? "—", true, "not read from the device yet"],
-    ["System location (sysLocation)", d.sys_location ?? "—", false, "not read from the device yet"],
+    /* Nilai spasi-saja dari device/settings adalah belum ada
+       nilai, sama seperti penilaian orDashSr di Informasi OLT
+       di atas: gerbang ?? lama meloloskannya sebagai sel
+       kosong polos tanpa strip dan tanpa salinan sr-only
+       sebab kosongnya (putaran 627). */
+    ["System name (sysName)", d.sys_name?.trim() ? d.sys_name : "—", true, "not read from the device yet"],
+    ["System location (sysLocation)", d.sys_location?.trim() ? d.sys_location : "—", false, "not read from the device yet"],
     /* Kapasitas adalah jumlah kapasitas per-PON (override
        per port ikut dihitung), bukan perkalian jumlah port
        dengan default yang mengabaikan override (putaran 273). */
@@ -197,10 +220,10 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
       ["Signal warning threshold", `${fmt1(extra.signal_warn_dbm)} dBm`, true],
       ["Signal critical threshold", `${fmt1(extra.signal_critical_dbm)} dBm`, true],
       ["Warn on Rx below", extra.reject_below_dbm === null ? "No warning" : `${fmt1(extra.reject_below_dbm)} dBm`, extra.reject_below_dbm !== null],
-      ["NTP Servers", extra.ntp_servers.join(", ") || "—", true, "no NTP servers recorded"],
+      ["NTP Servers", extra.ntp_servers.map((s) => s.trim()).filter(Boolean).join(", ") || "—", true, "no NTP servers recorded"],
       ["IPTV Module", extra.iptv_enabled ? "Active" : "Inactive", false],
       ["SNMP Traps", extra.snmp_traps_enabled ? "Active" : "Inactive", false],
-      ["Connection note", extra.connection_note ?? "—", false, "no note"],
+      ["Connection note", extra.connection_note?.trim() ? extra.connection_note : "—", false, "no note"],
     ] as [string, string, boolean, string?][]) : []),
   ];
   return (
@@ -216,7 +239,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
             grid MetaItem yang lebih renggang dari keluarganya
             (putaran 181). */}
         <dl className="grid grid-cols-2 gap-x-4 gap-y-3 lg:grid-cols-5">
-          <MetaItem label="Name">{d.name}</MetaItem>
+          <MetaItem label="Name">{oltNameOf(d)}</MetaItem>
           {/* Model kode mono seperti kepala Detail OLT dan
               permukaan OLT lain: vendor tetap sans
               (putaran 149). */}
@@ -227,10 +250,10 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
           {/* Uptime UptimeValue bersama (putaran 165): angka mono
               kata sans, tak terbaca strip redup; sufiks terakhir
               hanya saat OLT tak online dan uptime memang terbaca. */}
-          <MetaItem label="Uptime"><UptimeValue value={d.uptime_seconds} />{(!d.is_active || d.status !== "online") && d.uptime_seconds !== null ? " (last)" : ""}</MetaItem>
+          <MetaItem label="Uptime"><UptimeValue value={d.uptime_seconds} />{(!d.is_active || !oltStatusIs(d.status, "online")) && d.uptime_seconds !== null ? " (last)" : ""}</MetaItem>
           <MetaItem label="Management address" mono>{d.host}</MetaItem>
           <MetaItem label="Location">{orDashSr(d.location, "location not recorded yet")}</MetaItem>
-          <MetaItem label="Owner">{d.owner_name}</MetaItem>
+          <MetaItem label="Owner">{orDashSr(d.owner_name, "owner not recorded yet")}</MetaItem>
           <MetaItem label="Credentials">Stored encrypted</MetaItem>
           <MetaItem label="Software version" mono>{orDashSr(d.software_version, "version not read yet")}</MetaItem>
           {/* Waktu berpasangan sebaris (putaran 253): kolom grid
@@ -239,14 +262,21 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
               bentuk bertumpuk dua baris membuat baris grid ini
               satu-satunya yang menjulang. Di kolom sempit ia
               membungkus sesudah koma secara jujur. */}
-          <MetaItem label="Last metrics sync" mono><PairedTime inline iso={d.last_sync_at} /></MetaItem>
+          {/* Label mengikuti cap yang ditampilkan (putaran 289):
+              last_sync_at adalah kontak sinkron mana pun, cap
+              kesehatan adalah sinkron metriknya. */}
+          {healthLatestAt(d.health_cli_at, d.health_snmp_at)
+            ? <MetaItem label="Last metrics sync" mono><PairedTime inline iso={healthLatestAt(d.health_cli_at, d.health_snmp_at)} /></MetaItem>
+            : <MetaItem label="Last sync" mono><PairedTime inline iso={d.last_sync_at} /></MetaItem>}
         </dl>
-        {d.last_error && (
+        {Boolean(d.last_error?.trim()) && (
           /* Kotak galat dalam kartu memakai NoticeBanner
              bersama: bentuk lama rounded-md px-3 py-2 tanpa
              bingkai adalah varian kotak ketiga di tab ini
-             (putaran 111, migrasi komponen putaran 233). */
-          <NoticeBanner tone="down" className="mt-4">
+             (putaran 111, migrasi komponen putaran 233).
+             Nada mengikuti status (putaran 319): online
+             parsial ber-last_error adalah peringatan. */
+          <NoticeBanner tone={oltLastErrorTone(d.status)} className="mt-4">
             Last error: {d.last_error}
           </NoticeBanner>
         )}
@@ -264,7 +294,7 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
             {/* Aksi kepala bagian setinggi aksi TabHead lain (md 42px):
               sm 40px lama satu-satunya aksi kepala bagian yang
               lebih pendek dari saudaranya (putaran 125). */}
-            <Button variant="fiber" onClick={() => setEditSettings(true)}>Edit settings</Button>
+            <Button variant="fiber" aria-haspopup="dialog" aria-expanded={editSettings} onClick={() => setEditSettings(true)}>Edit settings</Button>
           </div>
           {/* Mobile: label dan nilai bertumpuk seperti kartu mobile
               tabel lain. Tabel 38/62 persen lama satu-satunya
@@ -344,7 +374,17 @@ export function OltDetailTab({ d, oltId, isManager, onOpenOnuTab }: {
               {/* Secondary di banner berwarna seperti StaleBanner:
                   quiet tenggelam di latar down banner ini
                   (putaran 113, aturan putaran 112). */}
-              <Button size="sm" variant="secondary" aria-label="Try again loading additional settings" onClick={() => settingsQ.refetch()} busy={settingsQ.isFetching}>Try Again</Button>
+              <Button size="sm" variant="secondary" aria-label="Try Again loading additional settings" onClick={(e) => void retryRestoringFocus(() => settingsQ.refetch(), e.currentTarget.closest("section, main"))} busy={settingsQ.isFetching}>Try Again</Button>
+            </NoticeBanner>
+          )}
+          {/* Galat pengaturan lanjutan punya jalan coba lagi di
+              tempat baris Save configuration dinyatakan, bukan
+              hanya teks "could not be loaded" tanpa retry
+              (putaran 285). */}
+          {advancedQ.isError && !advancedQ.data && (
+            <NoticeBanner tone="down" flex className="mt-4">
+              The automatic save setting failed to load, so the Save configuration row above cannot show it yet.
+              <Button size="sm" variant="secondary" aria-label="Try Again loading the automatic save setting" onClick={(e) => void retryRestoringFocus(() => advancedQ.refetch(), e.currentTarget.closest("section, main"))} busy={advancedQ.isFetching}>Try Again</Button>
             </NoticeBanner>
           )}
           <p className={`mt-4 ${mutedTextXs}`}>

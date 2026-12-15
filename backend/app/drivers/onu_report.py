@@ -26,7 +26,12 @@ import re
 from dataclasses import dataclass
 from ipaddress import ip_network
 
-from app.core.ipv4 import StaticIpv4Error, normalize_static_ipv4, parse_host_ipv4
+from app.core.ipv4 import (
+    StaticIpv4Error,
+    normalize_static_ipv4,
+    parse_host_ipv4,
+    parse_netmask,
+)
 from app.core.serial import is_valid_serial, normalize_serial
 from app.drivers.errors import ZTE_ERROR_PATTERNS, is_error_output
 
@@ -61,6 +66,10 @@ _NOISE_RE = re.compile(
     r"|--More--|\x1b\[[0-9;]*[A-Za-z])\s*$",
     re.I,
 )
+# Awalan prompt untuk menyelamatkan galat tergabung prompt dari
+# pembuangan _NOISE_RE (putaran 323 D4), bentuk yang sama
+# dengan _PROMPT_PREFIX_RE errors.py.
+_PROMPT_MERGED_RE = re.compile(r"^[\w.\-]+(?:\([^)]*\))?#\s*")
 
 
 def clean_output(raw: str) -> str:
@@ -73,6 +82,18 @@ def clean_output(raw: str) -> str:
     kept: list[str] = []
     for line in lines:
         if _NOISE_RE.match(line):
+            # Galat device yang tergabung satu baris dengan
+            # prompt (putaran 323 D4): baris prompt dibuang
+            # utuh membuat "%Error ..." sesudah prompt hilang
+            # dan blok laporan menjawab "not reported"
+            # padahal device menolak. Sisa sesudah prompt yang
+            # berbentuk galat dipertahankan sebagai baris;
+            # echo perintah biasa tetap dibuang.
+            prompt = _PROMPT_MERGED_RE.match(line.lstrip())
+            if prompt:
+                rest = line.lstrip()[prompt.end():]
+                if rest and is_error_output(rest, ZTE_ERROR_PATTERNS):
+                    kept.append(rest)
             continue
         if not line.strip() and (not kept or not kept[-1].strip()):
             continue
@@ -138,8 +159,14 @@ ATTENUATION_DB_MIN, ATTENUATION_DB_MAX = 0.0, 60.0
 # batas menerima token rusak "-2.2e1" sebagai -2.2 dan
 # "-22.11.99" sebagai -22.11 (putaran 179 D6); perangkat
 # merender desimal polos, bentuk lain adalah keluaran rusak.
+# Digit ASCII saja, bukan \d (putaran 307 D1): \d pada str
+# menerima digit desimal Unicode (mis. Arab-Indic) dan float()
+# menerimanya sebagai pengukuran, jadi token rusak
+# "-٢٢.11" tersimpan sebagai Rx -22.11 dBm alih-alih tidak
+# terbaca — disiplin yang sama dengan _as_float (305 D5) dan
+# _snmp_int/_small_int di jalur numerik lain.
 _DBM_NUMBER_RE = re.compile(
-    r"^\s*([-+]?\d+(?:\.\d+)?)\s*(?:dbm|\(dbm\))?\s*$", re.I)
+    r"^\s*([-+]?[0-9]+(?:\.[0-9]+)?)\s*(?:dbm|\(dbm\))?\s*$", re.I)
 
 
 def dbm_float(raw: str | None, kind: str) -> float | None:
@@ -207,17 +234,27 @@ class AttenuationReading:
 
 # Batas token sesudah angka: "Rx: -2.2e1" dan "-22.11.99"
 # adalah token rusak, bukan -2.2 dan -22.11 (putaran 179 D6).
+# Koma desimal dan akhiran huruf bukan satuan juga token rusak
+# (putaran 333 D1): "-22,11" sebelumnya terbaca -22 dan
+# "-20.11abc" terbaca -20.11, mengarang pengukuran dari
+# keluaran yang tidak utuh. Akhir token yang sah hanya akhir
+# baris, spasi, pemisah ,/; yang tidak diikuti digit, kurung
+# tutup, atau satuan dbm/db (berkurung atau polos).
+_ATT_TOKEN_END = r"(?=$|[\s;\)\]]|,(?![0-9])|\(dbm?\)|dbm?(?![A-Za-z]))"
 _ATT_RX_TOKEN_RE = re.compile(
-    r"\bRx\s*:\s*([-+]?\d+(?:\.\d+)?)(?![\d.])(?![eE][+-]?\d)", re.I)
+    r"\bRx\s*:\s*([-+]?[0-9]+(?:\.[0-9]+)?)" + _ATT_TOKEN_END, re.I)
 _ATT_TX_TOKEN_RE = re.compile(
-    r"\bTx\s*:\s*([-+]?\d+(?:\.\d+)?)(?![\d.])(?![eE][+-]?\d)", re.I)
+    r"\bTx\s*:\s*([-+]?[0-9]+(?:\.[0-9]+)?)" + _ATT_TOKEN_END, re.I)
 # Token atenuasi wajib utuh seperti token Rx/Tx di atas
 # (putaran 236 D1): tanpa batas, token rusak "1e2(dB)" terbaca
 # atenuasi 2.0 dan "-22.11.99(dB)" terbaca 11.99 — awalan/ekoran
 # numerik token rusak mengarang nilai atenuasi pada tabel laporan.
 # Perangkat merender desimal polos sebelum "(dB)".
 _ATT_DB_TOKEN_RE = re.compile(
-    r"(?<![\d.eE])([-+]?\d+(?:\.\d+)?)(?![\d.])(?![eE][+-]?\d)\s*\(dB\)",
+    # Koma di lookbehind (333 D1): "25,00(dB)" koma desimal
+    # sebelumnya terbaca dari fragmen "00" menjadi atenuasi 0.0.
+    r"(?<![0-9.,eE])([-+]?[0-9]+(?:\.[0-9]+)?)"
+    r"(?![0-9.])(?!,[0-9])(?![eE][+-]?[0-9])\s*\(dB\)",
     re.I)
 
 
@@ -394,8 +431,8 @@ def details_block(detail_info: str, equip: str = "") -> str:
         ("Serial number", serial),
         ("Description", detail.get("description", "")),
         ("ONU Status", detail.get("onu status", "")),
-        ("ONU Distance", detail.get("onu distance", "")),
-        ("Online Duration", detail.get("online duration", "")),
+        ("ONU Distance", _distance_cell(detail.get("onu distance", ""))),
+        ("Online Duration", _duration_cell(detail.get("online duration", ""))),
     ]
     return "\n".join(f"{label + ':':<21}{value}" for label, value in fields if value)
 
@@ -404,6 +441,21 @@ _HISTORY_ROW_RE = re.compile(
     r"^\s*(\d+)\s+(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s+(.*)$", re.M)
 _HISTORY_OFFLINE_RE = re.compile(r"^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2})\s*(.*)$")
 _HISTORY_CAUSES = {"LOSi": "Optical Interference", "DyingGasp": "Power Fail"}
+
+
+def _history_dt(text: str):
+    """Cap waktu histori sebagai datetime kalender sah, atau None.
+
+    Sentinel 0000-00-00 00:00:00 adalah penanda "sedang online"
+    pada kolom offline dan bukan waktu authpass yang sah
+    (303 D5); datetime menolaknya bersama tanggal mustahil
+    lain (bulan 99, jam 99)."""
+    from datetime import datetime
+
+    try:
+        return datetime.strptime(text, "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return None
 
 
 def history_block(detail_info: str) -> str:
@@ -424,9 +476,20 @@ def history_block(detail_info: str) -> str:
         n = _small_int(num, 1, 9999)
         if n is None or n in conflicted:
             continue
+        # Cap waktu wajib tanggal kalender sungguhan (303 D5):
+        # regex hanya menuntut bentuk, jadi "2026-99-99
+        # 99:99:99" dan authpass sentinel 0000-00-00 tampil
+        # sebagai riwayat perangkat. Baris ber-cap mustahil
+        # tidak terbaca, sama seperti baris rusak lain.
+        auth_dt = _history_dt(authpass)
+        if auth_dt is None:
+            continue
         rest = rest.strip()
         off = _HISTORY_OFFLINE_RE.match(rest)
         if off and off.group(1) != "0000-00-00 00:00:00":
+            off_dt = _history_dt(off.group(1))
+            if off_dt is None or off_dt < auth_dt:
+                continue
             cause_raw = off.group(2).strip()
             # Sebab kosong dari perangkat = ONU berhenti merespons tanpa
             # sebab optik/dying-gasp yang dilaporkan (prototipe putaran 17).
@@ -502,11 +565,17 @@ def _pppoe_wan_claim(running: str) -> tuple[int | None, str | None]:
     return wan_id, nat
 
 
-def _pppoe_lines(running: str, active: dict[int, bool] | None) -> list[str]:
+def _pppoe_lines(running: str,
+                 active: dict[int, bool | None] | None) -> list[str]:
     """Baris blok PPPoE laporan WAN (satu definisi wan_block dan
     wan_block_offline). `active` None berarti ONU offline:
     status disconnected apa adanya. Klaim WAN/NAT tidak
-    terbaca tampil tidak terbaca, bukan connected karangan."""
+    terbaca tampil tidak terbaca, bukan connected karangan.
+    Nilai host None atau host absen dari peta adalah tidak
+    terbaca (putaran 291 D16): bentuk lama menyamakannya
+    dengan disconnected, jadi host berkonflik/ber-IP tidak
+    sah/absen dilaporkan putus padahal keadaannya tidak
+    diketahui."""
     pppoe = parse_pppoe(running)
     if not pppoe:
         return []
@@ -518,10 +587,10 @@ def _pppoe_lines(running: str, active: dict[int, bool] | None) -> list[str]:
     lines.append(f"{'Username:':<18}{pppoe[0] or 'unreadable'}")
     if active is None:
         status = "disconnected"
-    elif wan_id is None:
+    elif wan_id is None or active.get(wan_id) is None:
         status = "unreadable"
     else:
-        status = "connected" if active.get(wan_id) else "disconnected"
+        status = "connected" if active[wan_id] else "disconnected"
     lines.append(f"{'Status:':<18}{status}")
     return lines
 
@@ -538,17 +607,35 @@ def wan_block(ip_host: str, running: str = "") -> str:
     if not blocks:
         return block_text(ip_host)
     claims = _host_ip_claims(ip_host)
+    if not claims:
+        # Blok host ada tetapi tidak satu pun Host ID-nya sah
+        # (0 atau di luar 1..64, putaran 303 D4): tanpa cabang
+        # ini lines tetap kosong dan seksi WAN laporan tampil
+        # kosong tanpa penjelasan. Teks device apa adanya,
+        # sama seperti jalur tanpa blok host.
+        return block_text(ip_host)
     lines: list[str] = []
-    active: dict[int, bool] = {}
+    active: dict[int, bool | None] = {}
     for host_id, info in claims.items():
         body = info["body"]
         ip = info["ip"] or ""
         # Host berkonflik (dua klaim IP berbeda untuk Host ID yang
         # sama): tidak terbaca, tampil hanya WAN ID seperti host
         # kosong dan status PPPoE tidak diklaim connected dari
-        # klaim yang bertentangan.
-        is_active = not info["conflicted"] and _valid_host_ip(ip) is not None
-        active[host_id] = is_active
+        # klaim yang bertentangan. Tiga keadaan dibedakan untuk
+        # status PPPoE (putaran 291 D16): konflik atau IP tidak
+        # sah = tidak terbaca (None); host terbaca ber-IP
+        # 0.0.0.0/kosong = disconnected sah (False); IP sah =
+        # connected (True).
+        if info["conflicted"]:
+            active[host_id] = None
+        elif _valid_host_ip(ip) is not None:
+            active[host_id] = True
+        elif ip.strip() in ("", "0.0.0.0", "255.255.255.255"):
+            active[host_id] = False
+        else:
+            active[host_id] = None
+        is_active = active[host_id] is True
         lines.append(f"{'WAN ID:':<18}{host_id}")
         if not is_active:
             continue
@@ -556,14 +643,10 @@ def wan_block(ip_host: str, running: str = "") -> str:
         # mustahil dari keluaran rusak tidak tampil sebagai
         # fakta laporan (putaran 179 D15); field tidak sah
         # kosong dan tidak ditulis, sama seperti field absen.
-        mask_raw = _host_field(body, "Current mask")
-        try:
-            _mask_net = ip_network(f"0.0.0.0/{mask_raw}", strict=False)\
-                if mask_raw else None
-        except ValueError:
-            _mask_net = None
-        mask = str(_mask_net.netmask) if _mask_net is not None\
-            and _mask_net.prefixlen else ""
+        # parse_netmask bersama (putaran 497 D1): token
+        # prefix polos "24" bukan mask titik render
+        # perangkat, tidak dikarang menjadi 255.255.255.0.
+        mask = parse_netmask(_host_field(body, "Current mask")) or ""
         for label, value in (
             ("MAC address", _valid_mac(_host_field(body, "MAC address"))),
             ("IPv4 address", ip),
@@ -580,7 +663,35 @@ def wan_block(ip_host: str, running: str = "") -> str:
 
 
 _ETH_BLOCK_RE = re.compile(r"Interface\s*:\s*(eth_\S+)(.*?)(?=Interface\s*:|$)", re.I | re.S)
-_ETH_ROW_RE = re.compile(r"^(eth_\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$", re.M)
+# re.I (599): baris tabel ETH_0/1 adalah klaim port yang sama;
+# pola peka huruf membuangnya diam-diam dan klaim alias lain
+# tampil sebagai satu-satunya kebenaran.
+_ETH_ROW_RE = re.compile(r"^(eth_\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$",
+                         re.M | re.I)
+_ETH_PORT_RE = re.compile(r"eth_0/([0-9]{1,2})", re.I)
+
+
+def _canonical_eth_port(token: str) -> str | None:
+    """Token port eth laporan -> nama kanonis eth_0/1..24, atau None.
+
+    Bentuk UNI perangkat eth_0/1..24 (batas eth_uni builder):
+    "eth_abc" dan "eth_0/999" adalah token rusak keluaran
+    perangkat, bukan port LAN terparse (putaran 317 D5,
+    disiplin sel yang sama dengan Speed/Admin/Max-frame di
+    baris yang sama). Alias "eth_0/01" dan "ETH_0/1" menunjuk
+    UNI yang sama dengan "eth_0/1" (putaran 599): kunci
+    duplikat laporan wajib bentuk kanonis ini, bukan token
+    mentah, supaya klaim bertentangan untuk port yang sama
+    terkonflik dan alias identik menyatu satu baris."""
+    match = _ETH_PORT_RE.fullmatch(token or "")
+    if match is None:
+        return None
+    number = _small_int(match.group(1), 1, 24)
+    return f"eth_0/{number}" if number is not None else None
+
+
+def _valid_eth_port(token: str) -> bool:
+    return _canonical_eth_port(token) is not None
 
 
 def _eth_ports(eth: str) -> list[tuple[str, str, str, str, str]]:
@@ -588,7 +699,10 @@ def _eth_ports(eth: str) -> list[tuple[str, str, str, str, str]]:
     bentuk blok per interface maupun bentuk tabel."""
     text = clean_output(eth)
     ports: list[tuple[str, str, str, str, str]] = []
-    for port, body in _ETH_BLOCK_RE.findall(text):
+    for raw_port, body in _ETH_BLOCK_RE.findall(text):
+        port = _canonical_eth_port(raw_port)
+        if port is None:
+            continue
         kv = _kv_map(body)
         ports.append((
             port,
@@ -598,7 +712,8 @@ def _eth_ports(eth: str) -> list[tuple[str, str, str, str, str]]:
             kv.get("status changes", ""),
         ))
     if not ports:
-        ports = [tuple(row) for row in _ETH_ROW_RE.findall(text)]
+        ports = [(port, *row[1:]) for row in _ETH_ROW_RE.findall(text)
+                 if (port := _canonical_eth_port(row[0])) is not None]
     # Port yang sama dua kali (putaran 224 D2): baris identik
     # adalah satu port sah; dua baris berbeda untuk port yang
     # sama adalah konflik dan port itu dikeluarkan (tidak
@@ -619,28 +734,159 @@ def _eth_ports(eth: str) -> list[tuple[str, str, str, str, str]]:
     return list(by_port.values())
 
 
+def _max_frame_cell(token: str) -> str:
+    """Max-frame laporan: hanya digit dalam rentang frame sah.
+
+    Dinilai _small_int (putaran 303 D3): isdigit()+int() polos
+    meledakkan ValueError pada digit Unicode ('²') dan token
+    5000 digit, menjatuhkan seluruh laporan Status ONU."""
+    return token if _small_int(token, 64, 65535) is not None\
+        else ("--" if token else token)
+
+
+def _changes_cell(token: str) -> str:
+    """Status changes laporan: hanya hitungan digit non-negatif.
+
+    Batas atas longgar lewat _small_int (303 D3): hitungan
+    perubahan status sah berorde kecil; token digit raksasa
+    atau non-ASCII adalah token rusak, bukan hitungan."""
+    return token if _small_int(token, 0, 999_999_999) is not None\
+        else ("--" if token else token)
+
+
+_SPEED_CELL_RE = re.compile(r"(?i)([0-9]{1,6})(m|g)?")
+_SPEED_MBPS = frozenset(
+    {10, 100, 1000, 2500, 5000, 10000, 25000, 40000, 100000})
+_ADMIN_CELLS = frozenset(
+    {"lock", "unlock", "enable", "disable", "enabled", "disabled"})
+_VLAN_MODE_CELLS = frozenset(
+    {"tag", "untag", "hybrid", "trunk", "transparent"})
+_MAC_TYPE_CELLS = frozenset({"dynamic", "static"})
+_MAC_PORT_RE = re.compile(r"(?:gpon-onu|eth)_\S{1,24}")
+_DISTANCE_RE = re.compile(r"\d{1,7}m")
+_DURATION_PART_RE = re.compile(r"\d+[dhms]")
+
+
+def _speed_cell(token: str) -> str:
+    """Speed laporan: kosakata kecepatan perangkat saja.
+
+    Bentuk sah dari transkrip repo: "auto" dan angka Mbps
+    ("100"); sufiks M/G diterima sebagai bentuk angka yang
+    sama, dengan nilai dalam himpunan kecepatan Ethernet
+    wajar ("99999" bukan kecepatan port). Token lain
+    ("abc", "1e2", "-5") adalah token rusak perangkat,
+    bukan kecepatan: meneruskannya menyajikan karangan
+    sebagai fakta terparse di kolom Speed, pola yang sama
+    dengan sel numerik (putaran 301 D2)."""
+    if token.lower() == "auto":
+        return token
+    match = _SPEED_CELL_RE.fullmatch(token)
+    if match:
+        value = int(match.group(1))
+        suffix = (match.group(2) or "").lower()
+        mbps = value * 1000 if suffix == "g" else value
+        if mbps in _SPEED_MBPS:
+            return token
+    return "--" if token else token
+
+
+def _mac_port_cell(token: str) -> str:
+    """Port laporan MAC: bentuk interface perangkat saja
+    (gpon-onu_.../eth_0/<1..24>), token lain tampil "--".
+    Sisi eth dinilai _canonical_eth_port yang sama dengan blok
+    LAN/VLAN (317 D5): "eth_abc" cocok pola eth_\\S+ lama
+    dan tampil sebagai port terparse. Alias eth tampil
+    kanonis (599), sama seperti baris LAN/VLAN-nya."""
+    if token and _MAC_PORT_RE.fullmatch(token):
+        if not token.lower().startswith("eth_"):
+            return token
+        canonical = _canonical_eth_port(token)
+        if canonical is not None:
+            return canonical
+    return "--" if token else token
+
+
+def _distance_cell(token: str) -> str:
+    """ONU Distance laporan: jarak meter bentuk "1832m"
+    dari transkrip; bentuk lain tampil "--".
+
+    Nilai dibatasi 1..100000 m (303 D3, batas yang sama dengan
+    MAX_DISTANCE_M driver): "9999999m" dan "0m" bukan jarak
+    GPON yang terukur, melainkan token rusak/sentinel."""
+    if token and _DISTANCE_RE.fullmatch(token)\
+            and _small_int(token[:-1], 1, 100_000) is not None:
+        return token
+    return "--" if token else token
+
+
+def _duration_cell(token: str) -> str:
+    """Online Duration laporan: gugus durasi "3h 04m 31s"
+    dari transkrip; bentuk lain tampil "--".
+
+    Tiap komponen dibatasi lewat _small_int (303 D3): komponen
+    digit raksasa ("999999999999999999h") bukan durasi online
+    yang terukur. Batas per komponen longgar (hari bisa
+    berorde ribuan pada ONU lama), yang ditolak hanya bentuk
+    mustahil/token rusak."""
+    if token and all(
+            _DURATION_PART_RE.fullmatch(part)
+            and _small_int(part[:-1], 0, 999_999) is not None
+            for part in token.split()):
+        return token
+    return "--" if token else token
+
+
+def _vocab_cell(token: str, vocab: frozenset) -> str:
+    """Sel kosakata laporan: hanya kata kosakata perangkat
+    yang dikenal (Admin lock/unlock, Mode VLAN
+    tag/hybrid/trunk/transparent dari sintaks vlan port
+    driver, Type MAC Dynamic) diteruskan; token di luar
+    kosakata adalah token rusak dan tampil "--", bukan
+    fakta terparse (putaran 301 D2). Kosong tetap kosong
+    (perangkat tidak melaporkan)."""
+    if token and token.lower() in vocab:
+        return token
+    return "--" if token else token
+
+
 def lan_block(eth: str) -> str:
-    """Blok 5: tabel port LAN dari `remote-onu interface eth`."""
+    """Blok 5: tabel port LAN dari `remote-onu interface eth`.
+
+    Sel numerik (Max-frame, Status changes) tervalidasi digit:
+    token rusak perangkat ("-99", "1e9") tampil "--", bukan
+    fakta terparse (putaran 299 D4). Sel kosakata Speed/Admin
+    tervalidasi bentuk/kosakatanya dengan aturan yang sama
+    (putaran 301 D2)."""
     ports = _eth_ports(eth)
     if not ports:
         return block_text(eth)
     rows = [f"{'Port':<14}{'Speed':<13}{'Admin':<10}{'Max-frame':<11}Status changes"]
-    rows += [f"{p:<14}{s:<13}{a:<10}{m:<11}{c}".rstrip() for p, s, a, m, c in ports]
+    rows += [f"{p:<14}{_speed_cell(s):<13}{_vocab_cell(a, _ADMIN_CELLS):<10}"
+             f"{_max_frame_cell(m):<11}{_changes_cell(c)}".rstrip()
+             for p, s, a, m, c in ports]
     return "\n".join(rows)
 
 
-_VLAN_ROW_RE = re.compile(r"^(eth_\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$", re.M)
+_VLAN_ROW_RE = re.compile(r"^(eth_\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s*$",
+                          re.M | re.I)
 
 
 def _vlan_id_cell(token: str) -> str:
-    """Token VLAN-ID laporan: angka di luar 1..4094 bukan VLAN ("--")."""
-    if token.isdigit() and _valid_vlan(token) is None:
-        return "--"
-    return token
+    """Token VLAN-ID laporan: hanya angka 1..4094 adalah VLAN.
+
+    Bentuk non-digit ("abc", "12a", "-5", "1e2") adalah token
+    rusak perangkat, bukan VLAN-ID: meneruskannya apa adanya
+    menyajikan karangan sebagai fakta terparse dalam kolom
+    VLAN-ID (putaran 299 D4). "--" perangkat sendiri tetap
+    "--" lewat cabang yang sama."""
+    if token.isdigit() and _valid_vlan(token) is not None:
+        return token
+    return "--"
 
 
 def _vlan_list_cell(token: str) -> str:
-    """Daftar VLAN laporan: tiap id/rentang divalidasi 1..4094."""
+    """Daftar VLAN laporan: tiap id/rentang divalidasi 1..4094;
+    bagian non-digit/rentang rusak menjadi "--" (299 D4)."""
     out: list[str] = []
     for part in token.split(","):
         if part.isdigit():
@@ -650,8 +896,16 @@ def _vlan_list_cell(token: str) -> str:
             lo_v, hi_v = _valid_vlan(lo), _valid_vlan(hi)
             out.append(part if lo_v is not None and hi_v is not None and lo_v <= hi_v else "--")
         else:
-            out.append(part)
+            out.append("--")
     return ",".join(out)
+
+
+def _def_prio_cell(token: str) -> str:
+    """Def-Prio laporan: prioritas 802.1p hanya digit 0..7.
+
+    _small_int, bukan isdigit()+int() (303 D3): digit Unicode
+    dan token raksasa meledakkan int() polos."""
+    return token if _small_int(token, 0, 7) is not None else "--"
 
 
 def vlan_block(vlan: str, eth: str = "") -> str:
@@ -670,8 +924,15 @@ def vlan_block(vlan: str, eth: str = "") -> str:
     # pola _eth_ports.
     by_iface: dict[str, tuple] = {}
     conflicted_iface: set[str] = set()
-    for row in (tuple(r) for r in _VLAN_ROW_RE.findall(text)):
-        iface = row[0]
+    for raw_row in _VLAN_ROW_RE.findall(text):
+        # Interface berbentuk port eth sah saja (317 D5):
+        # token eth rusak bukan baris VLAN terparse. Kunci
+        # dan tampilannya kanonis (599): alias eth_0/01 dan
+        # ETH_0/1 adalah interface yang sama dengan eth_0/1.
+        iface = _canonical_eth_port(raw_row[0])
+        if iface is None:
+            continue
+        row = (iface, *raw_row[1:])
         if iface in conflicted_iface:
             continue
         existing = by_iface.get(iface)
@@ -684,7 +945,8 @@ def vlan_block(vlan: str, eth: str = "") -> str:
     if parsed:
         rows = [f"{'Interface':<14}{'Mode':<12}{'VLAN-ID':<11}{'Def-Prio':<12}Vlan-list"]
         rows += [
-            f"{i:<14}{m:<12}{_vlan_id_cell(v):<11}{d:<12}{_vlan_list_cell(lst)}".rstrip()
+            f"{i:<14}{_vocab_cell(m, _VLAN_MODE_CELLS):<12}{_vlan_id_cell(v):<11}"
+            f"{_def_prio_cell(d):<12}{_vlan_list_cell(lst)}".rstrip()
             for i, m, v, d, lst in parsed
         ]
         return "\n".join(rows)
@@ -744,11 +1006,34 @@ def mac_block(macs: str) -> str:
     # sebagai fakta (putaran 179 D15). Indeks vport di luar
     # domain 1..512 tampil "--" seperti VLAN mustahil.
     parsed = [row for row in parsed if _valid_mac(row[0])]
+    # Port eth alias dikanoniskan sebelum perbandingan baris
+    # (599): baris yang hanya berbeda ejaan alias port yang
+    # sama adalah klaim identik, bukan konflik.
+    parsed = [
+        (mac, vlan, typ,
+         _canonical_eth_port(port) or port, vc)
+        for mac, vlan, typ, port, vc in parsed
+    ]
     # MAC yang sama dua kali (putaran 224 D2): baris identik
     # satu baris sah; MAC sama dengan VLAN/port/vport berbeda
     # adalah konflik dan MAC itu dikeluarkan, pola _eth_ports.
     # Kunci memakai bentuk kolon kanonis supaya bentuk titik
-    # dan kolon MAC yang sama dinilai satu MAC.
+    # dan kolon MAC yang sama dinilai satu MAC, dan klaimnya
+    # dibandingkan dalam bentuk kanonis yang sama (putaran
+    # 608): notasi titik/kolon dan huruf MAC, VLAN/vport
+    # berawalan nol, serta huruf tipe adalah alias klaim yang
+    # sama, bukan konflik yang mengeluarkan MAC dari tabel.
+    # Nilai di luar domain sah tetap dibandingkan mentah,
+    # supaya dua token rusak berbeda tidak menyatu diam-diam.
+    def claim(row):
+        mac, vlan, typ, port, vc = row
+        vlan_n = _valid_vlan(vlan)
+        vc_n = _small_int(vc, 1, 512)
+        return (_mac_colon(mac),
+                str(vlan_n) if vlan_n is not None else vlan,
+                typ.lower(), port.lower(),
+                str(vc_n) if vc_n is not None else vc)
+
     by_mac: dict[str, tuple] = {}
     conflicted_mac: set[str] = set()
     for row in parsed:
@@ -756,7 +1041,7 @@ def mac_block(macs: str) -> str:
         if key in conflicted_mac:
             continue
         existing = by_mac.get(key)
-        if existing is not None and existing != row:
+        if existing is not None and claim(existing) != claim(row):
             conflicted_mac.add(key)
             by_mac.pop(key, None)
         else:
@@ -766,7 +1051,8 @@ def mac_block(macs: str) -> str:
         return block_text(macs)
     rows = [f"{'Mac address':<20}{'Vlan':<6}{'Type':<10}{'Port':<25}Vc"]
     rows += [
-        f"{_mac_colon(mac):<20}{_vlan_id_cell(vlan):<6}{typ:<10}{port:<25}"
+        f"{_mac_colon(mac):<20}{_vlan_id_cell(vlan):<6}"
+        f"{_vocab_cell(typ, _MAC_TYPE_CELLS):<10}{_mac_port_cell(port):<25}"
         f"vport {vc if _small_int(vc, 1, 512) is not None else '--'}"
         for mac, vlan, typ, port, vc in parsed
     ]
@@ -774,9 +1060,16 @@ def mac_block(macs: str) -> str:
 
 
 _HOST_BLOCK_RE = re.compile(r"host\s+id\s*:\s*(\d+)(.*?)(?=host\s+id\s*:|$)", re.I | re.S)
+# Pola persis bentuk perangkat, sejajar _FLOW_PRI_RE (putaran
+# 323 D2): pola longgar lama menelan klausa vlan pertama pada
+# baris ambigu dua VLAN dan mengarang pri 0 pada token pri
+# rusak, lalu peta host->VLAN mengklasifikasi IP ke kelas
+# yang salah. Baris berbentuk vlan-filter yang gagal pola
+# persis menjadi konflik tidak terbaca lewat
+# _shaped_unresolved_keys.
 _VLANFILTER_PRI_RE = re.compile(
-    r"^\s*vlan-filter\s+iphost\s+(\d+)\b"
-    r"(?:.*?\bpri(?:ority)?\s+(\d+)\b)?.*?\bvlan\s+(\d+)\s*$",
+    r"^\s*vlan-filter\s+iphost\s+([0-9]+)"
+    r"(?:\s+pri(?:ority)?\s+([0-9]+))?\s+vlan\s+([0-9]+)\s*$",
     re.I | re.M)
 
 
@@ -886,12 +1179,26 @@ _VLANFILTER_SHAPED_RE = re.compile(r"^\s*vlan-filter\s+iphost\s+(\d+)\b", re.I)
 
 
 def _shaped_unresolved_keys(text: str, shaped_re, strict_re) -> set[int]:
-    """Kunci baris berbentuk `shaped_re` yang gagal pola persisnya."""
+    """Kunci baris berbentuk `shaped_re` yang gagal pola persisnya.
+
+    Pola persis memakai digit ASCII ([0-9]) sedangkan pola
+    shaped tetap \\d (putaran 307 D6): baris berdigit Unicode
+    ("flow ١ pri 1 vlan 200") gagal pola persis dan masuk
+    akuntansi konflik, bukan terbaca "flow 1 tidak ada"
+    yang membuat sinkron mengosongkan wan_vlan karangan.
+    Kunci berdigit Unicode diatribusikan ke nilai desimalnya
+    untuk penanda konflik saja (tidak pernah menjadi nilai
+    ter-resolve), pola akuntansi state/uncfg."""
     keys: set[int] = set()
     for line in (text or "").splitlines():
         m = shaped_re.match(line)
         if m and not strict_re.match(line):
-            key = _small_int(m.group(1), 1, 64)
+            token = m.group(1)
+            key = _small_int(token, 1, 64)
+            if key is None and token.isdecimal() and len(token) <= 6:
+                value = int(token)
+                if 1 <= value <= 64:
+                    key = value
             if key is not None:
                 keys.add(key)
     return keys
@@ -1118,32 +1425,43 @@ def _onu_online(detail_info: str) -> bool | None:
     return phase.lower() == "working"
 
 
-def optical_block_offline() -> str:
+def optical_block_offline(
+        note: str = "ONU is not online, optical levels cannot be measured.") -> str:
     """Blok optik ONU tidak online: Tx/Rx tidak terukur, tampil N/A
     (bukan nilai lama yang seolah bacaan kini)."""
     rows = [
         f"{'Wavelength':<12}{'OLT':<22}{'ONU':<21}Attenuation",
         f"{'1310nm':<12}{'Rx :N/A':<22}{'Tx:N/A':<21}N/A",
         f"{'1490nm':<12}{'Tx :N/A':<22}{'Rx:N/A':<21}N/A",
-        "ONU is not online, optical levels cannot be measured.",
+        note,
     ]
     return "\n".join(rows)
 
 
-def wan_block_offline(ip_host: str, running: str = "") -> str:
+def wan_block_offline(ip_host: str, running: str = "",
+                      phase_unknown: bool = False) -> str:
     """Blok WAN ONU tidak online: host tetap didaftar, IP host N/A dan
-    PPPoE disconnected, karena IP lama bukan IP yang sedang terpasang."""
+    PPPoE disconnected, karena IP lama bukan IP yang sedang terpasang.
+    Fase tidak terbaca (phase_unknown): status PPPoE tidak terbaca,
+    bukan disconnected karangan (putaran 323 D6)."""
     blocks = list(_HOST_BLOCK_RE.finditer(clean_output(ip_host)))
     if not blocks:
+        return block_text(ip_host)
+    claims = _host_ip_claims(ip_host)
+    if not claims:
+        # Blok host ada tetapi tidak satu pun Host ID-nya sah
+        # (putaran 323 D8, cermin wan_block putaran 303 D4):
+        # tanpa cabang ini blok WAN offline tampil kosong
+        # tanpa penjelasan. Teks device apa adanya.
         return block_text(ip_host)
     lines: list[str] = []
     # Host ID ganda adalah satu host (pola wan_block): baris WAN
     # ID yang sama tidak diduplikat hanya karena bloknya muncul
     # dua kali pada keluaran perangkat yang aneh.
-    for host_id in _host_ip_claims(ip_host):
+    for host_id in claims:
         lines.append(f"{'WAN ID:':<18}{host_id}")
         lines.append(f"{'IPv4 address:':<18}N/A")
-    lines.extend(_pppoe_lines(running, None))
+    lines.extend(_pppoe_lines(running, {} if phase_unknown else None))
     return "\n".join(lines)
 
 
@@ -1151,13 +1469,33 @@ def status_report(*, attenuation: str, detail_info: str, ip_host: str,
                   eth: str, vlan: str, macs: str, equip: str = "",
                   running: str = "", olt_rx_dbm: float | None = None) -> str:
     online = _onu_online(detail_info)
+    # Fase tidak terbaca (None) bukan online (putaran 323
+    # D6): bentuk lama hanya memakai blok offline bila False,
+    # jadi detail tanpa Phase state atau berfase konflik
+    # menampilkan optik dan IP WAN lama sebagai bacaan kini.
+    # Keadaan tidak terbaca memakai blok N/A yang sama dengan
+    # redaksi sebabnya sendiri, dibedakan dari tidak online.
+    if online is True:
+        optical = optical_block(attenuation, olt_rx_dbm)
+        wan = wan_block(ip_host, running)
+    elif online is False:
+        optical = optical_block_offline()
+        wan = wan_block_offline(ip_host, running)
+    else:
+        # Keluaran atenuasi kosong berarti device tidak
+        # menjawab blok optik sama sekali: NOT_REPORTED
+        # jalur optical_block, bukan tabel N/A yang mengklaim
+        # pengukuran tidak terkonfirmasi atas jawaban kosong.
+        optical = optical_block(attenuation, olt_rx_dbm) \
+            if not clean_output(attenuation) else optical_block_offline(
+                "ONU phase state not reported; optical levels "
+                "cannot be confirmed as current readings.")
+        wan = wan_block_offline(ip_host, running, phase_unknown=True)
     bodies = (
-        optical_block_offline() if online is False
-        else optical_block(attenuation, olt_rx_dbm),
+        optical,
         details_block(detail_info, equip),
         history_block(detail_info),
-        wan_block_offline(ip_host, running) if online is False
-        else wan_block(ip_host, running),
+        wan,
         lan_block(eth),
         vlan_block(vlan, eth),
         mac_block(macs),
@@ -1255,8 +1593,15 @@ def running_config_report(*, detail_info: str, onu_iface_config: str,
 # [ \t] bukan \s di sekitar user/password: \s menyeberang baris, jadi
 # baris terpotong "... password" di ujung baris akan menangkap token
 # pertama baris berikutnya sebagai password karangan.
-_PPPOE_RE = re.compile(r"^\s*pppoe\s+\d+\b.*?\buser[ \t]+(\S+)(?:.*?\bpassword[ \t]+(\S+))?", re.I | re.M)
-_PPPOE_LINE_RE = re.compile(r"^\s*pppoe\s+\d+\b.*$", re.I | re.M)
+# Indeks ditangkap [0-9]+ (bukan \d+ yang menerima digit Unicode)
+# dan divalidasi di parse_pppoe (putaran 323 D1): indeks mustahil
+# atau selain 1 bukan kredensial utama yang boleh diadopsi.
+_PPPOE_RE = re.compile(r"^\s*pppoe\s+([0-9]+)\b.*?\buser[ \t]+(\S+)(?:.*?\bpassword[ \t]+(\S+))?", re.I | re.M)
+_PPPOE_LINE_RE = re.compile(r"^\s*pppoe\s+[0-9]+\b.*$", re.I | re.M)
+# Baris berbentuk pppoe yang gagal pola ketat (indeks digit
+# Unicode, indeks hilang): entri PPPoE tidak terbaca, bukan
+# ketiadaan PPPoE.
+_PPPOE_SHAPED_RE = re.compile(r"^\s*pppoe\b.*$", re.I | re.M)
 
 # Pasangan PPPoE ada tetapi tidak terbaca utuh (baris terpotong sesudah
 # kata password, atau username melebihi kolom): pemanggil menahan
@@ -1332,7 +1677,32 @@ def parse_pppoe(running: str) -> tuple[str, str | None] | None:
     """
     if _pppoe_wrap_suspect(running):
         return PPPOE_UNREADABLE
-    found_pairs = _PPPOE_RE.findall(running or "")
+    text = running or ""
+    # Baris berbentuk pppoe yang gagal pola ketat indeks
+    # (digit Unicode/hilang) adalah entri tidak terbaca,
+    # bukan ketiadaan PPPoE (putaran 323 D1).
+    if len(_PPPOE_SHAPED_RE.findall(text)) > len(_PPPOE_LINE_RE.findall(text)):
+        return PPPOE_UNREADABLE
+    # Indeks dan klausa per baris dinilai utuh (putaran 323
+    # D1): indeks selain 1 bukan kredensial utama builder,
+    # indeks di luar 1..64 mustahil, klausa user/password
+    # ganda ambigu, dan klausa password absen adalah baris
+    # terpotong — builder tidak pernah membuat PPPoE tanpa
+    # password, dan membacanya passwordless mengosongkan
+    # kata sandi pelanggan di DB lewat adopsi.
+    for line_match in _PPPOE_LINE_RE.finditer(text):
+        line = line_match.group(0)
+        pair = _PPPOE_RE.match(line)
+        if pair is None:
+            return PPPOE_UNREADABLE
+        if _small_int(pair.group(1), 1, 64) != 1:
+            return PPPOE_UNREADABLE
+        if len(re.findall(r"\buser\b", line, re.I)) != 1 \
+                or len(re.findall(r"\bpassword\b", line, re.I)) != 1 \
+                or pair.group(3) is None:
+            return PPPOE_UNREADABLE
+    found_pairs = [(user, password)
+                   for _idx, user, password in _PPPOE_RE.findall(text)]
     pairs = {(user, password or None) for user, password in found_pairs}
     if len(pairs) > 1:
         # Dua baris pppoe dengan pasangan berbeda: tidak bisa
@@ -1359,19 +1729,15 @@ def parse_pppoe(running: str) -> tuple[str, str | None] | None:
         # ambigu ini tidak terbaca; mengembalikan "password"
         # sebagai username menimpa kredensial pelanggan di DB
         # lewat adopsi inventaris (putaran 260).
-        if m.group(1).lower() == "password":
+        if m.group(2).lower() == "password":
             return PPPOE_UNREADABLE
-        if len(m.group(1)) > 100:
+        if len(m.group(2)) > 100:
             return PPPOE_UNREADABLE
-        if m.group(2) is not None and len(m.group(2)) > 128:
+        if m.group(3) is not None and len(m.group(3)) > 128:
             # Token raksasa dari baris rusak/tergabung bukan kredensial
             # sah; asimetris dengan username yang sudah dibatasi.
             return PPPOE_UNREADABLE
-        if m.group(2) is None:
-            line = _PPPOE_LINE_RE.search(running or "")
-            if line and re.search(r"\bpassword\s*$", line.group(0), re.I):
-                return PPPOE_UNREADABLE
-        return (m.group(1), m.group(2))
+        return (m.group(2), m.group(3))
     return None
 
 
@@ -1389,8 +1755,8 @@ def parse_wan_vlan(running: str) -> int | None:
     return flows.get(1)
 
 
-_FLOW_PRI_RE = re.compile(r"^\s*flow\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)\s*$", re.I | re.M)
-_GEM_FLOW_RE = re.compile(r"^\s*gemport\s+(\d+)\s+flow\s+(\d+)\s*$", re.I | re.M)
+_FLOW_PRI_RE = re.compile(r"^\s*flow\s+([0-9]+)\s+pri\s+([0-9]+)\s+vlan\s+([0-9]+)\s*$", re.I | re.M)
+_GEM_FLOW_RE = re.compile(r"^\s*gemport\s+([0-9]+)\s+flow\s+([0-9]+)\s*$", re.I | re.M)
 _IPHOST_RE = re.compile(r"^\s*ip-host\s+(\d+)\s+(.+)$", re.I | re.M)
 # Bentuk ip-host tanpa \b sesudah nomor: `ip-host 2x ...` adalah
 # baris ip-host yang rusak, bukan baris asing; baris telanjang
@@ -1414,8 +1780,23 @@ def parse_ip_host_value(value: str) -> dict:
     # baris yang sekaligus mengaku dhcp dan static (atau dua pola
     # static berbeda) adalah ambigu, bukan dhcp/static yang
     # dipilih diam-diam (putaran 221 D3).
-    dhcp = bool(re.search(r"(?:^|\s)dhcp-enable\s+enable(?:\s|$)",
-                          text, re.I))
+    # Klaim dhcp-enable yang bertentangan (enable dan disable
+    # bersamaan) atau token dhcp-enable tanpa nilai sah juga
+    # ambigu (putaran 336 D336-1, sisa 333): bentuk lama
+    # membaca "dhcp-enable enable dhcp-enable disable" sebagai
+    # DHCP murni dan mengabaikan token rusak di samping klaim
+    # static yang sah, lalu sinkron menyimpan mode dari baris
+    # yang sebenarnya tidak terbaca. Klaim berulang searah
+    # tetap sah.
+    dhcp_claims = [claim.lower() for claim in re.findall(
+        r"(?<![\w-])dhcp-enable\s+(enable|disable)(?![\w-])",
+        text, re.I)]
+    dhcp_shaped = len(re.findall(
+        r"(?<![\w-])dhcp-enable(?![\w-])", text, re.I))
+    if dhcp_shaped != len(dhcp_claims)\
+            or len(set(dhcp_claims)) > 1:
+        return {"mode": "unknown"}
+    dhcp = "enable" in dhcp_claims
 
     def _static_ip(token: str) -> tuple[bool, str | None]:
         # (terbaca, ip): sentinel 0.0.0.0/255.255.255.255 adalah
@@ -1438,16 +1819,12 @@ def parse_ip_host_value(value: str) -> dict:
 
     def _valid_mask(token: str | None) -> str | None:
         # Mask kanonis atau None bila token bukan mask antarmuka
-        # sah (tidak kontigu, 0.0.0.0, bukan IPv4).
-        if not token:
-            return None
-        try:
-            network = ip_network(f"0.0.0.0/{token.strip()}", strict=False)
-        except ValueError:
-            return None
-        if network.prefixlen == 0:
-            return None
-        return str(network.netmask)
+        # sah (tidak kontigu, 0.0.0.0, bukan mask titik).
+        # parse_netmask bersama (putaran 497 D1): token prefix
+        # polos "24" sesudah kata mask adalah baris bergeser,
+        # bukan mask /24 karangan; prefix sah hanya bentuk
+        # eksplisit ip-address X/24 di _eval_form2.
+        return parse_netmask(token)
 
     def _valid_gateway(token: str | None) -> tuple[bool, str | None]:
         # (terbaca, gateway): sentinel 0.0.0.0 dipertahankan apa
@@ -1490,6 +1867,16 @@ def parse_ip_host_value(value: str) -> dict:
     def _eval_form1(m: re.Match) -> dict | None:
         readable, ip = _static_ip(m.group(1))
         mask = _valid_mask(m.group(2))
+        # Token mask bentuk ini wajib hadir (regex menuntutnya):
+        # mask yang tidak sah adalah baris rusak, bukan static
+        # bermask kosong (putaran 283, paritas _eval_form2).
+        # Tanpa penolakan ini IP sentinel 0.0.0.0 ber-mask rusak
+        # ("999.999.999.999", terpotong, 0.0.0.0) terbaca static
+        # belum-terpasang lewat _trio_readable, lalu sinkron
+        # mengosongkan IP manajemen/WAN tersimpan seolah
+        # perangkat memang tidak punya IP.
+        if mask is None:
+            return None
         gw_ok, gateway = _valid_gateway(m.group(3))
         dns = m.group(4)
         dns_ok = dns is None or dns.strip() == "0.0.0.0"\
@@ -1528,22 +1915,50 @@ def parse_ip_host_value(value: str) -> dict:
                 return None
             mask = str(ip_network(f"0.0.0.0/{prefix}").netmask)
         gw_ok, gateway = _valid_gateway(m.group(4))
-        if not gw_ok or not _trio_readable(ip, mask, gateway):
+        # primary-dns bentuk ip-address dinilai sama seperti
+        # bentuk ip (putaran 321 D321-2): bentuk lama tidak
+        # menangkapnya sama sekali sehingga DNS terbaca
+        # hilang dan sinkron mengosongkan DNS tersimpan.
+        dns = m.group(5)
+        dns_ok = dns is None or dns.strip() == "0.0.0.0"\
+            or parse_host_ipv4(dns) is not None
+        if not gw_ok or not dns_ok or not _trio_readable(ip, mask, gateway):
             return None
         return {"mode": "static", "ip": ip,
-                "mask": mask, "gateway": gateway, "dns": None}
+                "mask": mask, "gateway": gateway,
+                "dns": parse_host_ipv4(dns) if dns else None}
 
     results: list[dict | None] = []
+    spans: list[tuple[int, int]] = []
     for m in re.finditer(
             r"(?:^|\s)ip\s+(\S+)\s+mask\s+(\S+)\s+gateway\s+(\S+)"
             r"(?:\s+primary-dns\s+(\S+))?", text, re.I):
         results.append(_eval_form1(m))
+        spans.append(m.span())
     # Batas token wajib: "10.0.0.5.6" dan "10.0.0.5/24abc"
     # bukan IP terpotong yang sah (putaran 179 D4).
     for m in re.finditer(
             r"(?:^|\s)ip-address\s+(\d+\.\d+\.\d+\.\d+)(?:/(\d+))?(?=\s|$)"
-            r"(?:\s+mask\s+(\S+))?(?:\s+gateway\s+(\S+))?", text, re.I):
+            r"(?:\s+mask\s+(\S+))?(?:\s+gateway\s+(\S+))?"
+            r"(?:\s+primary-dns\s+(\S+))?", text, re.I):
         results.append(_eval_form2(m))
+        spans.append(m.span())
+    # Kata kunci berbentuk ip-host yang tidak tertangkap pola
+    # persis mana pun adalah baris rusak, bukan ketiadaan
+    # klaim (putaran 321 D321-1): "dhcp-enable enable
+    # ip-address abc" dan "dhcp-enable enable ip 10.0.0.5
+    # mask" sebelumnya terbaca dhcp murni, lalu sinkron
+    # menyimpan mode dhcp dan mengosongkan IP statis
+    # tersimpan dari baris yang sebenarnya tidak terbaca.
+    # Kata kunci di dalam rentang pola yang cocok sudah
+    # dinilai bentuknya; sisanya mengkonflikkan baris.
+    shaped_unresolved = any(
+        not any(start <= m.start() < end for start, end in spans)
+        for m in re.finditer(
+            r"(?<![\w-])(?:ip-address|ip|mask|gateway|primary-dns)"
+            r"(?![\w-])", text, re.I))
+    if shaped_unresolved:
+        return {"mode": "unknown"}
     if dhcp:
         # Dhcp yang disertai pola static apa pun adalah klaim
         # bertentangan; dhcp murni tetap terbaca dhcp.
@@ -1556,8 +1971,8 @@ def parse_ip_host_value(value: str) -> dict:
     return results[0]
 
 
-def parse_management_ip(running: str) -> list[tuple[int, str, str | None]] | None:
-    """Kandidat `(VLAN, mode, IP)` per flow, dari pasangan `ip-host N` ↔ `gemport N`
+def parse_management_ip(running: str) -> list[tuple[int, str, str | None, str | None, str | None, str | None]] | None:
+    """Kandidat `(VLAN, mode, IP, mask, gateway, DNS)` per flow, dari pasangan `ip-host N` ↔ `gemport N`
     ↔ `flow F`; pemilih VLAN management ada di layer service.
 
     Aturan pasangan dari konfigurasi nyata: `ip-host 2` membawa `flow 2` lewat
@@ -1601,11 +2016,18 @@ def parse_management_ip(running: str) -> list[tuple[int, str, str | None]] | Non
     if gem_conflicts or flow_conflicts & set(gems.values())\
             or host_conflicts & set(gems):
         return None
-    out: list[tuple[int, str, str | None]] = []
+    out: list[tuple[int, str, str | None, str | None, str | None, str | None]] = []
     for gem, flow in sorted(gems.items()):
         if flow not in flows:
             continue
         value = hosts.get(gem)
+        # Trio statis (mask, gateway, DNS) ikut terbawa sejak
+        # putaran 282: parse_ip_host_value sudah memvalidasi
+        # trio sebagai kesatuan, dan sinkron menyimpannya
+        # supaya modal Mode ONU/Mgmt IP bisa prefill. Gateway
+        # sentinel 0.0.0.0 (render perangkat untuk tanpa
+        # gateway) menjadi None: bukan alamat gateway.
+        mask = gateway = dns = None
         if value is None:
             mode, ip = "inactive", None
         else:
@@ -1617,9 +2039,14 @@ def parse_management_ip(running: str) -> list[tuple[int, str, str | None]] | Non
                 # (DECISIONS), bukan IP host (D13): mode static tetap
                 # terbaca, IP kosong jujur.
                 mode, ip = "static", parsed["ip"]
+                mask = parsed.get("mask")
+                gateway = parsed.get("gateway")
+                if gateway == "0.0.0.0":
+                    gateway = None
+                dns = parsed.get("dns")
             else:
                 return None  # bentuk tidak dikenal
-        out.append((flows[flow], mode, ip))
+        out.append((flows[flow], mode, ip, mask, gateway, dns))
     return out or None
 
 
@@ -1642,9 +2069,11 @@ def wan_vlan_not_management(
     """
     if wan is None or wan not in management:
         return wan
-    for vlan, _mode, _ip in candidates or []:
-        if vlan not in management:
-            return vlan
+    for row in candidates or []:
+        # Indeks, bukan unpack: kandidat kini 6-tuple ber-trio
+        # (putaran 282) dan bentuk lama 3-tuple tetap sah.
+        if row[0] not in management:
+            return row[0]
     return None
 
 

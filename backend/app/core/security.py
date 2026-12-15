@@ -1,13 +1,15 @@
+import asyncio
 import base64
 import hashlib
 import os
+import threading
 import uuid
 from datetime import UTC, datetime, timedelta
 from functools import lru_cache
 
 import jwt
 from argon2 import PasswordHasher
-from argon2.exceptions import InvalidHash, VerifyMismatchError
+from argon2.exceptions import InvalidHash, VerificationError
 from cryptography.fernet import Fernet, InvalidToken
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
@@ -24,7 +26,48 @@ SSE_TOKEN_SECONDS = 120
 
 
 def hash_password(raw: str) -> str:
+    # Surogat tunggal (escape JSON "\ud800" lolos skema password
+    # 1-128 karakter) tidak bisa dikodekan UTF-8: argon2
+    # melempar UnicodeEncodeError mentah sehingga setup/ganti/
+    # buat password menjawab 500, bukan 422 berlabel (putaran
+    # 655). Satu gerbang di definisi bersama ini menutup semua
+    # jalur simpan password sekaligus.
+    if not isinstance(raw, str):
+        raise ValidationAppError("Password is invalid")
+    try:
+        raw.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValidationAppError("Password is invalid") from None
     return _hasher.hash(raw)
+
+
+# Argon2 memakan ~240 ms CPU per verify/hash (terukur putaran
+# 320 A3): menjalankannya sinkron di jalur async memblokir event
+# loop selama itu, jadi banjir login tak terautentikasi dengan
+# username bergilir (lockout per (IP, username) tidak menolong)
+# menghentikan seluruh API. Varian async menjalankannya di
+# thread terpisah dengan semaphore thread kecil supaya jumlah
+# argon2 bersamaan tidak membanjiri CPU; semaphore thread (bukan
+# asyncio) aman dipakai lintas event loop tes.
+_ARGON2_SEM = threading.BoundedSemaphore(4)
+
+
+def _hash_bounded(raw: str) -> str:
+    with _ARGON2_SEM:
+        return hash_password(raw)
+
+
+def _verify_bounded(raw: str, hashed: str) -> bool:
+    with _ARGON2_SEM:
+        return verify_password(raw, hashed)
+
+
+async def hash_password_async(raw: str) -> str:
+    return await asyncio.to_thread(_hash_bounded, raw)
+
+
+async def verify_password_async(raw: str, hashed: str) -> bool:
+    return await asyncio.to_thread(_verify_bounded, raw, hashed)
 
 
 def verify_password(raw: str, hashed: str) -> bool:
@@ -37,8 +80,21 @@ def verify_password(raw: str, hashed: str) -> bool:
         return False
     try:
         return _hasher.verify(hashed, raw)
-    except (VerifyMismatchError, InvalidHash):
+    except UnicodeEncodeError:
+        # Kandidat ber-surogat tunggal (escape JSON "\ud800")
+        # atau hash tersimpan korup ber-surogat: keduanya bukan
+        # password yang benar, bukan 500 di login/ganti kata
+        # sandi tanpa catatan lockout/audit (putaran 655,
+        # pasangan hash_password di atas).
+        return False
+    except (VerificationError, InvalidHash):
         # Hash korup = bukan password yang benar, bukan 500.
+        # VerificationError adalah induk VerifyMismatchError dan
+        # juga menutup hash berformat argon2 yang salt/parameter/
+        # encoding-nya rusak ("Salt is too short", "Decoding
+        # failed", alokasi memori mustahil untuk m raksasa):
+        # menangkap mismatch saja membiarkan bentuk korup itu
+        # meledak 500 di login/ganti kata sandi (putaran 611).
         return False
 
 

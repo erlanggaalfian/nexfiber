@@ -65,3 +65,30 @@ def require_limit_offset(limit, offset, *, limit_max: int,
     """Pasangan (limit, offset) sah, atau 422 sebelum query dieksekusi."""
     return (require_limit(limit, limit_max=limit_max),
             require_offset(offset, offset_max=offset_max))
+
+
+# Plafon daftar master (T7 putaran 262, dituntaskan putaran 286):
+# daftar master tanpa limit eksplisit sebelumnya mengembalikan
+# seluruh baris ter-scope, jadi respons tumbuh tanpa batas
+# mengikuti tabel master. Kini jalur API daftar master selalu
+# berplafon MASTER_LIST_MAX baris per respons; total ter-scope
+# tetap jujur lewat X-Total-Count, jadi klien bisa membedakan
+# daftar utuh dari halaman pertama. Plafon jauh di atas skala
+# produksi master saat ini (ratusan sampai ribuan baris),
+# sehingga dropdown yang mengharapkan daftar utuh tidak
+# terpotong pada skala itu.
+MASTER_LIST_MAX = 5000
+
+
+def master_limit_offset(limit, offset, *,
+                        explicit_max: int = MASTER_LIST_MAX) -> tuple[int, int]:
+    """(limit efektif, offset) daftar master, atau 422.
+
+    limit None berarti klien tidak meminta halaman tertentu:
+    limit efektifnya plafon MASTER_LIST_MAX, bukan tanpa
+    batas. limit eksplisit dinilai 1..explicit_max (router
+    splitter mempertahankan batas eksplisitnya 1000).
+    """
+    effective = MASTER_LIST_MAX if limit is None else require_limit(
+        limit, limit_max=explicit_max)
+    return effective, require_offset(offset)

@@ -6,12 +6,13 @@ Users whose admin_id is itself, plus its own row for single-target reads/writes
 (blocked by the role gate).
 """
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import and_, func, or_, select, true
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import aliased
+from sqlalchemy.orm import aliased, load_only
 
-from app.core.rbac import SUPERADMIN
-from app.models.olt import Olt
+from app.core.like import like_contains
+from app.core.rbac import SUPERADMIN, Scope
+from app.models.olt import Olt, OltAccess
 from app.models.user import User
 
 Parent = aliased(User)
@@ -35,7 +36,7 @@ def _visible(stmt, viewer: User, *, include_self: bool = False):
     return stmt.where(User.admin_id == viewer.id)
 
 
-def _rows():
+def _rows(page=None, total_cte=None):
     # Hitungan OLT per pemilik sebagai tabel turunan GROUP BY
     # owner_id (putaran 87 E, pola _zone_rows putaran 84): bentuk
     # lama subquery skalar berkorelasi count(Olt.id) dieksekusi
@@ -54,24 +55,120 @@ def _rows():
         .group_by(Olt.owner_id)
         .subquery()
     )
+    if total_cte is not None:
+        # Halaman + total satu statement (putaran 321 E321-2,
+        # pola master_data): User di-join sesudah total/page
+        # supaya urutan join sah; baris total-only ber-User
+        # None disaring pemanggil.
+        return (
+            select(User, Parent.username,
+                   func.coalesce(olt_counts.c.n, 0), total_cte.c.n)
+            .select_from(total_cte)
+            .outerjoin(page, true())
+            .outerjoin(User, User.id == page.c.id)
+            .options(load_only(
+                User.username, User.full_name, User.role,
+                User.admin_id, User.is_active,
+                User.must_change_password, User.last_login_at,
+                User.created_at, User.deleted_at))
+            .outerjoin(Parent, Parent.id == User.admin_id)
+            .outerjoin(olt_counts, olt_counts.c.owner_id == User.id)
+        )
     return (
         select(User, Parent.username, func.coalesce(olt_counts.c.n, 0))
+        # Hanya kolom yang dibaca UserOut + cek jalur tulis
+        # sebelum kunci baris (role/admin_id/is_active):
+        # entitas penuh ikut menarik password_hash dan email
+        # tiap baris pada tiap muat daftar user, padahal
+        # keduanya tidak pernah dirender (putaran 276 E).
+        # Jalur tulis mengunci barisnya lewat lock_user
+        # (populate_existing) sebelum menulis, jadi atribut
+        # di luar daftar ini tetap segar saat dibutuhkan.
+        .options(load_only(
+            User.username, User.full_name, User.role,
+            User.admin_id, User.is_active,
+            User.must_change_password, User.last_login_at,
+            User.created_at, User.deleted_at))
         .outerjoin(Parent, Parent.id == User.admin_id)
         .outerjoin(olt_counts, olt_counts.c.owner_id == User.id)
     )
 
 
-async def list_visible(db: AsyncSession, viewer: User, role: str | None) -> list[Row]:
-    stmt = _visible(_rows(), viewer).order_by(User.username, User.id)
+def _search_filter(q: str | None):
+    """Pencarian q daftar user (putaran 302 A302-1): username
+    ATAU full_name, cermin pencarian frontend UserManagement.
+    Satu definisi untuk baris dan total."""
+    if not q:
+        return None
+    pattern = like_contains(q)
+    return or_(User.username.ilike(pattern, escape="\\"),
+               User.full_name.ilike(pattern, escape="\\"))
+
+
+async def list_visible_with_total(db: AsyncSession, viewer: User,
+                                  role: str | None, q: str | None = None,
+                                  *, limit: int,
+                                  offset: int) -> tuple[list[Row], int]:
+    """Halaman user terlihat + total satu statement (putaran
+    321 E321-2, sisa B319-1): saringan visibilitas/role/q
+    satu definisi."""
+    ids = _visible(select(User.id), viewer)
     if role:
-        stmt = stmt.where(User.role == role)
-    return [(u, parent, n) for u, parent, n in await db.execute(stmt)]
+        ids = ids.where(User.role == role)
+    search = _search_filter(q)
+    if search is not None:
+        ids = ids.where(search)
+    ids = ids.order_by(User.username, User.id)
+    page = ids.limit(limit).offset(offset).cte("page")
+    total_cte = (select(func.count().label("n"))
+                 .select_from(ids.subquery()).cte("total"))
+    stmt = _rows(page=page, total_cte=total_cte).order_by(
+        User.username, User.id)
+    rows = list(await db.execute(stmt))
+    if not rows:
+        return [], 0
+    total = int(rows[0][-1] or 0)
+    return [(u, parent, n) for u, parent, n, _t in rows
+            if u is not None], total
 
 
 async def get_visible(db: AsyncSession, user_id: int, viewer: User) -> Row | None:
     stmt = _visible(_rows().where(User.id == user_id), viewer,
                     include_self=True)
     return (await db.execute(stmt)).first()
+
+
+async def visible_access_olt_ids(db: AsyncSession, user_id: int,
+                                 viewer: User,
+                                 scope: Scope) -> list[int] | None:
+    """Id OLT akses tambahan pengguna terlihat, satu statement
+    (putaran 534 E).
+
+    GET olt-access sebelumnya membayar get_visible penuh
+    (entitas User + induk + turunan GROUP BY hitungan OLT)
+    yang hasilnya dibuang hanya sebagai gerbang, lalu
+    olt_repo.access_olt_ids sebagai statement kedua dari
+    snapshot lain. Di sini gerbang visibilitas yang sama
+    (_visible include_self) membawa daftar aksesnya lewat
+    outer join: tanpa baris = pengguna hilang/di luar
+    visibilitas (None, pemanggil menjawab 404), baris ber-id
+    OLT NULL = pengguna ada tanpa akses sah. Saringan OLT
+    sama dengan access_olt_ids: ter-soft-delete dan di luar
+    scope aktor tidak tampil, urutan id menaik sama."""
+    olt_join = and_(Olt.id == OltAccess.olt_id,
+                    Olt.deleted_at.is_(None))
+    if scope is not None:
+        olt_join = and_(olt_join, Olt.id.in_(scope))
+    stmt = _visible(
+        select(User.id, Olt.id)
+        .outerjoin(OltAccess, OltAccess.user_id == User.id)
+        .outerjoin(Olt, olt_join)
+        .where(User.id == user_id),
+        viewer, include_self=True).order_by(Olt.id)
+    rows = list(await db.execute(stmt))
+    if not rows:
+        return None
+    return [int(olt_id) for _uid, olt_id in rows if olt_id is not None]
 
 
 async def lock_user(db: AsyncSession, user_id: int) -> User | None:

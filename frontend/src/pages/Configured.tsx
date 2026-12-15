@@ -10,10 +10,10 @@
  */
 import { CaretDown, ListBullets, MagnifyingGlass } from "@phosphor-icons/react";
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
-import { memo, useCallback, useEffect, useId, useMemo, useState } from "react";
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router";
-import { Confirm, FilterChip, FooterPager, MetaItem, MetaSegments, MobileCard, MultiFilter, PAGE_SIZES, DEFAULT_PAGE_SIZE, SearchField, TableCard, cardMetaGrid, cardTitle, cellSub, checkboxClass, focusFirstVisible, metaLabel, onuRowLink, orDashSr, wrapCenterRow, wrapRow, monoNowrap, toolbarRowCenter, monoBreak, monoStrong, mutedText, blockBreak, strongInk, titleSm, hoverTransition } from "../components/crud";
-import { NoticeBanner, PageTitle, PairedTime, RX_BUCKETS, fmt1, nf, onuDisplayName, onuStatusKey, pluralUnit, ponLabel, profileLabel, reasonLabel, statusAccent, statusParts } from "../components/data";
+import { Confirm, FilterChip, FooterPager, MetaItem, MetaSegments, MobileCard, MultiFilter, PAGE_SIZES, DEFAULT_PAGE_SIZE, SearchField, TableCard, cardMetaGrid, cardTitle, cellSub, checkboxClass, focusFirstVisible, metaLabel, onuRowLink, orDashSr, retryRestoringFocus, wrapCenterRow, wrapRow, monoNowrap, toolbarRowCenter, monoBreak, monoStrong, mutedText, blockBreak, strongInk, titleSm, hoverTransition } from "../components/crud";
+import { NoticeBanner, PageTitle, PairedTime, RX_BUCKETS, fmt1, nf, oltLabelById, oltOptionLabel, onuDisplayName, onuPickLabel, onuStatusKey, pluralUnit, ponLabel, profileLabel, reasonLabel, speedProfileNameOf, splitterLabelOf, splitterNameOf, tr069ProfileNameOf, vlanOptionLabel, zoneLabelOf, zoneNameOf, statusAccent, statusParts, kindIs, onuStatusIs } from "../components/data";
 import { OpticalBadge } from "../components/ui/OpticalBadge";
 import { CountPill, StatusBadge } from "../components/ui/StatusBadge";
 import { insetCardShell } from "../components/ui/Card";
@@ -21,7 +21,7 @@ import { Button, buttonClass } from "../components/ui/button";
 import { PageFooter } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
 import {
-  ApiError, api, download, qsMulti,
+  ApiError, api, apiList, download, listTruncation, qsMulti,
   type BulkActionResult, type Olt, type OltDetail, type OnuRow, type OnuType, type Page, type SpeedProfile,
   type Splitter, type Tr069Profile, type Vlan, type Zone,
 } from "../lib/api";
@@ -162,8 +162,11 @@ const BULK_LABELS: Record<BulkAction, string> = {
 
 type ConfiguredRowProps = {
   o: OnuRow;
+  /* Label OLT baris ini dari daftar OLT halaman (putaran 318):
+     nama payload polos tidak membedakan OLT senama. */
+  oltLabel: string;
   checked: boolean;
-  onToggle: (serial: string, checked: boolean) => void;
+  onToggle: (serial: string, checked: boolean, adminState: string | null, label: string) => void;
   onNavigate: (id: number) => void;
 };
 
@@ -187,8 +190,7 @@ function RxValue({ o }: { o: OnuRow }) {
 /* Label pilihan dan badge Rx OLT satu sumber untuk kartu dan
    baris: dua salinan lama bisa menyimpang diam-diam
    (putaran 272). */
-const pickLabelOf = (o: OnuRow) =>
-  onuDisplayName(o) === o.serial_number ? o.serial_number : `${onuDisplayName(o)} (${o.serial_number})`;
+const pickLabelOf = onuPickLabel;
 
 function OltRxValue({ o }: { o: OnuRow }) {
   return (
@@ -197,7 +199,7 @@ function OltRxValue({ o }: { o: OnuRow }) {
   );
 }
 
-const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
+const ConfiguredCard = memo(function ConfiguredCard({ o, oltLabel, checked, onToggle, onNavigate }: ConfiguredRowProps) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const headId = useId();
@@ -206,7 +208,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
      online serta sebabnya bukan nama statusnya sendiri: di muka kartu
      logo status sudah cukup menunjukkan keadaan (perintah pemilik
      2026-12-01), sebab lengkap tetap di halaman detail. */
-  const showReason = o.status !== "online" && o.last_down_reason && o.last_down_reason !== o.status;
+  const showReason = !onuStatusIs(o.status, "online") && o.last_down_reason && !kindIs(o.last_down_reason, o.status);
   const pon = ponLabel(o.slot, o.port, o.onu_index);
   /* Kotak pilih bernama pelanggan seperti kartunya, bukan serial number
      saja: daftar kotak centang pembaca layar terbaca sebagai deretan
@@ -214,8 +216,12 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
   const pickLabel = pickLabelOf(o);
   return (
     /* Bantalan kartu 20px dari MobileCard (p-5); jarak antar kartu 16px
-       dari tray TableCard bersama, sama dengan daftar mobile lain. */
-    <MobileCard onClick={() => onNavigate(o.id)} ariaLabel={`ONU details for ${onuDisplayName(o)}`} className={statusAccent(statusKey)}>
+       dari tray TableCard bersama, sama dengan daftar mobile lain.
+       Nama aksesibel tautan judul dan chevron-nya memakai pickLabel
+       (nama + serial) seperti kotak pilih di kartu yang sama:
+       nama pelanggan senama di PON berbeda membuat dua kartu
+       berlabel sama persis bagi pembaca layar (putaran 329). */
+    <MobileCard onClick={() => onNavigate(o.id)} className={statusAccent(statusKey)}>
       {/* Muka kartu mengikuti prototipe: ikon status, nama + serial,
           checkbox pilih, chevron detail, lalu metadata Rx dan PON dua
           kolom berlabel kecil. Detail lain masuk dropdown chevron. */}
@@ -235,7 +241,14 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
               serial number putaran 210): clamp 3 baris + title lama
               menyembunyikan ekor nama sangat panjang dari sentuh
               dan keyboard, padahal nama adalah judul kartu ini. */}
-          <span className={`block ${cardTitle}`}>{onuDisplayName(o)}</span>
+          {/* Nama adalah pembuka asli kartu (putaran 335): kartu klik
+              tidak lagi role button karena berisi checkbox dan chevron.
+              Bantalan vertikal diimbangi margin negatif pola judul
+              Needs attention Dashboard: target sentuh sekitar 44px
+              tanpa meninggikan kartu. */}
+          <Link to={`/onu/${o.id}`} aria-label={`${pickLabel}: ONU details`}
+                onClick={(e) => e.stopPropagation()}
+                className={`-my-3 block origin-left py-3 ${cardTitle} ${hoverTransition} hover:text-brand-text hover:underline motion-reduce:transition-none active:scale-[0.99]`}>{onuDisplayName(o)}</Link>
           {/* Serial Number membungkus penuh, bukan truncate + title:
               identitas kartu tidak boleh hilang sebagian di sentuh
               yang tidak punya hover untuk memulihkannya, pola
@@ -256,7 +269,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
               type="checkbox"
               aria-label={`Select ${pickLabel}`}
               checked={checked}
-              onChange={(e) => onToggle(o.serial_number, e.target.checked)}
+              onChange={(e) => onToggle(o.serial_number, e.target.checked, o.admin_state, onuDisplayName(o))}
             />
           </label>
           {/* Nama chevron menyebut tindakannya dan berubah mengikuti
@@ -268,7 +281,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             id={headId}
             aria-expanded={open}
             aria-controls={panelId}
-            aria-label={`${open ? "Hide" : "Show"} details for ${onuDisplayName(o)}`}
+            aria-label={`${open ? "Hide" : "Show"} details for ${pickLabel}`}
             onClick={(e) => { e.stopPropagation(); setOpen((v) => !v); }}
             /* Umpan tekan scale 0.98 setoken Button: chevron ini
                tombol ikon 44px yang tekannya hanya berganti latar
@@ -291,7 +304,7 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             lama bisa membuka baris bungkus nilai meta di sel
             setengah lebar; segmen bersama menempelkan pemisah di
             akhir nama OLT-nya. */}
-        <MetaItem label="OLT · PON"><MetaSegments segments={[o.olt_name, <span className={monoNowrap}>{pon}</span>]} /></MetaItem>
+        <MetaItem label="OLT · PON"><MetaSegments segments={[oltLabel, <span className={monoNowrap}>{pon}</span>]} /></MetaItem>
       </dl>
       {open && (
         /* Region bernama tombol pembukanya, pola panel kartu Daftar
@@ -309,7 +322,13 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
                 lewat PairedTime bersama (putaran 100, pola kartu
                 Unconfigured): title hover tidak terjangkau
                 sentuhan di kartu mobile. */}
-            <MetaItem label="Seen" mono>
+            {/* Label mengikuti istilah field yang sama di kepala
+                Device, telemetri Detail ONU, dan ekspor CSV
+                ("Last online"): "Seen" lama satu-satunya label
+                yang menyiratkan ONU sekadar terlihat, padahal
+                last_seen_at hanya disentuh saat ONU online
+                (putaran 607). */}
+            <MetaItem label="Last online" mono>
               <PairedTime iso={o.last_seen_at} />
             </MetaItem>
             {/* Nilai kosong strip redup orDash, satu bahasa dengan kartu
@@ -325,10 +344,14 @@ const ConfiguredCard = memo(function ConfiguredCard({ o, checked, onToggle, onNa
             <MetaItem label="Rx OLT">
               <OltRxValue o={o} />
             </MetaItem>
-            <MetaItem label="Splitter">{o.splitter_name ? <SplitterName name={o.splitter_name} /> : NONE}</MetaItem>
+            {/* Nama master spasi-saja dinyatakan None seperti
+                kosong, bukan sel kosong: gerbang truthy lama
+                meloloskan " " sebagai nama (putaran 620, pola
+                nama pelanggan Authorize putaran 616). */}
+            <MetaItem label="Splitter">{o.splitter_name?.trim() ? <SplitterName name={o.splitter_name.trim()} /> : NONE}</MetaItem>
             {/* Zone satu keluarga identitas master dengan Splitter:
                 kosongnya None, bukan strip (blok identitas Detail ONU). */}
-            <MetaItem label="Zone">{o.zone_name ? o.zone_name : NONE}</MetaItem>
+            <MetaItem label="Zone">{o.zone_name?.trim() ? o.zone_name.trim() : NONE}</MetaItem>
             {showReason && (
               /* Sebab adalah prosa, bukan angka mono (sama seperti
                  kartu Daftar ONU): membungkus sebagai kalimat. */
@@ -362,13 +385,13 @@ function SplitterName({ name }: { name: string }) {
   // putaran 90: "TGR-01B0502 / · pertigaan arah poko").
   return (
     <>
-      <span className="block text-sm font-mono-num font-medium whitespace-nowrap text-ink">{m[1]}</span>
+      <span className="block text-sm font-mono-num font-medium break-words text-ink">{m[1]}</span>
       {m[2] && <span className={`${cellSub} break-words`}>{m[2]}</span>}
     </>
   );
 }
 
-const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavigate }: ConfiguredRowProps) {
+const ConfiguredRow = memo(function ConfiguredRow({ o, oltLabel, checked, onToggle, onNavigate }: ConfiguredRowProps) {
   const pickLabel = pickLabelOf(o);
   return (
     <tr
@@ -399,7 +422,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
             type="checkbox"
             aria-label={`Select ${pickLabel}`}
             checked={checked}
-            onChange={(e) => onToggle(o.serial_number, e.target.checked)}
+            onChange={(e) => onToggle(o.serial_number, e.target.checked, o.admin_state, onuDisplayName(o))}
           />
         </label>
       </td>
@@ -424,7 +447,7 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           nama pelanggan semibold 13-14px di atas, SN + tipe ONU mono-num
           muted di bawah — satu kolom, tanpa menghilangkan satu pun titik
           data (kolom "Serial number" lama dilebur ke sini; sortir server
-          tetap sort=serial). */}
+          auth date terbaru dulu, sort=-auth_date). */}
       <td className="text-left">
         {/* Nama + serial number satu tautan pembuka detail, pola Daftar
             ONU: sebelumnya baris ini hanya bisa dibuka klik mouse
@@ -447,12 +470,12 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
           </span>
           <span className={cellSub}>
             <MetaSegments segments={[
-              <span className={monoNowrap}>{o.serial_number}</span>,
+              <span className={monoBreak}>{o.serial_number}</span>,
               /* Tipe panjang membungkus di tanda hubungnya:
                  nowrap lama meluber untuk tipe bentuk panjang
                  (ONU-type-eth-4-pots-2-catv-0) di kolom Nama
                  lebar lg; serial tetap utuh sebaris. */
-              ...(o.onu_type ? [<span className={monoBreak}>{o.onu_type}</span>] : []),
+              ...(o.onu_type?.trim() ? [<span className={monoBreak}>{o.onu_type.trim()}</span>] : []),
             ]} />
           </span>
         </Link>
@@ -464,20 +487,23 @@ const ConfiguredRow = memo(function ConfiguredRow({ o, checked, onToggle, onNavi
             Warna pemisah tetap faint lewat className akar segmen. */}
         <span className="block max-w-44">
           <MetaSegments className="text-faint" segments={[
-            <span className={strongInk}>{o.olt_name}</span>,
+            <span className={strongInk}>{oltLabel}</span>,
             <span className={`${monoNowrap} text-muted`}>{ponLabel(o.slot, o.port, o.onu_index)}</span>,
           ]} />
         </span>
       </td>
       <td className={`text-right ${monoStrong} text-ink`}>{orDashSr(o.vlan_number, "no VLAN yet")}</td>
-      <td className="hidden text-left lg:table-cell">
+      {/* Splitter tampil mulai xl, sama dengan kepala kolomnya:
+          di lg kolom sekunder ini disembunyikan (DESIGN §9,
+          putaran 544). */}
+      <td className="hidden text-left xl:table-cell">
         <span className={blockBreak}>
-          {o.splitter_name ? <SplitterName name={o.splitter_name} /> : NONE}
+          {o.splitter_name?.trim() ? <SplitterName name={o.splitter_name.trim()} /> : NONE}
         </span>
       </td>
       <td className="hidden text-left text-muted lg:table-cell">
         <span className={blockBreak}>
-          {o.zone_name ? o.zone_name : NONE}
+          {o.zone_name?.trim() ? o.zone_name.trim() : NONE}
         </span>
       </td>
       {/* Rx ONU lewat OpticalBadge bucket (satu definisi RX_BUCKETS);
@@ -499,8 +525,31 @@ export function Configured() {
   const qc = useQueryClient();
   const { isManager } = useAuth();
   const [picked, setPicked] = useState<string[]>([]);
+  /* Keadaan admin tiap serial terpilih dicatat saat dipilih:
+     arah aksi set_state massal dinilai dari seluruh pilihan,
+     bukan hanya baris halaman tampil (putaran 280). */
+  const [pickedStates, setPickedStates] = useState<ReadonlyMap<string, string>>(new Map());
+  /* Label tinjauan tiap serial terpilih (nama pelanggan saat
+     dipilih): dialog bulk lintas halaman lama hanya memberi
+     deretan serial, padahal operator memilih berdasarkan
+     nama di kartu/baris (putaran 300). */
+  const [pickedLabels, setPickedLabels] = useState<ReadonlyMap<string, string>>(new Map());
   const [showMoreFilters, setShowMoreFilters] = useState(false);
   const [bulk, setBulk] = useState<BulkAction | null>(null);
+  /* Arah set_state dibekukan saat dialog dibuka (putaran 292):
+     catatan admin_state pilihan disegarkan dari baris tampil
+     tiap poll, jadi arah Enable/Disable lama bisa berbalik
+     selagi dialog terbuka dan tombol konfirmasi mengerjakan
+     arah yang tidak ditinjau operator saat membuka dialog.
+     Arah hidup yang berbeda dari bekunya menahan konfirmasi. */
+  const [bulkFrozenEnable, setBulkFrozenEnable] = useState<boolean | null>(null);
+  /* Daftar serial dibekukan saat dialog dibuka (putaran 296):
+     dialog konfirmasi lama hanya menyebut jumlah, jadi operator
+     mengonfirmasi aksi destruktif atas pilihan lintas halaman
+     tanpa bisa meninjau ONU mana saja yang terkena, dan kiriman
+     membaca `picked` hidup. Potret ini yang ditampilkan sebagai
+     daftar serial di dialog dan yang dikirim mutasi. */
+  const [bulkSerials, setBulkSerials] = useState<string[]>([]);
   /* Nota job sebagai baris status (kotak + semibold, bobot yang sama dengan
    * banner sebagian gagal di Dashboard): warn bila ada gagal atau error,
    * netral bila semua job berhasil dibuat. */
@@ -528,6 +577,13 @@ export function Configured() {
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(10000, Math.floor(rawPage)) : 1;
   const rawSize = Number(params.get("size") ?? DEFAULT_PAGE_SIZE);
   const size = PAGE_SIZES.includes(rawSize) ? rawSize : DEFAULT_PAGE_SIZE;
+  /* Sub-halaman kartu mobile ikut alamat {cpage}
+     (putaran 286): halaman server bertahan di URL tetapi
+     potongan kartu 12 reset ke 1 sesudah refresh/kembali
+     dari Detail ONU. Filter, pencarian, ukuran, dan
+     halaman server berubah meresetnya ke 1 lewat patch. */
+  const rawCpage = Number(params.get("cpage"));
+  const cardPage = Number.isFinite(rawCpage) && rawCpage >= 1 ? Math.min(10000, Math.floor(rawCpage)) : 1;
   // Kotak cari controlled + debounce 300ms: sebelumnya input uncontrolled
   // (defaultValue) sehingga Reset (setParams kosong) tidak mengosongkan kotak,
   // dan tiap ketikan langsung memicu query baru.
@@ -573,14 +629,24 @@ export function Configured() {
     return out;
   }, [params]);
 
+  /* patch membaca params terbaru lewat ref: closure timeout
+     debounce lama menimpa perubahan filter yang terjadi dalam
+     jendela 300 ms sesudah ketikan terakhir (putaran 282). */
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
   function patch(next: Record<string, string | string[] | number | undefined>, resetPage = true) {
-    const p = new URLSearchParams(params);
+    const p = new URLSearchParams(paramsRef.current);
     for (const [k, v] of Object.entries(next)) {
       p.delete(k);
       if (Array.isArray(v)) v.forEach((item) => p.append(k, item));
       else if (v !== undefined && v !== "") p.set(k, String(v));
     }
     if (resetPage) p.delete("page");
+    /* Halaman kartu hanya bertahan bila patch ini memang
+       menulisnya: filter, pencarian, ukuran, dan halaman
+       server berubah semuanya memulai potongan kartu dari
+       awal (putaran 286). */
+    if (!("cpage" in next)) p.delete("cpage");
     setParams(p, { replace: true });
     /* Pilihan massal hanya dilepas saat filter, pencarian, atau
        ukuran halaman berubah (resetPage): berpindah halaman server
@@ -588,7 +654,7 @@ export function Configured() {
        diam, operator memilih lintas halaman untuk satu aksi massal
        (putaran 126). Bar aksi massal menyebut total pilihannya,
        jadi pilihan lintas halaman tetap terlihat hitungannya. */
-    if (resetPage) setPicked([]);
+    if (resetPage) { setPicked([]); setPickedStates(new Map()); setPickedLabels(new Map()); }
     /* Nota hasil aksi (ekspor, aksi massal) menilai pilihan dan
        filter sebelumnya: filter, pencarian, atau ukuran halaman
        yang berubah membuatnya basi di atas daftar baru, jadi
@@ -600,49 +666,84 @@ export function Configured() {
   const filterQuery = { q, page, size, ...multi };
   const onus = useQuery({
     queryKey: ["onus", filterQuery],
-    queryFn: () => api<Page<OnuRow>>(`/api/onus${qsMulti({ ...filterQuery, sort: "serial" })}`),
-    refetchInterval: 60_000,  // DESIGN 13: auto-refresh 60 detik
+    queryFn: () => api<Page<OnuRow>>(`/api/onus${qsMulti({ ...filterQuery, sort: "-auth_date" })}`),
+    /* Selagi dialog massal terbuka penyegaran dipercepat
+       (putaran 298): penilaian arah set_state yang berubah
+       membaca baris tampil terkini, dan 60 detik lama membuat
+       banner arah berubah datang terlambat. */
+    refetchInterval: bulk ? 15_000 : 60_000,  // DESIGN 13: auto-refresh 60 detik
     placeholderData: keepPreviousData,
   });
-  const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts"), staleTime: 300_000 });
-  const vlans = useQuery({ queryKey: ["vlans"], queryFn: () => api<Vlan[]>("/api/vlans"), staleTime: 300_000 });
-  const zones = useQuery({ queryKey: ["zones"], queryFn: () => api<Zone[]>("/api/zones"), staleTime: 300_000 });
+  /* Try Again yang berhasil melepas kartu galat atau banner basi
+     dari DOM bersama tombol yang sedang terfokus, jadi fokus
+     jatuh ke body tepat saat daftarnya pulih (terbukti live
+     desktop dan mobile putaran 496 dengan respons daftar
+     digagalkan lalu dipulihkan di browser uji: activeElement
+     BODY di keduanya). Fokus pindah ke isian cari yang selalu
+     terlihat, ditunda satu frame sampai keadaan barunya
+     terpasang. Try Again yang gagal lagi tidak disentuh,
+     pemulihan fokus sibuk Button mengembalikannya ke tombol
+     Try Again yang masih tampil (pola putaran 494/495). */
+  const retryOnus = async () => {
+    const r = await onus.refetch();
+    if (!r.isError) requestAnimationFrame(() => focusFirstVisible('main input[type="search"]'));
+  };
+  /* Daftar pilihan filter ikut menyegar semenit (putaran
+     298): chip dan opsi filter lama membeku pada nama saat
+     halaman dibuka, jadi zone yang diganti namanya atau
+     splitter yang terhapus tetap mengaku nama lamanya. */
+  const olts = useQuery({ queryKey: ["olts"], queryFn: () => apiList<Olt>("/api/olts"), staleTime: 300_000, refetchInterval: 60_000 });
+  const vlans = useQuery({ queryKey: ["vlans"], queryFn: () => apiList<Vlan>("/api/vlans"), staleTime: 300_000, refetchInterval: 60_000 });
+  const zones = useQuery({ queryKey: ["zones"], queryFn: () => apiList<Zone>("/api/zones"), staleTime: 300_000, refetchInterval: 60_000 });
   const splitters = useQuery({
-    queryKey: ["splitters"], queryFn: () => api<Splitter[]>("/api/splitters"),
-    staleTime: 300_000,
+    queryKey: ["splitters"], queryFn: () => apiList<Splitter>("/api/splitters"),
+    staleTime: 300_000, refetchInterval: 60_000,
   });
   const profiles = useQuery({
-    queryKey: ["speed-profiles"], queryFn: () => api<SpeedProfile[]>("/api/speed-profiles"),
-    staleTime: 300_000,
+    queryKey: ["speed-profiles"], queryFn: () => apiList<SpeedProfile>("/api/speed-profiles"),
+    staleTime: 300_000, refetchInterval: 60_000,
   });
   const onuTypeCatalog = useQuery({
-    queryKey: ["onu-types"], queryFn: () => api<OnuType[]>("/api/onu-types"),
-    staleTime: 300_000,
+    queryKey: ["onu-types"], queryFn: () => apiList<OnuType>("/api/onu-types"),
+    staleTime: 300_000, refetchInterval: 60_000,
+  });
+  /* Nilai tipe tersimpan berbeda dari server (putaran 302):
+     tipe legacy perangkat yang hanya ada di halaman lain
+     kini bisa dipilih, bukan hanya katalog dan baris halaman
+     aktif. Plafon 1.000 dengan total jujur dari header. */
+  const onuTypeOptions = useQuery({
+    queryKey: ["onus", "type-options"],
+    queryFn: () => apiList<string>("/api/onus/type-options"),
+    staleTime: 300_000, refetchInterval: 60_000,
   });
   const tr069Profiles = useQuery({
-    queryKey: ["tr069-profiles"], queryFn: () => api<Tr069Profile[]>("/api/settings/tr069/profiles"),
-    staleTime: 300_000,
+    queryKey: ["tr069-profiles"], queryFn: () => apiList<Tr069Profile>("/api/settings/tr069/profiles"),
+    staleTime: 300_000, refetchInterval: 60_000,
   });
   /* Opsi port PON dari detail OLT dalam scope: diambil hanya
      saat panel filter terbuka atau chip port PON aktif, supaya
      muat halaman biasa tidak membayar detail semua OLT. Kunci
      query sama dengan halaman Detail OLT, jadi cache terbagi. */
   const ponDetails = useQueries({
-    queries: (olts.data ?? []).map((o) => ({
+    queries: (olts.data?.items ?? []).map((o) => ({
       queryKey: ["olts", o.id, "detail"],
       queryFn: () => api<OltDetail>(`/api/olts/${o.id}`),
       staleTime: 300_000,
+      /* Opsi PON ikut menyegar semenit selagi panel terbuka
+         (putaran 300), setoken katalog filter lain putaran 298:
+         label PON basi lama bertahan 5 menit. */
+      refetchInterval: 60_000,
       enabled: showMoreFilters || multi.pon_port_id.length > 0,
     })),
   });
   const ponOptions = useMemo(() => {
     const out: { value: string; label: string }[] = [];
-    (olts.data ?? []).forEach((o, i) => {
+    (olts.data?.items ?? []).forEach((o, i) => {
       for (const p of ponDetails[i]?.data?.pon_ports ?? []) {
         /* OLT nonaktif ditandai seperti select Unconfigured:
            ONU-nya berstatus beku dan tabel tidak punya kolom
            Seen untuk membaca kebekuannya (putaran 272). */
-        out.push({ value: String(p.id), label: `${o.name}${o.is_active ? "" : " (inactive)"} ${p.slot}/${p.port}` });
+        out.push({ value: String(p.id), label: `${oltOptionLabel(olts.data?.items ?? [], o, !!olts.data?.truncated)}${o.is_active ? "" : " (inactive)"} ${p.slot}/${p.port}` });
       }
     });
     return out;
@@ -656,41 +757,93 @@ export function Configured() {
        tampil selagi ekspor berikutnya berjalan (putaran 132, pola
        onMutate runBulk putaran 128). */
     onMutate: () => { setNote(null); setDownloadError(""); },
+    /* Ekspor memakai teks cari terkini, bukan q alamat yang
+       masih menunggu debounce: klik ekspor dalam jendela 300 ms
+       lama mengekspor pencarian sebelumnya (putaran 282). */
     mutationFn: () => download(
-      `/api/onus/export.csv${qsMulti({ ...filterQuery, page: undefined, size: undefined, sort: "serial" })}`,
+      `/api/onus/export.csv${qsMulti({ ...filterQuery, q: searchText, page: undefined, size: undefined, sort: "-auth_date" })}`,
       "onu.csv",
     ),
     /* Sukses ekspor dinyatakan sebagai nota status: download yang
        mulai diam-diam tidak memberi tahu pengguna keyboard dan
        pembaca layar bahwa berkasnya sudah dibuat. */
-    onSuccess: (name) => { setDownloadError(""); setNote({ text: `CSV export completed, the ${name} file was downloaded.`, warn: false }); },
+    onSuccess: (r) => {
+      setDownloadError("");
+      setNote(r.truncated
+        ? { text: `CSV export truncated: the ${r.name} file contains the first 50,000 of ${r.total !== null ? nf.format(r.total) : "more"} rows (backend limit). Narrow the filters to export the rest.`, warn: true }
+        : { text: `CSV export completed, the ${r.name} file was downloaded.`, warn: false });
+    },
     onError: (e: Error) => { setNote(null); setDownloadError(e.message); },
   });
 
   /* Aksi set_state massal mengikuti keadaan pilihan: semua terpilih sudah
    * nonaktif (admin_state disabled) berarti maksudnya mengaktifkan kembali,
    * bukan mengirim job nonaktif yang tidak mengubah apa pun. Pilihan
-   * campuran tetap Nonaktifkan. Hanya baris halaman tampil yang diketahui
-   * keadaannya; pilihan dari halaman lain membuat hitungan tidak lengkap
-   * dan jatuh ke Nonaktifkan. */
-  const pickedRows = (onus.data?.items ?? []).filter((o) => picked.includes(o.serial_number));
-  const bulkEnable = picked.length > 0 && pickedRows.length === picked.length
-    && pickedRows.every((o) => o.admin_state === "disabled");
-  const bulkLabel = (a: BulkAction) => (a === "set_state" ? (bulkEnable ? "Enable" : "Disable") : BULK_LABELS[a]);
+   * campuran tetap Nonaktifkan. Keadaan dinilai dari catatan per serial
+   * saat dipilih (pickedStates): penilaian lama hanya mengenal baris
+   * halaman tampil, jadi pilihan lintas halaman yang semuanya nonaktif
+   * jatuh ke Nonaktifkan dan tombolnya mengaku arah yang salah
+   * (putaran 280). Serial tanpa catatan (tidak mungkin lewat jalur
+   * pilih mana pun) tetap jatuh ke Nonaktifkan. */
+  /* Arah dinilai dari ringkasan admin_state hidup seluruh
+     pilihan (POST /api/onus/bulk/state-summary, putaran 300):
+     catatan pickedStates hanya disegarkan dari baris halaman
+     tampil, jadi pilihan lintas halaman yang keadaannya
+     berubah tidak pernah terdeteksi. Catatan lokal tetap
+     cadangan selagi ringkasan belum tiba. */
+  const bulkSummary = useQuery({
+    queryKey: ["bulk-state", picked.join(",")],
+    queryFn: () => api<{ total: number; enabled: number; disabled: number; unknown: number; ambiguous: number; missing: number; all_disabled: boolean }>(
+      "/api/onus/bulk/state-summary", { method: "POST", json: { serials: picked } }),
+    enabled: picked.length > 0 && picked.length <= 200,
+    refetchInterval: bulk ? 15_000 : 30_000,
+  });
+  const bulkEnable = bulkSummary.data
+    ? bulkSummary.data.all_disabled
+    : picked.length > 0 && picked.every((s) => pickedStates.get(s) === "disabled");
+  const openBulk = (a: BulkAction) => {
+    setBulkFrozenEnable(a === "set_state" ? bulkEnable : null);
+    setBulkSerials([...picked]);
+    setBulk(a);
+  };
+  const bulkDialogEnable = bulk === "set_state" ? (bulkFrozenEnable ?? bulkEnable) : bulkEnable;
+  const bulkDirectionChanged = bulk === "set_state" && bulkFrozenEnable !== null && bulkEnable !== bulkFrozenEnable;
+  /* Ringkasan yang gagal atau belum tiba tidak bisa memvonis
+     arah set_state maupun hitungan hilang: cadangan snapshot
+     pickedStates hanya untuk label bar, dialog tidak boleh
+     mengonfirmasi arah dari cadangan itu (putaran 314, pola
+     F312-2). Data basi tertahan cache sesudah penyegaran
+     gagal juga belum terverifikasi. */
+  const bulkUnverified = bulkSummary.isError || !bulkSummary.data;
+  const bulkSetStateUnverified = bulk === "set_state" && bulkUnverified;
+  const bulkMissing = bulkUnverified ? 0 : (bulkSummary.data?.missing ?? 0);
+  /* Serial ambigu (terdaftar di lebih dari satu OLT dalam scope)
+     ditolak backend per serial saat antre seperti serial hilang,
+     dan admin_state unknown berarti keadaan kini belum terbaca
+     (putaran 318): dialog lama hanya menyebut missing, jadi
+     konfirmasi mengaku satu job per ONU padahal serial ambigu
+     pasti dilaporkan gagal dan arah set_state menimpa ONU yang
+     keadaan adminnya belum terbaca tanpa dinyatakan. */
+  const bulkAmbiguous = bulkUnverified ? 0 : (bulkSummary.data?.ambiguous ?? 0);
+  const bulkUnknown = bulkUnverified ? 0 : (bulkSummary.data?.unknown ?? 0);
+  const bulkDialogLabel = bulk ? (bulk === "set_state" ? (bulkDialogEnable ? "Enable" : "Disable") : BULK_LABELS[bulk]) : "";
 
   const runBulk = useMutation({
     /* Percobaan baru membatalkan nota aksi sebelumnya: banner
        lama tidak boleh tetap menilai percobaan yang sedang
        berjalan (putaran 128). */
     onMutate: () => setNote(null),
-    mutationFn: (action: BulkAction) =>
+    mutationFn: ({ action, enable, serials }: { action: BulkAction; enable: boolean; serials: string[] }) =>
       api<BulkActionResult>("/api/onus/bulk", {
         method: "POST",
         /* confirm:true wajib di server untuk bulk destruktif
            (delete/reboot/nonaktif, putaran 274 A274-5): mutasi
-           ini hanya jalan dari dialog konfirmasi bulk. */
-        json: { serials: picked, action, ...(action === "set_state" ? { enabled: bulkEnable } : {}),
-          ...(action === "delete_onu" || action === "reboot_onu" || (action === "set_state" && !bulkEnable) ? { confirm: true } : {}) },
+           ini hanya jalan dari dialog konfirmasi bulk. Arah
+           set_state adalah arah beku dialog (putaran 292) dan
+           serialnya potret beku dialog (putaran 296), bukan
+           keadaan hidup saat mutasi berjalan. */
+        json: { serials, action, ...(action === "set_state" ? { enabled: enable } : {}),
+          ...(action === "delete_onu" || action === "reboot_onu" || (action === "set_state" && !enable) ? { confirm: true } : {}) },
       }),
     onSuccess: (r) => {
       // Tanpa optimistic update (AGENTS.md): baris baru berubah setelah job selesai.
@@ -700,7 +853,11 @@ export function Configured() {
         warn: r.failed > 0,
       });
       setBulk(null);
+      setBulkFrozenEnable(null);
+      setBulkSerials([]);
       setPicked([]);
+      setPickedStates(new Map());
+      setPickedLabels(new Map());
       qc.invalidateQueries({ queryKey: ["onus"] });
       /* Bar aksi massal lepas bersama pilihan yang dikosongkan, dan
          tombol pemicu dialog ikut hilang: fokus kembali ke isian
@@ -714,6 +871,23 @@ export function Configured() {
   });
 
   const rows = onus.data?.items ?? [];
+  /* Catatan admin_state pilihan disegarkan dari baris tampil
+     terkini: potret saat memilih lama mengaku arah Enable di
+     atas baris yang keadaan adminnya berubah dari luar
+     (putaran 282). Catatan lintas halaman dipertahankan. */
+  useEffect(() => {
+    setPickedStates((prev) => {
+      let changed = false;
+      const next = new Map(prev);
+      for (const r of rows) {
+        if (next.has(r.serial_number) && next.get(r.serial_number) !== r.admin_state) {
+          next.set(r.serial_number, r.admin_state ?? "");
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, [rows]);
   const total = onus.data?.total ?? 0;
   const pages = Math.max(Math.ceil(total / size), 1);
   // Clamp page ke halaman terakhir bila total menyusut (pola yang sama dengan Logs).
@@ -734,6 +908,7 @@ export function Configured() {
     if (q !== "") clean.set("q", q);
     if (params.get("page") !== null) clean.set("page", String(page));
     if (params.get("size") !== null) clean.set("size", String(size));
+    if (params.get("cpage") !== null) clean.set("cpage", String(cardPage));
     for (const k of MULTI_KEYS) multi[k].forEach((v) => clean.append(k, v));
     if (clean.toString() !== params.toString()) setParams(clean, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -749,8 +924,18 @@ export function Configured() {
      halaman membuat keduanya berbeda (putaran 126). */
   const allPicked = rows.length > 0 && rows.every((r) => pickedSet.has(r.serial_number));
   const somePicked = rows.some((r) => pickedSet.has(r.serial_number));
-  const togglePick = useCallback((serial: string, checked: boolean) => {
+  const togglePick = useCallback((serial: string, checked: boolean, adminState: string | null, label: string) => {
     setPicked((prev) => (checked ? [...prev, serial] : prev.filter((s) => s !== serial)));
+    setPickedStates((prev) => {
+      const next = new Map(prev);
+      if (checked) next.set(serial, adminState ?? ""); else next.delete(serial);
+      return next;
+    });
+    setPickedLabels((prev) => {
+      const next = new Map(prev);
+      if (checked) next.set(serial, label); else next.delete(serial);
+      return next;
+    });
   }, []);
   const goOnu = useCallback((id: number) => { navigate(`/onu/${id}`); }, [navigate]);
 
@@ -760,22 +945,28 @@ export function Configured() {
        pon_port_id di bawah: data undefined sesudah galat bukan
        "Loading…" selamanya untuk chip filter yang aktif
        (putaran 262). */
-    const find = <T extends { id: number }>(list: T[] | undefined, isError: boolean, name: (t: T) => string) => {
+    /* Daftar terpotong plafon master (putaran 286): nilai di
+       luar baris termuat belum tentu tidak ada, jadi chipnya
+       menjawab #id seperti keadaan galat, bukan "Not found". */
+    const find = <T extends { id: number }>(list: T[] | undefined, isError: boolean, truncated: boolean, name: (t: T) => string) => {
       if (list === undefined) return isError ? `#${value}` : "Loading…";
       const hit = list.find((x) => String(x.id) === value);
-      return hit ? name(hit) : "Not found";
+      /* Daftar basi tertahan cache selagi penyegarannya gagal
+         tidak bisa memvonis nilai hilang: #id seperti cabang
+         pon_port_id, bukan "Not found" (putaran 314). */
+      return hit ? name(hit) : truncated || isError ? `#${value}` : "Not found";
     };
     switch (key) {
       case "status": return STATUS_OPTIONS.find((o) => o.value === value)?.label ?? "Not found";
       case "signal": return SIGNAL_OPTIONS.find((o) => o.value === value)?.label ?? "Not found";
-      case "olt_id": return find(olts.data, olts.isError, (o) => o.is_active ? o.name : `${o.name} (inactive)`);
-      case "vlan_id": return find(vlans.data, vlans.isError, (v) => `VLAN ${v.vlan_id}`);
-      case "zone_id": return find(zones.data, zones.isError, (z) => z.name);
-      case "splitter_id": return find(splitters.data, splitters.isError, (s) => s.name);
-      case "download_speed_profile_id": return find(profiles.data, profiles.isError, (p) => p.name);
-      case "upload_speed_profile_id": return find(profiles.data, profiles.isError, (p) => p.name);
+      case "olt_id": return find(olts.data?.items, olts.isError, !!olts.data?.truncated, (o) => o.is_active ? oltOptionLabel(olts.data?.items ?? [], o, !!olts.data?.truncated) : `${oltOptionLabel(olts.data?.items ?? [], o, !!olts.data?.truncated)} (inactive)`);
+      case "vlan_id": return find(vlans.data?.items, vlans.isError, !!vlans.data?.truncated, (v) => `VLAN ${v.vlan_id}`);
+      case "zone_id": return find(zones.data?.items, zones.isError, !!zones.data?.truncated, (z) => zoneNameOf(z));
+      case "splitter_id": return find(splitters.data?.items, splitters.isError, !!splitters.data?.truncated, (s) => splitterNameOf(s));
+      case "download_speed_profile_id": return find(profiles.data?.items, profiles.isError, !!profiles.data?.truncated, (p) => speedProfileNameOf(p));
+      case "upload_speed_profile_id": return find(profiles.data?.items, profiles.isError, !!profiles.data?.truncated, (p) => speedProfileNameOf(p));
       case "config_method": return CONFIG_METHOD_OPTIONS.find((o) => o.value === value)?.label ?? "Not found";
-      case "tr069_profile_id": return find(tr069Profiles.data, tr069Profiles.isError, (p) => p.name);
+      case "tr069_profile_id": return find(tr069Profiles.data?.items, tr069Profiles.isError, !!tr069Profiles.data?.truncated, (p) => tr069ProfileNameOf(p));
       case "wan_mode": return WAN_MODE_OPTIONS.find((o) => o.value === value)?.label ?? "Not found";
       case "onu_mode": return ONU_MODE_OPTIONS.find((o) => o.value === value)?.label ?? "Not found";
       case "admin_state": return ADMIN_STATE_OPTIONS.find((o) => o.value === value)?.label ?? "Not found";
@@ -789,9 +980,19 @@ export function Configured() {
            port yang mungkin ada di OLT yang detailnya gagal
            (putaran 202). */
         if (olts.isPending || ponLoading) return "Loading…";
-        if (olts.isError || ponError) return `#${value}`;
+        /* Daftar OLT terpotong plafon master: opsi PON hanya
+           mencakup OLT termuat, jadi port OLT di luar baris
+           termuat belum tentu tidak ada; chipnya menjawab #id
+           seperti kunci daftar lain (putaran 290, pola
+           putaran 286 yang terlewat cabang ini). */
+        if (olts.isError || ponError || olts.data?.truncated) return `#${value}`;
         return "Not found";
       }
+      /* Chip tipe mengikuti ejaan katalog seperti nilai
+         MultiFilter-nya (putaran 292): tautan ?onu_type=f609
+         lama berchip "f609" padahal katalog dan backend
+         menamainya "F609". */
+      case "onu_type": return onuTypes.find((o) => o.value.toLowerCase() === value.toLowerCase())?.value ?? value;
       case "mgmt_ip": return MGMT_IP_OPTIONS.find((o) => o.value === value)?.label ?? "Not found";
       case "wan_remote": return WAN_REMOTE_OPTIONS.find((o) => o.value === value)?.label ?? "Not found";
       default: return value;
@@ -805,6 +1006,12 @@ export function Configured() {
     pon_port_id: "PON Port", mgmt_ip: "Management IP", wan_remote: "WAN Remote Access",
   };
   const activeChips = MULTI_KEYS.flatMap((k) => multi[k].map((v) => ({ key: k, value: v })));
+  /* Vonis tersaring dinilai dari q yang dijawab server (hasil
+     debounce di alamat), bukan ketikan mentah searchText: selagi
+     debounce 300 ms berjalan sesudah teks dikosongkan, server
+     masih menyaring istilah lama dan daftar kosongnya bukan
+     armada kosong (putaran 308, pola F307-1 tab ONU List). */
+  const filtering = q.trim() !== "" || activeChips.length > 0;
   const moreActiveCount = MORE_KEYS.reduce((n, k) => n + multi[k].length, 0);
   /* Filter status hanya lewat MultiFilter "Status" (perintah pemilik
    * 2026-12-02: baris pill cepat Semua/Online/LOS/Down/PowerDown/Unknown/
@@ -813,19 +1020,34 @@ export function Configured() {
    * attenuation tinggi = filter Signal Fair+Weak+Critical di Filter lainnya.
    * Tautan Dashboard ?status=... tetap jalan dan tercermin di dropdown
    * Status + chip filter aktif. */
-  // Opsi tipe = gabungan katalog + nilai yang muncul di baris. Mengganti opsi
+  // Opsi tipe = gabungan katalog + nilai tersimpan server
+  // (type-options, putaran 302) + nilai baris halaman aktif
+  // sebagai cadangan. Mengganti opsi
   // sepenuhnya dengan katalog TIDAK aman: Onu.onu_type adalah string bebas
   // (nama katalog saat authorize, tapi bisa juga tipe pending/legacy seperti
   // "ALL-ONT"), sehingga tipe di luar katalog akan hilang dari filter dan
   // tidak bisa dipilih lagi. Gabungan ini memperbaiki keterbatasan lama
   // (opsi hanya dari halaman aktif) tanpa menghilangkan tipe yang sudah ada.
-  const onuTypes = useMemo(
-    () => [...new Set([
-      ...(onuTypeCatalog.data ?? []).map((t) => t.name),
-      ...rows.map((r) => r.onu_type).filter((t): t is string => !!t),
-    ])].map((t) => ({ value: t, label: t })),
-    [onuTypeCatalog.data, rows],
-  );
+  /* Dedupe tanpa peka huruf dengan ejaan katalog menang
+     (putaran 300): Set peka-huruf lama membuat katalog
+     "F609" dan baris "f609" menjadi dua opsi, dan opsi
+     barisnya tidak pernah tampak tercentang karena nilai
+     terpilih dipetakan ke ejaan katalog. */
+  const onuTypes = useMemo(() => {
+    const byKey = new Map<string, string>();
+    for (const t of (onuTypeCatalog.data?.items ?? []).map((x) => x.name)) byKey.set(t.toLowerCase(), t);
+    /* Nilai tersimpan dari type-options server (putaran 302)
+       sesudah katalog supaya ejaan katalog menang, lalu baris
+       halaman aktif sebagai cadangan selagi opsi server
+       belum termuat atau gagal. */
+    for (const t of onuTypeOptions.data?.items ?? []) {
+      if (!byKey.has(t.toLowerCase())) byKey.set(t.toLowerCase(), t);
+    }
+    for (const t of rows.map((r) => r.onu_type).filter((x): x is string => !!x)) {
+      if (!byKey.has(t.toLowerCase())) byKey.set(t.toLowerCase(), t);
+    }
+    return [...byKey.values()].map((t) => ({ value: t, label: t }));
+  }, [onuTypeCatalog.data, onuTypeOptions.data, rows]);
 
   /* Kontrol filter dipakai dua cabang (DRY, tanpa salinan logika): desktop
    * inline, mobile isian cari terlihat + sisanya di MobileFilterHead.
@@ -843,6 +1065,8 @@ export function Configured() {
        melewati patch membuat pilihan dan nota ekspor filter lama
        bertahan di atas daftar tanpa filter (putaran 132). */
     setPicked([]);
+    setPickedStates(new Map());
+    setPickedLabels(new Map());
     setNote(null);
     setDownloadError("");
     /* Tombol reset melepas dirinya sendiri (chip dan keadaan kosong
@@ -864,10 +1088,26 @@ export function Configured() {
        (tangkapan sebelum putaran 254); cakupan utuhnya tetap
        disebut aria-label. */
     <SearchField value={searchText} onChange={setSearchText} maxLength={200}
-                 placeholder="Search name, serial, address…" ariaLabel="Search ONUs by name, serial number, or address"
+                 placeholder="Search name, serial, address…" ariaLabel="Search name, serial, address…: Search ONUs by customer or ONU name, serial number, customer ID, MAC address, address, PPPoE username, or external ID"
                  wrapperClassName="relative min-w-56 flex-1 max-sm:basis-full sm:max-w-md" />
   );
-  const resetButton = (activeChips.length > 0 || q) ? (
+  /* Toolbar hanya saat hasil tidak kosong (pola Unconfigured dan
+     daftar lain putaran 122): keadaan kosong tersaring sudah
+     memegang Reset filters fiber sendiri, jadi tombol quiet
+     toolbar lama membuat satu aksi tampil dua kali di desktop
+     dan mobile (tangkapan putaran 424). Galat tetap memegang
+     reset toolbar karena aksi galatnya hanya untuk 404.
+     Selagi muat awal atau placeholder kosong berjalan Reset ikut
+     tampil (putaran 581, pola Logs 574): di mobile tombol ini
+     membungkus ke baris sendiri di bawah isian cari setinggi
+     44px plus celah 16px, jadi kemunculannya sesudah data tiba
+     menggeser kepala Filter turun 60px (terukur live q=a 390px:
+     kepala Filter y225 selagi skeleton, y285 sesudah tiba, Reset
+     x20 y221); desktop sebaris x880 y172 dan tabel tetap y235.
+     Hasil kosong yang sudah tiba tetap hanya Reset empty state. */
+  const resetButton = filtering && (rows.length > 0 || onus.isPending
+    || (onus.isPlaceholderData && !onus.isError && rows.length === 0)
+    || onus.isError) ? (
     <Button variant="quiet" onClick={resetFilters}>
       Reset filters
     </Button>
@@ -879,8 +1119,8 @@ export function Configured() {
   const restControls = (showReset: boolean, idSuffix: string) => (
     <>
       <MultiFilter label="OLT" value={multi.olt_id} onChange={(v) => patch({ olt_id: v })}
-        loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} retryBusy={olts.isFetching}
-        options={(olts.data ?? []).map((o) => ({ value: String(o.id), label: o.is_active ? o.name : `${o.name} (inactive)` }))} />
+        loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} truncated={listTruncation(olts.data)}
+        options={(olts.data?.items ?? []).map((o) => ({ value: String(o.id), label: o.is_active ? oltOptionLabel(olts.data?.items ?? [], o, !!olts.data?.truncated) : `${oltOptionLabel(olts.data?.items ?? [], o, !!olts.data?.truncated)} (inactive)` }))} />
       <MultiFilter label="Status" value={multi.status} onChange={(v) => patch({ status: v })}
         options={STATUS_OPTIONS} />
       {/* md (42px), sejajar isian cari dan MultiFilter di baris yang sama;
@@ -893,7 +1133,13 @@ export function Configured() {
           tertutup dan hanya chip di bawahnya yang mengakuinya
           (putaran 198). */}
       <Button variant={moreActiveCount ? "brandSoft" : "secondary"} onClick={() => setShowMoreFilters((v) => !v)} aria-expanded={showMoreFilters} aria-controls={`configured-filter-lainnya-${idSuffix}`}
-              aria-label={moreActiveCount ? `More filters, ${nf.format(moreActiveCount)} selected` : "More filters"}>
+              /* Nama aksesibel mengikuti teks terlihatnya (putaran
+                 351): panel terbuka teksnya "Hide filters", tetapi
+                 aria-label lama tetap "More filters" sehingga
+                 perintah suara dan pembaca layar menyebut aksi
+                 kebalikan dari yang terlihat, beda chevron kartu
+                 halaman ini yang namanya mengikuti keadaan. */
+              aria-label={moreActiveCount ? `${showMoreFilters ? "Hide" : "More"} filters, ${nf.format(moreActiveCount)} selected` : showMoreFilters ? "Hide filters" : "More filters"}>
         {showMoreFilters ? "Hide filters" : "More filters"}{moreActiveCount ? ` · ${moreActiveCount}` : ""}
       </Button>
       {showMoreFilters && (
@@ -928,82 +1174,105 @@ export function Configured() {
               226); gap-3 rata lama membuat baris kontrol
               kedua 12px, lebih rapat dari ritme bungkus
               bilah alat halaman yang sama (putaran 228). */}
-          <div className="flex flex-col gap-5">
-            <div role="group" aria-labelledby={`configured-filter-grup-device-${idSuffix}`}>
-              <p id={`configured-filter-grup-device-${idSuffix}`} className={`${metaLabel} mb-3`}>Device</p>
-              <div className={`${wrapRow} items-center`}>
-            <MultiFilter label="Signal" value={multi.signal} onChange={(v) => patch({ signal: v })}
-              options={SIGNAL_OPTIONS} />
-            {/* Label utuh seperti isian ONU Type Authorize dan
-                drawer Preset serta MetaItem kartu halaman ini:
-                "Type" polos satu-satunya nama konsep tipe ONU
-                yang disingkat di filter ini (putaran 258). */}
-            <MultiFilter label="ONU Type" value={multi.onu_type} onChange={(v) => patch({ onu_type: v })}
-              loading={onuTypeCatalog.isPending} error={onuTypeCatalog.error?.message ?? null} onRetry={() => onuTypeCatalog.refetch()} retryBusy={onuTypeCatalog.isFetching}
-              options={[{ value: "none", label: "None" }, ...onuTypes]} />
-            {/* Opsi PON Port diturunkan dari daftar OLT + detailnya:
-                daftar OLT yang gagal dimuat membuat detailnya tidak
-                pernah berjalan, jadi keadaan memuat/gagal daftar OLT
-                ikut diteruskan — tanpa ini popover mengaku "No
-                options yet" padahal sebabnya daftar OLT gagal,
-                tidak sejajar chip PON Port yang sudah menjawab
-                "#id" pada galat yang sama (putaran 264). */}
-            <MultiFilter label="PON Port" value={multi.pon_port_id} onChange={(v) => patch({ pon_port_id: v })}
-              loading={olts.isPending || ponLoading} error={ponError ?? olts.error?.message ?? null}
-              onRetry={() => { if (olts.isError) olts.refetch(); ponDetails.forEach((d) => d.refetch()); }}
-              retryBusy={ponDetails.some((d) => d.isFetching)}
-              options={ponOptions} />
+          {/* Dua kolom di desktop (putaran 419): empat kelompok
+              bertumpuk selebar panel menyisakan separuh kanan
+              kosong dan mendorong tabel sekitar 470px ke bawah
+              pada 1600px; grid dua kolom memakai ruang itu
+              tanpa menyempitkan kontrolnya, mobile tetap satu
+              kolom bertumpuk. */}
+          {/* Kolom mandiri per pasangan kelompok (putaran 529):
+              grid baris bersama lama meregangkan keempat kelompok
+              menjadi 132px setinggi kelompok dua baris, sehingga
+              Device dan Location and status yang isinya satu baris
+              (74px) menyisakan ruang kosong 58px di bawah tombolnya
+              dan panel 368px; pasangan Device+Service dan
+              TR-069+Location masing-masing 218px seimbang, urutan
+              DOM/tab dan tumpukan mobile satu kolom tidak berubah. */}
+          <div className="grid gap-5 lg:grid-cols-2 lg:gap-x-10">
+            <div className="flex flex-col gap-5">
+              <div role="group" aria-labelledby={`configured-filter-grup-device-${idSuffix}`}>
+                <p id={`configured-filter-grup-device-${idSuffix}`} className={`${metaLabel} mb-3`}>Device</p>
+                <div className={`${wrapRow} items-center`}>
+              <MultiFilter label="Signal" value={multi.signal} onChange={(v) => patch({ signal: v })}
+                options={SIGNAL_OPTIONS} />
+              {/* Label utuh seperti isian ONU Type Authorize dan
+                  drawer Preset serta MetaItem kartu halaman ini:
+                  "Type" polos satu-satunya nama konsep tipe ONU
+                  yang disingkat di filter ini (putaran 258). */}
+              {/* Nilai onu_type dipetakan ke ejaan katalog yang
+                  cocok tanpa peka huruf: tautan ?onu_type=f609
+                  lama tampil sebagai yatim ganda di popover
+                  sementara backend mencocokkannya per lower(name)
+                  (putaran 282). */}
+              <MultiFilter label="ONU Type" value={multi.onu_type.map((v) => onuTypes.find((o) => o.value.toLowerCase() === v.toLowerCase())?.value ?? v)} onChange={(v) => patch({ onu_type: v })}
+                loading={onuTypeCatalog.isPending || onuTypeOptions.isPending} error={onuTypeCatalog.error?.message ?? onuTypeOptions.error?.message ?? null} onRetry={() => Promise.all([onuTypeCatalog.refetch(), onuTypeOptions.refetch()])} retryBusy={onuTypeCatalog.isFetching || onuTypeOptions.isFetching} truncated={listTruncation(onuTypeCatalog.data) ?? listTruncation(onuTypeOptions.data)}
+                options={[{ value: "none", label: "None" }, ...onuTypes]} />
+              {/* Opsi PON Port diturunkan dari daftar OLT + detailnya:
+                  daftar OLT yang gagal dimuat membuat detailnya tidak
+                  pernah berjalan, jadi keadaan memuat/gagal daftar OLT
+                  ikut diteruskan — tanpa ini popover mengaku "No
+                  options yet" padahal sebabnya daftar OLT gagal,
+                  tidak sejajar chip PON Port yang sudah menjawab
+                  "#id" pada galat yang sama (putaran 264). */}
+              <MultiFilter label="PON Port" value={multi.pon_port_id} onChange={(v) => patch({ pon_port_id: v })}
+                loading={olts.isPending || ponLoading} error={ponError ?? olts.error?.message ?? null}
+                onRetry={() => Promise.all([...(olts.isError ? [olts.refetch()] : []), ...ponDetails.map((d) => d.refetch())])}
+                retryBusy={ponDetails.some((d) => d.isFetching)} truncated={listTruncation(olts.data)}
+                options={ponOptions} />
+                </div>
+              </div>
+              <div role="group" aria-labelledby={`configured-filter-grup-layanan-${idSuffix}`}>
+                <p id={`configured-filter-grup-layanan-${idSuffix}`} className={`${metaLabel} mb-3`}>Service</p>
+                <div className={`${wrapRow} items-center`}>
+              <MultiFilter label="Download Profile" value={multi.download_speed_profile_id}
+                onChange={(v) => patch({ download_speed_profile_id: v })}
+                loading={profiles.isPending} error={profiles.error?.message ?? null} onRetry={() => profiles.refetch()} retryBusy={profiles.isFetching} truncated={listTruncation(profiles.data)}
+                options={[{ value: "none", label: "None" }, ...(profiles.data?.items ?? []).filter((p) => kindIs(p.direction, "download"))
+                  .map((p) => ({ value: String(p.id), label: profileLabel(speedProfileNameOf(p), p.speed_kbps) }))]} />
+              <MultiFilter label="Upload Profile" value={multi.upload_speed_profile_id}
+                onChange={(v) => patch({ upload_speed_profile_id: v })}
+                loading={profiles.isPending} error={profiles.error?.message ?? null} onRetry={() => profiles.refetch()} retryBusy={profiles.isFetching} truncated={listTruncation(profiles.data)}
+                options={[{ value: "none", label: "None" }, ...(profiles.data?.items ?? []).filter((p) => kindIs(p.direction, "upload"))
+                  .map((p) => ({ value: String(p.id), label: profileLabel(speedProfileNameOf(p), p.speed_kbps) }))]} />
+              <MultiFilter label="VLAN" value={multi.vlan_id} onChange={(v) => patch({ vlan_id: v })}
+                loading={vlans.isPending} error={vlans.error?.message ?? null} onRetry={() => vlans.refetch()} retryBusy={vlans.isFetching} truncated={listTruncation(vlans.data)}
+                options={[{ value: "none", label: "None" }, ...(vlans.data?.items ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${vlanOptionLabel(v.vlan_id, v.name)}` }))]} />
+              <MultiFilter label="WAN Mode" value={multi.wan_mode} onChange={(v) => patch({ wan_mode: v })}
+                options={WAN_MODE_OPTIONS} />
+              <MultiFilter label="ONU Mode" value={multi.onu_mode} onChange={(v) => patch({ onu_mode: v })}
+                options={ONU_MODE_OPTIONS} />
+                </div>
               </div>
             </div>
-            <div role="group" aria-labelledby={`configured-filter-grup-layanan-${idSuffix}`}>
-              <p id={`configured-filter-grup-layanan-${idSuffix}`} className={`${metaLabel} mb-3`}>Service</p>
-              <div className={`${wrapRow} items-center`}>
-            <MultiFilter label="Download Profile" value={multi.download_speed_profile_id}
-              onChange={(v) => patch({ download_speed_profile_id: v })}
-              loading={profiles.isPending} error={profiles.error?.message ?? null} onRetry={() => profiles.refetch()} retryBusy={profiles.isFetching}
-              options={[{ value: "none", label: "None" }, ...(profiles.data ?? []).filter((p) => p.direction === "download")
-                .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))]} />
-            <MultiFilter label="Upload Profile" value={multi.upload_speed_profile_id}
-              onChange={(v) => patch({ upload_speed_profile_id: v })}
-              loading={profiles.isPending} error={profiles.error?.message ?? null} onRetry={() => profiles.refetch()} retryBusy={profiles.isFetching}
-              options={[{ value: "none", label: "None" }, ...(profiles.data ?? []).filter((p) => p.direction === "upload")
-                .map((p) => ({ value: String(p.id), label: profileLabel(p.name, p.speed_kbps) }))]} />
-            <MultiFilter label="VLAN" value={multi.vlan_id} onChange={(v) => patch({ vlan_id: v })}
-              loading={vlans.isPending} error={vlans.error?.message ?? null} onRetry={() => vlans.refetch()} retryBusy={vlans.isFetching}
-              options={[{ value: "none", label: "None" }, ...(vlans.data ?? []).map((v) => ({ value: String(v.id), label: `VLAN ${v.vlan_id} · ${v.name}` }))]} />
-            <MultiFilter label="WAN Mode" value={multi.wan_mode} onChange={(v) => patch({ wan_mode: v })}
-              options={WAN_MODE_OPTIONS} />
-            <MultiFilter label="ONU Mode" value={multi.onu_mode} onChange={(v) => patch({ onu_mode: v })}
-              options={ONU_MODE_OPTIONS} />
+            <div className="flex flex-col gap-5">
+              <div role="group" aria-labelledby={`configured-filter-grup-tr069-akses-${idSuffix}`}>
+                <p id={`configured-filter-grup-tr069-akses-${idSuffix}`} className={`${metaLabel} mb-3`}>TR-069 and access</p>
+                <div className={`${wrapRow} items-center`}>
+              <MultiFilter label="Configuration method" value={multi.config_method} onChange={(v) => patch({ config_method: v })}
+                options={CONFIG_METHOD_OPTIONS} />
+              <MultiFilter label="TR-069 Profile" value={multi.tr069_profile_id}
+                onChange={(v) => patch({ tr069_profile_id: v })}
+                loading={tr069Profiles.isPending} error={tr069Profiles.error?.message ?? null} onRetry={() => tr069Profiles.refetch()} retryBusy={tr069Profiles.isFetching} truncated={listTruncation(tr069Profiles.data)}
+                options={[{ value: "none", label: "None" }, ...(tr069Profiles.data?.items ?? []).map((p) => ({ value: String(p.id), label: tr069ProfileNameOf(p) }))]} />
+              <MultiFilter label="Management IP" value={multi.mgmt_ip} onChange={(v) => patch({ mgmt_ip: v })}
+                options={MGMT_IP_OPTIONS} />
+              <MultiFilter label="WAN Remote Access" value={multi.wan_remote} onChange={(v) => patch({ wan_remote: v })}
+                options={WAN_REMOTE_OPTIONS} />
+                </div>
               </div>
-            </div>
-            <div role="group" aria-labelledby={`configured-filter-grup-tr069-akses-${idSuffix}`}>
-              <p id={`configured-filter-grup-tr069-akses-${idSuffix}`} className={`${metaLabel} mb-3`}>TR-069 and access</p>
-              <div className={`${wrapRow} items-center`}>
-            <MultiFilter label="Configuration method" value={multi.config_method} onChange={(v) => patch({ config_method: v })}
-              options={CONFIG_METHOD_OPTIONS} />
-            <MultiFilter label="TR-069 Profile" value={multi.tr069_profile_id}
-              onChange={(v) => patch({ tr069_profile_id: v })}
-              loading={tr069Profiles.isPending} error={tr069Profiles.error?.message ?? null} onRetry={() => tr069Profiles.refetch()} retryBusy={tr069Profiles.isFetching}
-              options={[{ value: "none", label: "None" }, ...(tr069Profiles.data ?? []).map((p) => ({ value: String(p.id), label: p.name }))]} />
-            <MultiFilter label="Management IP" value={multi.mgmt_ip} onChange={(v) => patch({ mgmt_ip: v })}
-              options={MGMT_IP_OPTIONS} />
-            <MultiFilter label="WAN Remote Access" value={multi.wan_remote} onChange={(v) => patch({ wan_remote: v })}
-              options={WAN_REMOTE_OPTIONS} />
-              </div>
-            </div>
-            <div role="group" aria-labelledby={`configured-filter-grup-lokasi-status-${idSuffix}`}>
-              <p id={`configured-filter-grup-lokasi-status-${idSuffix}`} className={`${metaLabel} mb-3`}>Location and status</p>
-              <div className={`${wrapRow} items-center`}>
-            <MultiFilter label="Zone" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}
-              loading={zones.isPending} error={zones.error?.message ?? null} onRetry={() => zones.refetch()} retryBusy={zones.isFetching}
-              options={[{ value: "none", label: "None" }, ...(zones.data ?? []).map((z) => ({ value: String(z.id), label: z.name }))]} />
-            <MultiFilter label="Splitter" value={multi.splitter_id}
-              onChange={(v) => patch({ splitter_id: v })}
-              loading={splitters.isPending} error={splitters.error?.message ?? null} onRetry={() => splitters.refetch()} retryBusy={splitters.isFetching}
-              options={[{ value: "none", label: "None" }, ...(splitters.data ?? []).map((s) => ({ value: String(s.id), label: s.name }))]} />
-            <MultiFilter label="Admin status" value={multi.admin_state} onChange={(v) => patch({ admin_state: v })}
-              options={ADMIN_STATE_OPTIONS} />
+              <div role="group" aria-labelledby={`configured-filter-grup-lokasi-status-${idSuffix}`}>
+                <p id={`configured-filter-grup-lokasi-status-${idSuffix}`} className={`${metaLabel} mb-3`}>Location and status</p>
+                <div className={`${wrapRow} items-center`}>
+              <MultiFilter label="Zone" value={multi.zone_id} onChange={(v) => patch({ zone_id: v })}
+                loading={zones.isPending} error={zones.error?.message ?? null} onRetry={() => zones.refetch()} retryBusy={zones.isFetching} truncated={listTruncation(zones.data)}
+                options={[{ value: "none", label: "None" }, ...(zones.data?.items ?? []).map((z) => ({ value: String(z.id), label: zoneLabelOf(zones.data?.items ?? [], z, !!zones.data?.truncated) }))]} />
+              <MultiFilter label="Splitter" value={multi.splitter_id}
+                onChange={(v) => patch({ splitter_id: v })}
+                loading={splitters.isPending} error={splitters.error?.message ?? null} onRetry={() => splitters.refetch()} retryBusy={splitters.isFetching} truncated={listTruncation(splitters.data)}
+                options={[{ value: "none", label: "None" }, ...(splitters.data?.items ?? []).map((s) => ({ value: String(s.id), label: splitterLabelOf(splitters.data?.items ?? [], s, !!splitters.data?.truncated) }))]} />
+              <MultiFilter label="Admin status" value={multi.admin_state} onChange={(v) => patch({ admin_state: v })}
+                options={ADMIN_STATE_OPTIONS} />
+                </div>
               </div>
             </div>
           </div>
@@ -1032,7 +1301,17 @@ export function Configured() {
               bukan placeholder, jadi kapsul tidak berkedip tiap
               poll. */}
           <CountPill count={onus.isPlaceholderData ? null : onus.data ? total : null} pending={onus.isPending || onus.isPlaceholderData} unit="ONU" />
-          <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} busy={exportCsv.isPending}>
+          {/* Cakupan ekspor ikut nama aksesibel (putaran 337):
+              ekspor mengikuti saringan aktif, tetapi teks
+              "Export CSV" polos terbaca mengekspor semua ONU
+              juga selagi daftar tersaring. */}
+          <Button className="max-md:ml-auto" onClick={() => exportCsv.mutate()} busy={exportCsv.isPending}
+                  /* Sibuk diawali Preparing… seperti teks
+                     terlihatnya, cakupan ekspor tetap ikut
+                     (putaran 353). */
+                  aria-label={exportCsv.isPending
+                    ? (searchText.trim() !== "" || activeChips.length > 0 ? "Preparing… Export CSV of the filtered ONUs" : "Preparing… Export CSV of all ONUs")
+                    : searchText.trim() !== "" || activeChips.length > 0 ? "Export CSV of the filtered ONUs" : "Export CSV of all ONUs"}>
             {exportCsv.isPending ? "Preparing…" : "Export CSV"}
           </Button>
         </div>
@@ -1101,10 +1380,12 @@ export function Configured() {
           {downloadError || note?.text}
         </NoticeBanner>
       )}
-      {total > 50000 && (
+      {total > 50000 && !onus.isPlaceholderData && (
         /* Bentuk banner yang sama dengan peringatan lain di halaman
            ini dan Dashboard: teks warn polos lama terbaca catatan
-           kaki, bukan peringatan batas ekspor. */
+           kaki, bukan peringatan batas ekspor. Selagi placeholder,
+           totalnya milik filter sebelumnya, jadi banner menunggu
+           data filter ini seperti kapsul hitungan (putaran 314). */
         <NoticeBanner tone="warn" role="status" className="mb-6">
           CSV export only exports <span className="font-mono-num">{nf.format(50000)}</span> of <span className="font-mono-num">{nf.format(total)}</span> {pluralUnit("row", total)} (backend limit).
         </NoticeBanner>
@@ -1119,33 +1400,42 @@ export function Configured() {
           tetap tersimpan per serial number lintas halaman kartu. */}
       <TableCard
         caption="Configured ONU list"
-        resetKey={params.toString()}
+        resetKey={`${page}-${size}-${q}-${JSON.stringify(multi)}`}
         cardPageSize={12}
+        cardPage={cardPage}
+        onCardPageChange={(cp) => patch({ cpage: cp > 1 ? cp : undefined }, false)}
         tallRows
-        /* Kartu mobile tertutup terukur 147px untuk nama satu
-           baris (putaran 156): bantalan 42 + kepala berklaster
-           44 + jarak meta 16 + meta Rx/PON 45 (label 16px +
-           nilai kapsul Rx 22px + jarak label-nilai 2px + sisa
-           lh; hitungan lama 36px memakai nilai teks polos).
-           Nama dua baris 162px, strip Rx tanpa bacaan 142px.
+        /* Kartu mobile tertutup terukur ulang putaran 568 dari
+           12 kartu halaman pertama: nama satu baris + kapsul Rx
+           146px, strip Rx tanpa bacaan 141,9px, nama dua baris
+           161,3px. Di kartu sempit (di bawah sekitar 360px:
+           viewport di bawah 400px satu kolom, 640-775px dua
+           kolom) nama modal membungkus dua baris sehingga kartu
+           modal 161,3px, sedangkan skeleton tetap 147px lama
+           membuat empat kartu skeleton ponsel 390px menyusut
+           total sekitar 23px saat data tiba (610,5 berbanding
+           588px) dan di 320px sekitar 74px. Kelas per rentang
+           mencerminkan tinggi modalnya, pola Unconfigured
+           putaran 543 dan Users putaran 558.
            Skeleton bar 67px + celah 4px = pitch baris 71px. */
         skeletonRowClass="h-[67px]"
-        cardSkeletonHeight={147}
-        query={{ ...onus, data: rows }}
+        cardSkeletonHeight={146}
+        cardSkeletonClass="max-[400px]:h-[161px] min-[400px]:max-sm:h-[146px] sm:max-[776px]:h-[161px] min-[776px]:max-lg:h-[146px]"
+        query={{ ...onus, data: rows, refetch: retryOnus }}
         loadingText="Loading configured ONUs…"
         /* Tanpa filter aktif, daftar kosong berarti memang belum ada
            ONU terkonfigurasi, bukan filter yang tidak cocok. */
-        empty={(searchText.trim() !== "" || activeChips.length > 0) ? "No ONUs match these filters." : "No configured ONUs yet."}
+        empty={filtering ? "No ONUs match these filters." : "No configured ONUs yet."}
         /* Ikon kosong tersaring kaca pembesar seperti daftar fokus
            lain (Unconfigured, Settings): ikon halaman polos lama
            membuat hasil filter kosong terbaca armada kosong
            sungguhan (putaran 146). */
-        emptyIcon={(searchText.trim() !== "" || activeChips.length > 0) ? <MagnifyingGlass size={22} aria-hidden /> : <ListBullets size={22} aria-hidden />}
+        emptyIcon={filtering ? <MagnifyingGlass size={22} aria-hidden /> : <ListBullets size={22} aria-hidden />}
         /* Aksi tunggal keadaan kosong adalah aksi utama permukaan itu
            (DESIGN §8: sebab + satu aksi), jadi tombol isi fiber seperti
            Reset filters Unconfigured dan tombol tambah settings, bukan
            tautan quiet yang tenggelam di tengah kartu kosong. */
-        emptyAction={(searchText.trim() !== "" || activeChips.length > 0) ? (
+        emptyAction={filtering ? (
           <Button variant="fiber" onClick={resetFilters}>Reset filters</Button>
         ) : (
           /* Armada kosong tanpa filter bukan jalan buntu: langkah
@@ -1175,11 +1465,31 @@ export function Configured() {
                   halaman tampil: pilihan halaman lain tidak ikut
                   terbuang atau tertimpa (putaran 126). Setengah
                   terpilih di halaman ini tampil indeterminate. */}
-              <input type="checkbox" className={checkboxClass} aria-label="Select all on this page" checked={allPicked}
+              <input type="checkbox" className={checkboxClass} aria-label={`Select all ${nf.format(rows.length)} ${pluralUnit("ONU", rows.length)} on this page`} checked={allPicked}
                      ref={(el) => { if (el) el.indeterminate = somePicked && !allPicked; }}
-                     onChange={(e) => setPicked((prev) => e.target.checked
-                       ? [...new Set([...prev, ...rows.map((r) => r.serial_number)])]
-                       : prev.filter((s) => !rows.some((r) => r.serial_number === s)))} />
+                     onChange={(e) => {
+                       setPicked((prev) => e.target.checked
+                         ? [...new Set([...prev, ...rows.map((r) => r.serial_number)])]
+                         : prev.filter((s) => !rows.some((r) => r.serial_number === s)));
+                       /* Catatan keadaan mengikuti pilihan kepala
+                          yang sama (putaran 280). */
+                       setPickedStates((prev) => {
+                         const next = new Map(prev);
+                         for (const r of rows) {
+                           if (e.target.checked) next.set(r.serial_number, r.admin_state ?? "");
+                           else next.delete(r.serial_number);
+                         }
+                         return next;
+                       });
+                       setPickedLabels((prev) => {
+                         const next = new Map(prev);
+                         for (const r of rows) {
+                           if (e.target.checked) next.set(r.serial_number, onuDisplayName(r));
+                           else next.delete(r.serial_number);
+                         }
+                         return next;
+                       });
+                     }} />
               </span>
             </label>
           /* Kolom centang 5%: label memenuhi sel (tinggi 46px), tetapi
@@ -1187,39 +1497,40 @@ export function Configured() {
              target sentuh efektif di bawah patokan 40px; 5% memberi
              ±46px di lebar tersempit tabel. Ruangnya dari Nama. */
           ), className: "w-[5%] text-center" },
-          { label: "Status", className: "w-[7%] text-center" },
+          /* Di lg (1024 sampai 1279px) Splitter disembunyikan sesuai
+             urutan kolom sekunder DESIGN §9 (Splitter, lalu Zone,
+             lalu Rx OLT) dan ruangnya dibagi ke kolom yang selalu
+             terlihat (putaran 544): sembilan kolom sekaligus di
+             tabel 942px pada 1024px membuat segmen OLT · PON
+             membungkus dua baris di semua baris (ruang pakai 76px
+             dari kebutuhan sekitar 104px, span 40px), Zone
+             Kismantoro01 patah di tengah kata (kebutuhan sekitar
+             90px), kapsul Rx ONU 93px meluber dari ruang pakai
+             85px, dan baris meninggi 95 sampai 113px berbanding
+             71 sampai 79px di 1280px. Lebar lg kini berjumlah 100%
+             tanpa Splitter (5+8+28+15+7+13+13+11): Status 8%
+             memberi ruang pakai 47px untuk kepala 44px, OLT · PON
+             15% memberi 113px, Zone 13% memberi 94px, Rx ONU 13%
+             memberi 94px untuk kapsul 93px. Mulai xl Splitter
+             kembali tampil dan semua lebar kembali ke susunan lama
+             berjumlah 100% (5+7+23+11+7+17+11+10+9); di 2xl
+             Splitter 19% dari Zone 9% seperti putaran 106. */
+          { label: "Status", className: "w-[8%] text-center xl:w-[7%]" },
           /* "Serial number ↑" dilebur ke kolom Nama pelanggan (Tahap 3);
-             sortir server tetap sort=serial di query. Lebar tetap 100%
-             (5+7+23+11+7+17+11+10+9). Rx dilebarkan putaran 20:
-             kapsul bersatuan dBm (putaran 18) membungkus satuannya ke
-             baris kedua di lebar 8%/6%. */
-          { label: "Customer Name", className: "w-[23%]" },
-          { label: "OLT · PON", className: "w-[11%]" },
+             sortir server auth date terbaru dulu di query. */
+          { label: "Customer Name", className: "w-[28%] xl:w-[23%]" },
+          { label: "OLT · PON", className: "w-[15%] xl:w-[11%]" },
           { label: "VLAN", className: "w-[7%] text-right" },
-          /* Splitter 19% dan Zone 11%: Zone 7% memecah kata satu kata
-             seperti Wuryantoro menjadi dua baris di tengah kata
-             (tangkapan 2026-12-04), dan 10% masih memecahnya pada
-             lebar 1024 (ruang pakai ±66px dari kebutuhan ±73px),
-             sedangkan nama ODP panjang memang membungkus dua baris di
-             lebar berapa pun yang wajar. Teks tetap membungkus utuh
-             (permintaan user 2026-10-28), hanya kata zone yang umum
-             kini muat satu baris di semua lebar tabel. */
-          /* Di 2xl Splitter 19% dan Zone 9%: pada lebar itu Zone 9%
-             masih memberi ruang pakai sekitar 88px, di atas kebutuhan
-             kata zone umum sekitar 73px, sedangkan subteks lokasi
-             splitter yang membungkus dua baris mendapat ruangnya
-             (tangkapan putaran 106); lebar lg sampai xl tidak berubah
-             supaya kasus 1024 di atas tetap aman. */
-          { label: "Splitter", className: "hidden w-[17%] lg:table-cell 2xl:w-[19%]" },
-          { label: "Zone", className: "hidden w-[11%] lg:table-cell 2xl:w-[9%]" },
-          { label: "Rx ONU", className: "w-[10%] text-right" },
-          { label: "Rx OLT", className: "hidden w-[9%] text-right lg:table-cell" }]}
+          { label: "Splitter", className: "hidden xl:table-cell xl:w-[17%] 2xl:w-[19%]" },
+          { label: "Zone", className: "hidden w-[13%] lg:table-cell xl:w-[11%] 2xl:w-[9%]" },
+          { label: "Rx ONU", className: "w-[13%] text-right xl:w-[10%]" },
+          { label: "Rx OLT", className: "hidden w-[11%] text-right lg:table-cell xl:w-[9%]" }]}
         card={(o: OnuRow) => (
-          <ConfiguredCard key={o.id} o={o} checked={pickedSet.has(o.serial_number)}
+          <ConfiguredCard key={o.id} o={o} oltLabel={oltLabelById(olts.data?.items ?? [], o.olt_id, o.olt_name, !!olts.data?.truncated)} checked={pickedSet.has(o.serial_number)}
                           onToggle={togglePick} onNavigate={goOnu} />
         )}
         row={(o: OnuRow) => (
-          <ConfiguredRow key={o.id} o={o} checked={pickedSet.has(o.serial_number)}
+          <ConfiguredRow key={o.id} o={o} oltLabel={oltLabelById(olts.data?.items ?? [], o.olt_id, o.olt_name, !!olts.data?.truncated)} checked={pickedSet.has(o.serial_number)}
                          onToggle={togglePick} onNavigate={goOnu} />
         )}
       />
@@ -1232,13 +1543,11 @@ export function Configured() {
          rentang ukuran baru di atas baris lama. Footer ikut
          teredup setoken TableCard selagi placeholder
          (putaran 272). */
-      <div className={onus.isPlaceholderData ? "opacity-60" : undefined} aria-busy={onus.isPlaceholderData || undefined}>
-      <PageFooter from={(onus.data.page - 1) * onus.data.size + 1} to={Math.min(onus.data.page * onus.data.size, total)} total={total} unit="ONU">
+      <PageFooter from={(onus.data.page - 1) * onus.data.size + 1} to={Math.min(onus.data.page * onus.data.size, total)} total={total} unit="ONU" busy={onus.isPlaceholderData}>
         {/* FooterPager bersama (putaran 234): pager + pemilih per
             halaman satu sumber dengan Logs. */}
         <FooterPager page={page} pages={pages} onPage={(p) => patch({ page: p }, false)} label="Configured ONU list pagination" size={size} onSize={(v) => patch({ size: v })} />
       </PageFooter>
-      </div>
       )}
 
       {/* gap-y-2 setoken baris bungkus banner bertombol
@@ -1246,7 +1555,12 @@ export function Configured() {
           kedua di mobile 4px lebih jauh dari baris teksnya
           daripada banner sejenis (putaran 180). */}
       {picked.length > 0 && (
-        <div className={`sticky bottom-[calc(4rem+env(safe-area-inset-bottom))] z-30 mt-4 ${wrapCenterRow} rounded-xl border border-subtle bg-surface p-5 shadow-overlay lg:bottom-0`}>
+        /* +1px: navbar bawah mobile h-16 (64px) plus border atas 1px =
+           65px; bottom 4rem saja membuat bar ini tumpang tindih
+           geometris 1px dengan navbar (terukur putaran 532: bar
+           bottom 780px, navbar mulai y=779px di viewport 844px).
+           Pola sama di bar aksi AuthorizeOnu. */
+        <div className={`sticky bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] z-30 mt-4 ${wrapCenterRow} rounded-xl border border-subtle bg-surface p-5 shadow-overlay lg:bottom-0`}>
           {/* Hitungan terumumkan: bar ini muncul jauh dari kotak yang
               dicentang, pembaca layar tidak tahu pilihan bertambah. */}
           {/* text-sm setoken teks semibold lain di bar yang sama
@@ -1273,43 +1587,56 @@ export function Configured() {
               layanan pelanggan: garis rose (danger) seperti kelompok
               destruktif Detail ONU, bukan secondary yang sama dengan
               Batal pilih. Aktifkan bukan destruktif, tetap secondary. */}
-          <Button size="sm" variant="danger" blocked={picked.length > 200} aria-label={`Reboot ${nf.format(picked.length)} selected ${pluralUnit("ONU", picked.length)}${picked.length > 200 ? " (exceeds the limit of 200 ONUs per bulk action)" : ""}`} onClick={() => setBulk("reboot_onu")}>Reboot</Button>
-          <Button size="sm" variant="danger" blocked={picked.length > 200} aria-label={`Resync ${nf.format(picked.length)} selected ${pluralUnit("ONU", picked.length)}${picked.length > 200 ? " (exceeds the limit of 200 ONUs per bulk action)" : ""}`} onClick={() => setBulk("resync_onu")}>Resync</Button>
-          <Button size="sm" variant={bulkEnable ? "secondary" : "danger"} blocked={picked.length > 200} aria-label={`${bulkEnable ? "Enable" : "Disable"} ${nf.format(picked.length)} selected ${pluralUnit("ONU", picked.length)}${picked.length > 200 ? " (exceeds the limit of 200 ONUs per bulk action)" : ""}`} onClick={() => setBulk("set_state")}>{bulkEnable ? "Enable" : "Disable"}</Button>
-          <Button size="sm" aria-label={`Clear selection of ${nf.format(picked.length)} ${pluralUnit("ONU", picked.length)}`} onClick={() => { setPicked([]); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Clear selection</Button>
+          {/* Dialog konfirmasi bulk dibuka manual tanpa
+              Dialog.Trigger Radix: tiap pemicu menyatakan
+              haspopup dialog dan expanded mengikuti aksi
+              bulk-nya sendiri, pola pemicu TR-069 putaran 372.
+              Keadaan terhalang di atas 200 pun tetap membuka
+              dialog yang menyebut sebabnya, jadi haspopup
+              tidak bersyarat (putaran 373). */}
+          <Button size="sm" variant="danger" blocked={picked.length > 200} aria-label={`Reboot ${nf.format(picked.length)} selected ${pluralUnit("ONU", picked.length)}${picked.length > 200 ? " (exceeds the limit of 200 ONUs per bulk action)" : ""}`} aria-haspopup="dialog" aria-expanded={bulk === "reboot_onu"} onClick={() => openBulk("reboot_onu")}>Reboot</Button>
+          <Button size="sm" variant="danger" blocked={picked.length > 200} aria-label={`Resync ${nf.format(picked.length)} selected ${pluralUnit("ONU", picked.length)}${picked.length > 200 ? " (exceeds the limit of 200 ONUs per bulk action)" : ""}`} aria-haspopup="dialog" aria-expanded={bulk === "resync_onu"} onClick={() => openBulk("resync_onu")}>Resync</Button>
+          <Button size="sm" variant={bulkEnable ? "secondary" : "danger"} blocked={picked.length > 200} aria-label={`${bulkEnable ? "Enable" : "Disable"} ${nf.format(picked.length)} selected ${pluralUnit("ONU", picked.length)}${picked.length > 200 ? " (exceeds the limit of 200 ONUs per bulk action)" : ""}`} aria-haspopup="dialog" aria-expanded={bulk === "set_state"} onClick={() => openBulk("set_state")}>{bulkEnable ? "Enable" : "Disable"}</Button>
+          <Button size="sm" aria-label={`Clear selection of ${nf.format(picked.length)} ${pluralUnit("ONU", picked.length)}`} onClick={() => { setPicked([]); setPickedStates(new Map()); setPickedLabels(new Map()); requestAnimationFrame(() => focusFirstVisible('main input[type="search"]')); }}>Clear selection</Button>
           {/* Hapus dipisah visual ke ujung kanan bar (ml-auto) dan terisi
               penuh: aksi paling merusak di bar ini, jangan berderet
               setara dengan aksi destruktif lain. */}
           {isManager && (
-            <Button size="sm" variant="dangerSolid" className="ml-auto" blocked={picked.length > 200} aria-label={`Delete ${nf.format(picked.length)} selected ${pluralUnit("ONU", picked.length)}${picked.length > 200 ? " (exceeds the limit of 200 ONUs per bulk action)" : ""}`} onClick={() => setBulk("delete_onu")}>Delete</Button>
+            <Button size="sm" variant="dangerSolid" className="ml-auto" blocked={picked.length > 200} aria-label={`Delete ${nf.format(picked.length)} selected ${pluralUnit("ONU", picked.length)}${picked.length > 200 ? " (exceeds the limit of 200 ONUs per bulk action)" : ""}`} aria-haspopup="dialog" aria-expanded={bulk === "delete_onu"} onClick={() => openBulk("delete_onu")}>Delete</Button>
           )}
         </div>
       )}
 
       {bulk && (
         <Confirm
-          title={`${bulkLabel(bulk)} ${nf.format(picked.length)} ${pluralUnit("ONU", picked.length)}?`}
+          title={`${bulkDialogLabel} ${nf.format(bulkSerials.length)} ${pluralUnit("ONU", bulkSerials.length)}?`}
           body={`One job is created per ONU and run by the worker. ${
             bulk === "delete_onu"
               ? "The ONUs will be deleted from the OLT and from the Nexfiber list. Signal History will be retained."
               : bulk === "set_state"
-                ? bulkEnable
+                ? bulkDialogEnable
                   ? "ONU services will be re-enabled on the OLT. Changes will only be visible after the jobs complete."
                   : "All ONU services will be turned off on the OLT. Changes will only be visible after the jobs complete."
                 : "Changes will only be visible after the jobs complete."
-          }`}
-          action={bulkLabel(bulk)}
+          }${bulkDirectionChanged ? " The admin state of the selection changed while this dialog was open, so the action direction is no longer the one shown here. Close this dialog and review the selection again." : ""}${bulkMissing > 0 ? ` ${nf.format(bulkMissing)} of the selected ${pluralUnit("ONU", bulkMissing)} ${bulkMissing === 1 ? "is" : "are"} no longer available and will be reported as failed.` : ""}${bulkAmbiguous > 0 ? ` ${nf.format(bulkAmbiguous)} of the selected serial ${pluralUnit("number", bulkAmbiguous)} ${bulkAmbiguous === 1 ? "matches ONUs" : "match ONUs"} on more than one OLT and will be reported as failed.` : ""}${bulk === "set_state" && bulkUnknown > 0 ? ` ${nf.format(bulkUnknown)} of the selected ${pluralUnit("ONU", bulkUnknown)} ${bulkUnknown === 1 ? "has" : "have"} no admin state read yet.` : ""}${bulkUnverified ? " Whether any of the selection is no longer available could not be verified yet; unavailable ONUs will be reported as failed." : ""}`}
+          action={bulkDialogLabel}
           /* Pilihan di atas batas backend membuka dialog ini
              dalam keadaan terhalang: sebabnya terbaca di kaki
-             dialog, bukan hanya di bar yang tertutup dialog. */
-          disabled={picked.length > 200}
-          disabledReason={picked.length > 200 ? "Maximum 200 ONUs per bulk action. Reduce your selection first." : undefined}
+             dialog, bukan hanya di bar yang tertutup dialog.
+             Sebab kaki hanya yang belum tampil di badan atau
+             nota dialog (putaran 594): arah set_state yang
+             berubah sudah kalimat badan, ringkasan yang belum
+             terverifikasi sudah kalimat badan plus nota dan
+             tombol Try Again di bawah. Penahan konfirmasi
+             tetap rantai penuh. */
+          disabled={bulkSerials.length > 200 || bulkDirectionChanged || bulkSetStateUnverified}
+          disabledReason={bulkSerials.length > 200 ? "Maximum 200 ONUs per bulk action. Reduce your selection first." : undefined}
           // Aktifkan bukan aksi destruktif: tombolnya cobalt seperti
           // modal Aktifkan ONU tunggal, bukan merah bawaan Confirm.
-          danger={!(bulk === "set_state" && bulkEnable)}
+          danger={!(bulk === "set_state" && bulkDialogEnable)}
           busy={runBulk.isPending}
           error={runBulk.error?.message}
-          onConfirm={() => runBulk.mutate(bulk)}
+          onConfirm={() => { if (!bulkDirectionChanged && !bulkSetStateUnverified) runBulk.mutate({ action: bulk, enable: bulkDialogEnable, serials: bulkSerials }); }}
           /* Tutup mewariskan galatnya ke nota halaman lalu
              mereset mutasi: konfirmasi aksi massal berikutnya
              tidak dibuka dengan galat aksi sebelumnya
@@ -1318,8 +1645,50 @@ export function Configured() {
             if (runBulk.isError) setNote({ text: runBulk.error.message, warn: true });
             runBulk.reset();
             setBulk(null);
+            setBulkFrozenEnable(null);
+            setBulkSerials([]);
           }}
-        />
+        >
+          {/* Daftar serial potret dialog (putaran 296): pilihan
+              lintas halaman tidak terlihat dari halaman tampil,
+              jadi jumlah saja tidak cukup untuk meninjau aksi
+              destruktif. Daftarnya mono, bergulir di dalam
+              dialog, dan urutannya urutan pilihan operator. */}
+          {bulkUnverified && (
+            /* Jalan coba lagi untuk ringkasan yang belum
+               terverifikasi (putaran 314): sebab tertahannya
+               konfirmasi set_state terbaca di kaki dialog,
+               pemulihan ringkasannya di sini. */
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <p className={mutedText} role="status">The selection state could not be verified yet.</p>
+              {/* Nama berkualifikasi + kapital Try Again setoken
+                  tombol coba lagi lain (putaran 331): bentuk polos
+                  lama satu-satunya Try again tanpa kualifikasi dan
+                  berkapital kecil di aplikasi. Refetch yang berhasil
+                  melepas blok belum-terverifikasi ini dari DOM
+                  bersama tombol yang terfokus, jadi fokus jatuh ke
+                  body di dalam dialog yang masih terbuka; helper
+                  bersama memindahkannya ke kontrol aktif pertama
+                  dialog (putaran 525). */}
+              <Button size="sm" aria-label="Try Again loading the selection state" busy={bulkSummary.isFetching} disabled={bulkSummary.isFetching} onClick={(e) => void retryRestoringFocus(() => bulkSummary.refetch(), e.currentTarget.closest('[role="dialog"]'))}>Try Again</Button>
+            </div>
+          )}
+          <div className="mt-4">
+            <p className="text-sm font-semibold">Selected ONUs</p>
+            {/* Daftar bergulir tanpa elemen fokusabel di dalamnya:
+                tabIndex 0 supaya keyboard bisa menggulirnya, pola
+                blok pre fokusabel Logs putaran 331 (putaran 333). */}
+            <ul tabIndex={0} aria-label={`Selected ONUs, ${nf.format(bulkSerials.length)} ${pluralUnit("ONU", bulkSerials.length)}`}
+                className="mt-2 max-h-44 overflow-y-auto overscroll-contain rounded-lg border border-subtle bg-subtle px-3 py-2">
+              {bulkSerials.map((s) => (
+                <li key={s} className="flex flex-wrap items-baseline gap-x-2 py-1 text-sm">
+                  <span className="min-w-0 break-words font-medium">{pickedLabels.get(s) || s}</span>
+                  {pickedLabels.get(s) && pickedLabels.get(s) !== s && <span className="font-mono-num text-muted">{s}</span>}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </Confirm>
       )}
 
       {/* ponytail: pilih-semua di header kolom pertama hanya untuk halaman yang

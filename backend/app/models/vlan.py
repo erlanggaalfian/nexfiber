@@ -2,7 +2,6 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
-    Enum,
     ForeignKey,
     Index,
     Integer,
@@ -13,11 +12,11 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, TolerantEnum
 from app.models.mixins import TimestampMixin
 
-VlanType = Enum("internet", "management", "voip", "iptv", "other", name="vlan_type")
-TagAction = Enum("transparent", "translate", "tag", name="vlan_tag_action")
+VlanType = TolerantEnum("internet", "management", "voip", "iptv", "other", name="vlan_type")
+TagAction = TolerantEnum("transparent", "translate", "tag", name="vlan_tag_action")
 
 
 class Vlan(TimestampMixin, Base):
@@ -50,6 +49,19 @@ class Vlan(TimestampMixin, Base):
             "AND user_vlan <> vlan_id) OR "
             "(tag_action <> 'translate' AND user_vlan IS NULL)",
             name="ck_vlans_tag_action_user_vlan"),
+        # Bentuk JSONB sisa putaran 241 (putaran 277):
+        # uplink_ports adalah peta nama port -> tagged/
+        # untagged; sanitasi baca _uplink_ports_out
+        # mengandaikan bentuk itu dan penulis menyimpang
+        # sebelumnya menyimpan nilai lain yang tampil
+        # sebagai mode port karangan. Pra-cek produksi
+        # 2026-12-10: 122 objek, nilai hanya tagged (119)
+        # dan untagged (1).
+        CheckConstraint(
+            "jsonb_typeof(uplink_ports) = 'object' AND NOT "
+            "jsonb_path_exists(uplink_ports, "
+            "'$.* ? (@ != \"tagged\" && @ != \"untagged\")')",
+            name="ck_vlans_uplink_ports"),
     )
 
     olt_id: Mapped[int | None] = mapped_column(

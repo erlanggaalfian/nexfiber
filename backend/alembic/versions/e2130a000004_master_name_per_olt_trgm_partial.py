@@ -12,6 +12,7 @@ Revision ID: e2130a000004
 Revises: e2130a000003
 """
 
+import sqlalchemy as sa
 from alembic import op
 
 revision = "e2130a000004"
@@ -48,11 +49,20 @@ def upgrade() -> None:
         op.execute(
             f"CREATE UNIQUE INDEX IF NOT EXISTS {global_idx} ON {table} "
             f"(lower(name)) WHERE olt_id IS NULL")
-    for name, table, column in _TRGM:
-        op.execute(f"DROP INDEX IF EXISTS {name}")
-        op.create_index(name, table, [column], postgresql_using="gin",
-                        postgresql_ops={column: "gin_trgm_ops"},
-                        postgresql_where="deleted_at IS NULL")
+    # pg_trgm bisa tidak ada di build Postgres minimal (d1820b000002
+    # melewati indeksnya di sana): tanpa ekstensi, gin_trgm_ops tidak
+    # dikenal dan migrasi ini putus di tengah instalasi segar. Indeks
+    # trigram hanya soal kecepatan, jadi lewati dengan pola penjaga
+    # yang sama seperti d1820b000002 dan e2130a000015 (putaran 300).
+    trgm = op.get_bind().execute(
+        sa.text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")
+    ).scalar()
+    if trgm:
+        for name, table, column in _TRGM:
+            op.execute(f"DROP INDEX IF EXISTS {name}")
+            op.create_index(name, table, [column], postgresql_using="gin",
+                            postgresql_ops={column: "gin_trgm_ops"},
+                            postgresql_where="deleted_at IS NULL")
     # admin_state tidak terbaca = NULL jujur, bukan "enabled" karangan
     # saat insert inventaris (D24).
     op.alter_column("onus", "admin_state", nullable=True)
@@ -61,10 +71,16 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.execute("UPDATE onus SET admin_state = 'enabled' WHERE admin_state IS NULL")
     op.alter_column("onus", "admin_state", nullable=False)
+    # Tanpa pg_trgm indeksnya tidak pernah dibuat upgrade: drop
+    # ber-IF EXISTS dan buat ulang hanya bila ekstensinya ada.
+    trgm = op.get_bind().execute(
+        sa.text("SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm'")
+    ).scalar()
     for name, table, column in _TRGM:
-        op.drop_index(name, table_name=table)
-        op.create_index(name, table, [column], postgresql_using="gin",
-                        postgresql_ops={column: "gin_trgm_ops"})
+        op.execute(f"DROP INDEX IF EXISTS {name}")
+        if trgm:
+            op.create_index(name, table, [column], postgresql_using="gin",
+                            postgresql_ops={column: "gin_trgm_ops"})
     for table, old_key, olt_idx, global_idx in _MASTERS:
         op.drop_index(global_idx, table_name=table)
         op.drop_index(olt_idx, table_name=table)

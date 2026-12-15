@@ -25,7 +25,9 @@ modulus = 2**counter_bits. Kalau delta negatif -> wrap/reset, jangan gambar angk
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import AfterValidator, BaseModel, Field
+from pydantic import AfterValidator, BaseModel, Field, field_validator
+
+from app.core.serial import serial_out
 
 from app.schemas.base import FiniteFloat, RequestModel
 
@@ -62,6 +64,12 @@ class OnuTrafficSample(BaseModel):
     # Per arah (frontend sudah memakainya bila ada, fallback ke counter_bits).
     in_counter_bits: Literal[32, 64] | None = None
     out_counter_bits: Literal[32, 64] | None = None
+
+    # Serial DB kanonis seperti OnuRow (putaran 566, pola
+    # 557/563); di luar domain tulis tampil apa adanya. Item
+    # batch histori di bawah sengaja sebagaimana diminta.
+    _v_serial_out = field_validator("serial_number", mode="before")(
+        serial_out)
 
 
 class OnuTrafficPoint(BaseModel):
@@ -124,3 +132,6 @@ class OnuLiveSample(BaseModel):
     out_counter_bits: Literal[32, 64]
     download_bps: int | None = None
     upload_bps: int | None = None
+
+    _v_serial_out = field_validator("serial_number", mode="before")(
+        serial_out)

@@ -16,7 +16,7 @@ from app.schemas.graph_data import (
     GraphStat,
 )
 from app.services import graph_data_service as svc
-from app.schemas.base import IdInt
+from app.schemas.base import QueryIdInt
 
 router = APIRouter(prefix="/api/settings/graph-data", tags=["graph-data"])
 manager = require_roles(MANAGERS)  # User tidak boleh menghapus histori (PRD 3.7)
@@ -26,32 +26,42 @@ superadmin = require_roles({SUPERADMIN})
 
 
 @router.get("/stats", response_model=list[GraphStat])
-async def stats(db: AsyncSession = Depends(get_db), user: User = Depends(manager)):
+async def stats(response: Response, db: AsyncSession = Depends(get_db),
+                user: User = Depends(manager)):
+    response.headers["Cache-Control"] = "no-store"
     return await svc.stats(db, user)
 
 
 @router.get("/retention", response_model=GraphRetention)
-async def get_retention(db: AsyncSession = Depends(get_db), user: User = Depends(manager)):
+async def get_retention(response: Response, db: AsyncSession = Depends(get_db),
+                        user: User = Depends(manager)):
+    response.headers["Cache-Control"] = "no-store"
     return await svc.get_retention(db, user)
 
 
 @router.put("/retention", response_model=GraphRetention)
-async def put_retention(body: GraphRetention, db: AsyncSession = Depends(get_db),
+async def put_retention(body: GraphRetention, response: Response,
+                        db: AsyncSession = Depends(get_db),
                         user: User = Depends(superadmin)):
+    response.headers["Cache-Control"] = "no-store"
     result = await svc.set_retention(db, body, user)
     await db.commit()
     return result
 
 
 @router.post("/preview-delete", response_model=GraphDeleteResult)
-async def preview_delete(body: GraphDeleteRequest, db: AsyncSession = Depends(get_db),
+async def preview_delete(body: GraphDeleteRequest, response: Response,
+                         db: AsyncSession = Depends(get_db),
                          user: User = Depends(manager)):
+    response.headers["Cache-Control"] = "no-store"
     return await svc.preview_delete(db, body, user)
 
 
 @router.post("/delete", response_model=GraphDeleteResult)
-async def delete_range(body: GraphDeleteRequest, db: AsyncSession = Depends(get_db),
+async def delete_range(body: GraphDeleteRequest, response: Response,
+                       db: AsyncSession = Depends(get_db),
                        user: User = Depends(manager)):
+    response.headers["Cache-Control"] = "no-store"
     result = await svc.delete_range(db, body, user)
     await db.commit()
     return result
@@ -61,7 +71,7 @@ async def delete_range(body: GraphDeleteRequest, db: AsyncSession = Depends(get_
 async def series(response: Response,
                  kind: GraphKind = "traffic",
                  range: Literal["1d", "2d", "1w", "1m"] = "1d",
-                 olt_id: IdInt | None = None,
+                 olt_id: QueryIdInt | None = None,
                  # Batas serial menyelaraskan SerialPath dan kolom
                  # serial_number String(50): batas 32 lama membuat
                  # serial perangkat 33-50 karakter tidak terjangkau

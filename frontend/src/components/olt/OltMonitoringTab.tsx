@@ -2,15 +2,15 @@ import { detailCardShell } from "../ui/Card";
 import { ArrowClockwise, ListBullets } from "@phosphor-icons/react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { JobTrace, MetaSegments, kpiGrid4Rata, mutedTextXs, titleSm } from "../crud";
-import { Bar, NoticeBanner, Panel, PctValue, UptimeValue, dashSr, fmt1, fmtAgo, fmtDateTime, loadTone, nf, pluralUnit, statusDot, statusLabel } from "../data";
+import { JobTrace, MetaSegments, kpiGrid4Rata, mutedTextXs, retryRestoringFocus, titleSm } from "../crud";
+import { Bar, NoticeBanner, Panel, PctValue, UptimeValue, dashSr, fmt1, fmtAgo, fmtDateTime, healthLatestAt, loadTone, nf, oltLastErrorTone, pluralUnit, statusDot, statusLabel, normalizedCounts } from "../data";
 import { EmptyState } from "../ui/EmptyState";
 import { StatusBadge } from "../ui/StatusBadge";
 import { kpiLabel } from "../ui/KpiCard";
 import { Button } from "../ui/button";
-import { api, type OltDetail as Detail } from "../../lib/api";
+import { ApiError, api, type OltDetail as Detail } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
-import { DONE, useJob } from "../../lib/jobs";
+import { isJobActive, useJob, jobIsDone } from "../../lib/jobs";
 import { TabHead } from "./TabHead";
 import { fmtUptime, pct } from "./oltFormat";
 
@@ -27,7 +27,12 @@ function Metric({ label, value, text, fill, note }: { label: string; value: Reac
     <div className={`flex flex-col ${detailCardShell}`}>
       <p className={kpiLabel}>{label}</p>
       {/* Nilai panjang (uptime "211 hari 20 jam") memakai ukuran lebih
-          kecil supaya tidak membungkus kata per kata di kartu mobile.
+          kecil supaya tidak membungkus kata per kata di kartu mobile:
+          text-xl lama membuat cap sinkron metrik membungkus tiga
+          baris ("13 Dec / 2026, / 01:31") di kartu setengah lebar
+          ponsel, jadi di bawah sm nilainya 17px dan membungkus
+          paling banyak dua baris (putaran 413). Mulai sm kembali
+          text-xl seperti sebelumnya.
           Strip tanpa bacaan diredupkan seperti strip ubin Rx:
           strip tinta penuh seukuran nilai terbaca seperti
           persen terukur (putaran 159). Bentuk tampil nilai kini
@@ -36,7 +41,7 @@ function Metric({ label, value, text, fill, note }: { label: string; value: Reac
           hanya untuk keputusan redup dan ukuran ini. Pemisahan
           token string lama menyalin bahasa mono/sans yang sama
           untuk ketiga kalinya (putaran 165). */}
-      <p className={`mt-3 font-semibold ${text === "—" ? "text-muted" : "text-ink"} ${text.length > 10 ? "text-xl leading-snug" : "text-xl sm:text-kpi"}`}>
+      <p className={`mt-3 font-semibold ${text === "—" ? "text-muted" : "text-ink"} ${text.length > 10 ? "text-[17px] leading-snug sm:text-xl" : "text-xl sm:text-kpi"}`}>
         {value}
       </p>
       <div className="mt-auto pt-3">
@@ -64,24 +69,30 @@ export function OltMonitoringTab({ d, oltId, inactive = false }: { d: Detail; ol
   const refresh = useMutation({
     mutationFn: () => api<{ job_id: number }>(`/api/olts/${oltId}/refresh-metrics`, { method: "POST" }),
     onSuccess: (r) => setJobId(r.job_id),
+    /* 409 ber-active_job_id: tonton job refresh yang sedang
+       berjalan, termasuk yang dimulai dari tab/sesi lain,
+       alih-alih banner gagal mati (putaran 287). */
+    onError: (e) => {
+      if (e instanceof ApiError && e.activeJobId !== undefined) {
+        setJobId(e.activeJobId);
+        refresh.reset();
+      }
+    },
   });
   const job = useJob(jobId);
   useEffect(() => {
-    if (jobId !== null && job.data && DONE.has(job.data.status)) {
+    if (jobId !== null && job.data && jobIsDone(job.data.status)) {
       qc.invalidateQueries({ queryKey: ["olts", oltId, "detail"] });
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
-  const statusRows = Object.entries(d.onu_by_status).sort((a, b) => b[1] - a[1]);
+  const statusRows = Object.entries(normalizedCounts(d.onu_by_status)).sort((a, b) => b[1] - a[1]);
   // Pangsa per status dari jumlah baris status itu sendiri, supaya
   // persen selalu menjumlah ke total yang ditampilkan daftar ini.
   const statusTotal = statusRows.reduce((sum, [, count]) => sum + count, 0);
   // Kesegaran metrik per sumber: cap CLI dan SNMP bisa berbeda umur,
   // jadi kartu Sinkron metrik menyebut keduanya, bukan satu waktu
   // gabungan yang menyembunyikan sumber yang tertinggal.
-  const healthTimes = [d.health_cli_at, d.health_snmp_at].filter((t): t is string => !!t);
-  const healthLatest = healthTimes.length > 0
-    ? healthTimes.reduce((a, b) => (new Date(a).getTime() >= new Date(b).getTime() ? a : b))
-    : d.last_sync_at;
+  const healthLatest = healthLatestAt(d.health_cli_at, d.health_snmp_at) ?? d.last_sync_at;
   const healthNote = d.health_cli_at || d.health_snmp_at
     ? (
       <MetaSegments segments={[
@@ -95,7 +106,7 @@ export function OltMonitoringTab({ d, oltId, inactive = false }: { d: Detail; ol
   // Status job gagal dibaca tidak boleh membuat tombol Perbarui
   // sibuk selamanya: JobTrace menampilkan galatnya dan tombol
   // hidup lagi untuk coba ulang (pola diagRunning Detail ONU).
-  const jobBusy = jobId !== null && !job.isError && !(job.data && DONE.has(job.data.status));
+  const jobBusy = isJobActive(jobId, job);
   return (
     <>
       <TabHead title="Monitoring" action={isManager ? (
@@ -118,11 +129,21 @@ export function OltMonitoringTab({ d, oltId, inactive = false }: { d: Detail; ol
           karena ia umpan balik klik yang sama; Panel "Kesalahan
           terakhir" di bawah tetap di tempatnya karena isinya data
           device, bukan galat aksi. */}
-      {refresh.isError && (
+      {refresh.isError && !(refresh.error instanceof ApiError && refresh.error.activeJobId !== undefined) && (
         <NoticeBanner tone="down" flex className="mb-6">
           Refresh metrics failed: {refresh.error.message}
           {isManager && (
-            <Button size="sm" variant="secondary" className="ml-auto" aria-label="Try again refreshing metrics" onClick={() => refresh.mutate()} disabled={refresh.isPending || jobBusy} busy={refresh.isPending || jobBusy}>Try Again</Button>
+            /* Try Again mutasi yang berhasil (atau 409 berjob aktif
+               yang beralih menonton jobnya) melepas banner galat ini
+               dari DOM bersama tombol terfokusnya, jadi fokus jatuh
+               ke body tepat saat JobTrace tampil; helper bersama
+               memulihkannya ke kontrol aktif pertama yang terlihat
+               di section atau main terdekat, ditunda satu frame dan
+               hanya bila fokus sungguh di body. mutateAsync yang
+               gagal lagi ditangkap di sini supaya tidak jadi
+               penolakan tak tertangani dan banner beserta tombolnya
+               tetap tampil untuk dipulihkan Button (putaran 523). */
+            <Button size="sm" variant="secondary" className="ml-auto" aria-label="Try Again refreshing metrics" onClick={(e) => void retryRestoringFocus(() => refresh.mutateAsync().catch(() => undefined), e.currentTarget.closest("section, main"))} disabled={refresh.isPending || jobBusy} busy={refresh.isPending || jobBusy}>Try Again</Button>
           )}
         </NoticeBanner>
       )}
@@ -140,7 +161,9 @@ export function OltMonitoringTab({ d, oltId, inactive = false }: { d: Detail; ol
       <div className={`stagger mb-6 ${kpiGrid4Rata}`}>
         <Metric label="CPU" value={<PctValue kpi value={d.cpu_pct} />} text={pct(d.cpu_pct)} fill={d.cpu_pct} />
         <Metric label="RAM" value={<PctValue kpi value={d.ram_pct} />} text={pct(d.ram_pct)} fill={d.ram_pct} />
-        <Metric label="Uptime" value={<UptimeValue value={d.uptime_seconds} />} text={fmtUptime(d.uptime_seconds)} note={d.uptime_seconds === null ? "not read at the last sync" : "no device restart"} />
+        {/* Uptime adalah waktu sejak restart terakhir, bukan
+            bukti tidak ada restart (putaran 285). */}
+        <Metric label="Uptime" value={<UptimeValue value={d.uptime_seconds} />} text={fmtUptime(d.uptime_seconds)} note={d.uptime_seconds === null ? "not read at the last sync" : "since last restart"} />
         {/* Waktu persis terlihat, relatif per sumber di catatan:
             relatif saja menghilangkan jam sinkron terakhir yang
             ditelusuri operator saat metrik terasa basi. Cap waktu
@@ -209,13 +232,15 @@ export function OltMonitoringTab({ d, oltId, inactive = false }: { d: Detail; ol
           </>
         )}
       </Panel>
-      {d.last_error && (
+      {Boolean(d.last_error?.trim()) && (
         <Panel title="Last error">
           {/* Banner berbingkai yang sama dengan Kesalahan terakhir
               tab Detail OLT: teks merah polos lama satu-satunya
               perlakuan ketiga untuk last_error yang sama
-              (putaran 125). */}
-          <NoticeBanner tone="down">{d.last_error}</NoticeBanner>
+              (putaran 125). Nada mengikuti status (putaran 319):
+              OLT online parsial ber-last_error adalah peringatan
+              degradasi, bukan down. */}
+          <NoticeBanner tone={oltLastErrorTone(d.status)}>{d.last_error}</NoticeBanner>
         </Panel>
       )}
     </>

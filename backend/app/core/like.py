@@ -15,7 +15,18 @@ def like_contains(term: str) -> str:
     return f"%{escaped}%"
 
 
-def clean_search_term(term: str | None) -> str | None:
+# Plafon panjang kata pencarian: cermin max_length Query router
+# semua permukaan q/search (200; OLT 100 lewat argumen). Tanpa
+# cermin ini pemanggil non-router bisa mengirim kata sepanjang
+# apa pun dan seluruhnya menjadi pola ILIKE '%...%' atas banyak
+# kolom (Configured 8 kolom, Logs 4 cabang) pada statement
+# halaman+total, padahal kata sepanjang itu tidak akan pernah
+# cocok dengan kolom mana pun yang dicari (putaran 422 E).
+SEARCH_TERM_MAX = 200
+
+
+def clean_search_term(term: str | None,
+                      max_length: int = SEARCH_TERM_MAX) -> str | None:
     """Kata pencarian bebas -> bentuk kanonisnya, atau None bila kosong.
 
     Spasi tepi bukan bagian kata pencarian: q="  budi " sebelumnya
@@ -36,6 +47,9 @@ def clean_search_term(term: str | None) -> str | None:
         # sebelumnya meledak AttributeError 500 di semua permukaan q.
         raise ValidationAppError("Search term must be text")
     cleaned = term.strip()
+    if len(cleaned) > max_length:
+        raise ValidationAppError(
+            f"Search term must be at most {max_length} characters")
     if any(ord(c) < 32 or ord(c) == 127 for c in cleaned):
         raise ValidationAppError("Search term contains control characters")
     return cleaned or None

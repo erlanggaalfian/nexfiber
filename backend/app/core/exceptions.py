@@ -1,3 +1,45 @@
+def db_safe_text(value: str) -> str:
+    """Teks yang pasti bisa disimpan Postgres dan dikirim respons JSON.
+
+    Dua bentuk lolos json.dumps tetapi ditolak Postgres:
+    karakter NUL (escape \\u0000 ditolak parser JSONB dan kolom
+    text tidak menerima NUL) dan surogat tunggal U+D800-U+DFFF
+    (escape surogat tak berpasangan ditolak JSONB; pengkodean
+    UTF-8 respons juga meledak padanya). Keduanya datang dari
+    teks perangkat yang rusak (keluaran CLI ber-NUL, string ACS
+    ber-escape surogat): tanpa pembersihan ini penanda akhir
+    job yang sudah sukses di perangkat gagal flush dan job
+    di-retry seolah handlernya gagal (putaran 287 C1/D1).
+    Pasangan surogat sah digabung menjadi karakternya; NUL dan
+    surogat tunggal menjadi U+FFFD supaya kerusakan tetap
+    terlihat, bukan hilang diam-diam. Teks bersih dikembalikan
+    apa adanya (objek yang sama)."""
+    if "\x00" not in value:
+        try:
+            value.encode("utf-8")
+            return value
+        except UnicodeEncodeError:
+            pass
+    out: list[str] = []
+    i = 0
+    n = len(value)
+    while i < n:
+        code = ord(value[i])
+        if code == 0:
+            out.append("\ufffd")
+        elif 0xD800 <= code <= 0xDBFF and i + 1 < n \
+                and 0xDC00 <= ord(value[i + 1]) <= 0xDFFF:
+            out.append(chr(0x10000 + ((code - 0xD800) << 10)
+                           + (ord(value[i + 1]) - 0xDC00)))
+            i += 1
+        elif 0xD800 <= code <= 0xDFFF:
+            out.append("\ufffd")
+        else:
+            out.append(value[i])
+        i += 1
+    return "".join(out)
+
+
 def short_repr(value, limit: int = 80) -> str:
     """repr nilai untuk pesan galat, dipotong pada batas karakter.
 
@@ -21,7 +63,12 @@ def short_names(names, limit: int = 8) -> str:
     itu ke badan 422. Tampilkan beberapa nama pertama (masing-masing
     dipotong) dan hitungan sisanya."""
     names = list(names)
-    shown = [name if len(name) <= 40 else f"{name[:40]}…"
+    # db_safe_text (putaran 620): kunci JSON ber-escape surogat
+    # tunggal ("\ud800") lolos parser sebagai surogat mentah;
+    # digemakan apa adanya, JSONResponse handler galat meledak
+    # UnicodeEncodeError saat encode UTF-8 dan 422 berubah 500.
+    shown = [db_safe_text(name) if len(name) <= 40
+             else f"{db_safe_text(name[:40])}…"
              for name in names[:limit]]
     text = ", ".join(shown)
     if len(names) > limit:
@@ -51,16 +98,29 @@ def integrity_constraint(exc: Exception) -> str | None:
 
 
 def is_unique_violation(exc: Exception) -> bool:
-    if integrity_sqlstate(exc) == "23505":
-        return True
-    # Fallback teks untuk driver/sesi tanpa sqlstate (mis. fake di tes):
-    # pesan unik Postgres/SQLite selalu memuat kata unique.
+    code = integrity_sqlstate(exc)
+    if code is not None:
+        # SQLSTATE yang sudah diketahui adalah putusan akhir
+        # (putaran 639): fallback teks di bawah tidak boleh
+        # mengalahkannya, karena pesan/detail pelanggaran lain
+        # bisa memuat kata unique dari nama kolom atau teks
+        # operator pada baris gagal (CHECK 23514 atas zona
+        # "Unique Residence" sebelumnya dinilai duplikat 409,
+        # menyamarkan bug skema/server sebagai konflik klien).
+        return code == "23505"
+    # Fallback teks hanya untuk driver/sesi tanpa sqlstate
+    # (mis. SQLite/fake di tes): pesan uniknya memuat kata unique.
     return "unique" in str(getattr(exc, "orig", exc)).lower()
 
 
 def is_fk_violation(exc: Exception) -> bool:
-    if integrity_sqlstate(exc) == "23503":
-        return True
+    code = integrity_sqlstate(exc)
+    if code is not None:
+        # Pasangan is_unique_violation (putaran 639): nilai teks
+        # "foreign key ..." pada pelanggaran unik 23505 bukan
+        # pelanggaran FK, dan FK 23503 tetap FK walau detailnya
+        # memuat kata unique.
+        return code == "23503"
     return "foreign key" in str(getattr(exc, "orig", exc)).lower()
 
 
@@ -194,7 +254,12 @@ def format_validation_errors(errors) -> str:
             continue
         loc = ".".join(str(x) for x in err.get("loc", ()) if x != "body")
         message = _validation_message(err)
-        part = f"{loc}: {message}" if loc else message
+        # db_safe_text (putaran 620): lokasi extra_forbidden
+        # memuat kunci asing klien apa adanya dan pesan kustom
+        # validator bisa menggemakan nilai; surogat tunggal di
+        # salah satunya meledakkan encode UTF-8 JSONResponse
+        # handler dan 422 berubah 500, pola short_names.
+        part = db_safe_text(f"{loc}: {message}" if loc else message)
         if len(part) > _MAX_VALIDATION_PART_CHARS:
             part = part[:_MAX_VALIDATION_PART_CHARS - 1] + "…"
         parts.append(part)

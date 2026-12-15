@@ -4,7 +4,7 @@ entities share validation vocabulary (ratio, koordinat) and are edited from the 
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.core.serial import CLI_TOKEN_PATTERN
+from app.core.serial import CLI_TOKEN_PATTERN, serial_out
 from app.schemas.base import (
     FiniteFloat,
     IdInt,
@@ -103,6 +103,29 @@ def clean_optional_text(value):
     return value.strip() or None
 
 
+def required_text_out(max_len: int):
+    """Validator respons teks wajib tersimpan (putaran 541).
+
+    Bentuk kanonis jalur tulis clean_name (strip) untuk nilai
+    yang sah; nilai di luar domain tulis (bukan teks, hasil
+    kosong, kontrol, melebihi kolom) tampil apa adanya: teks
+    wajib tidak boleh menjadi None atau dikarang dan barisnya
+    tidak boleh hilang dari daftar (pola _name_out master
+    putaran 532, kini satu definisi untuk skema respons).
+    """
+
+    def validate(value):
+        if not isinstance(value, str):
+            return value
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > max_len or any(
+                ord(c) < 32 or ord(c) == 127 for c in cleaned):
+            return value
+        return cleaned
+
+    return validate
+
+
 class ZoneCreate(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     external_id: str | None = Field(None, max_length=50)
@@ -186,6 +209,12 @@ class OnuTypeOut(BaseModel):
     allow_custom_profiles: bool
     is_active: bool
     onu_count: int
+    # Preset yang merujuk tipe ini, ter-scope pemilik pemanggil
+    # sama seperti daftar preset (putaran 284): Superadmin
+    # melihat total global yang dijaga guard ganti nama/
+    # nonaktif/hapus, pemanggil ter-scope hanya presetnya
+    # sendiri (prinsip anti-bocor hitungan putaran 211).
+    preset_count: int = 0
 
 
 class SplitterCreate(RequestModel):
@@ -266,6 +295,12 @@ class SplitterOnu(BaseModel):
     name: str | None
     customer_name: str | None
     splitter_port: int | None
+
+    # Serial hasil join kanonis seperti OnuRow/LogRow (putaran
+    # 566, pola 557/563); name/customer_name sudah dikanonisasi
+    # service. Di luar domain tulis tampil apa adanya.
+    _v_serial_out = field_validator("serial_number", mode="before")(
+        serial_out)
 
 
 class SplitterDetail(SplitterOut):

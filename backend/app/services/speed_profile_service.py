@@ -11,7 +11,7 @@ ada (tabel jobs + SKIP LOCKED), bukan queue baru.
 
 import re
 
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, exists, func, literal, or_, select, true
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -24,15 +24,24 @@ from app.core.exceptions import (
     is_fk_violation,
     is_unique_violation,
 )
+from app.core.like import clean_search_term, like_contains
 from app.core.payload_int import job_payload, payload_id
-from app.core.profile_name import clean_profile_name
+from app.core.profile_name import (
+    DEVICE_NAME_SUFFIXES,
+    DEVICE_SUFFIX,
+    clean_profile_name,
+    strip_device_suffix,
+)
 from app.core.rbac import (
     MANAGERS,
     SUPERADMIN,
     olt_preset_owner_ids,
+    olt_preset_owner_ids_many,
     require_manager,
     scope_olt_ids,
+    scoped,
 )
+from app.core.serial import ascii_lower, ascii_lower_sql, ascii_upper
 from app.drivers.base import OltDriver
 from app.drivers.errors import result_error
 from app.models.job import Job
@@ -46,28 +55,35 @@ from app.repositories import job_repo, master_data_repo, olt_repo
 from app.repositories.activity_log_repo import log_activity
 from app.schemas.speed_profile import SpeedProfileCreate, SpeedProfileRow, SpeedProfileUpdate
 from app.services import job_service
+from app.services.master_data_service import _optional_text_out
 from app.services.onu_service import _require_olt_active, ensure_writes_allowed
 
-# Suffix nama profile di device per arah (dipakai push_to_olt + sync_from_olt).
-DEVICE_SUFFIX = {"download": "_DN", "upload": "_UP"}
+def _profile_ref_condition(profile: SpeedProfile):
+    """Kondisi rujukan ONU ke profil ini menurut arahnya.
 
-# Suffix yang DIPAKAI PERANGKAT NYATA dan harus dilepas saat menamai baris master, supaya
-# "SMARTOLT-HFA_Lite-UP" + "SMARTOLT-HFA_Lite-DOWN" jadi satu nama profil "SMARTOLT-HFA_Lite"
-# di dua arah. Terbaca di OLT WNG (C320, 2026-10-25): arah upload berakhiran `-UP`/`_UP`,
-# download `-DOWN`/`_DN`. Profil tanpa suffix (mis. `SMARTOLT-VOIPMNG-10M`, dipakai di dua
-# arah sekaligus) dipakai apa adanya — nama tidak dikarang.
-DEVICE_NAME_SUFFIXES = {
-    "upload": ("-UP", "_UP"),
-    "download": ("-DOWN", "_DOWN", "-DN", "_DN"),
-}
+    Direction asing (TolerantEnum, skenario rollback kode)
+    menghitung KEDUA kolom FK (306 B1): penjaga update sudah
+    begitu sejak 304 B3, tetapi baca-balik detail dan hapus
+    masih memakai cabang else-upload lama sehingga rujukan
+    download profil berdirection asing tidak terlihat —
+    onu_count detail salah dan hapus menabrak FK rujukan
+    ter-soft-delete di kolom download selamanya.
+    """
+    if profile.direction == "download":
+        return Onu.download_speed_profile_id == profile.id
+    if profile.direction == "upload":
+        return Onu.upload_speed_profile_id == profile.id
+    return (Onu.download_speed_profile_id == profile.id)\
+        | (Onu.upload_speed_profile_id == profile.id)
 
 
-def strip_device_suffix(device_name: str, direction: str) -> str:
-    """`SMARTOLT-HFA_Lite-UP` + upload -> `SMARTOLT-HFA_Lite`. Tanpa suffix: apa adanya."""
-    for suffix in DEVICE_NAME_SUFFIXES[direction]:
-        if device_name.upper().endswith(suffix):
-            return device_name[: -len(suffix)]
-    return device_name
+def _profile_ref_columns(profile: SpeedProfile) -> tuple:
+    """Kolom FK rujukan profil ini (kedua kolom untuk direction asing)."""
+    if profile.direction == "download":
+        return (Onu.download_speed_profile_id,)
+    if profile.direction == "upload":
+        return (Onu.upload_speed_profile_id,)
+    return (Onu.download_speed_profile_id, Onu.upload_speed_profile_id)
 
 
 def _row(profile: SpeedProfile, olt_name: str | None,
@@ -80,12 +96,22 @@ def _row(profile: SpeedProfile, olt_name: str | None,
         speed_kbps=profile.speed_kbps, olt_id=profile.olt_id, olt_name=olt_name,
         vlan_db_id=profile.vlan_db_id, vlan_id=vlan_id,
         vlan_name=vlan_name, device_profile_id=profile.device_profile_id,
-        description=profile.description, is_active=profile.is_active, onu_count=onu_count,
+        # Description kanonis domain tulisnya (putaran 529, pola
+        # note putaran 514): baris warisan ber-spasi tepi,
+        # spasi-saja, berkontrol, atau melebihi kolom menjadi
+        # bentuk tulisnya atau None.
+        description=_optional_text_out(
+            profile.description, "Description", 255),
+        is_active=profile.is_active, onu_count=onu_count,
     )
 
 
-async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
-                        include_inactive: bool = False) -> list[SpeedProfileRow]:
+def _list_profiles_scope(olt_id: int | None,
+                         user: User, include_inactive: bool):
+    """Prolog daftar profil tanpa query: gerbang include_inactive
+    dan id kanonis olt_id eksplisit. Keberadaan/scope OLT itu
+    dinilai gerbang EXISTS di statement halaman sendiri
+    (putaran 547), bukan probe terpisah di sini."""
     # Halaman Settings yang harus bisa MENGAKTIFKAN KEMBALI profile
     # nonaktif memakai jalur include_inactive (daftar tanpa filter
     # aktif, dengan badge di UI); dropdown otorisasi tetap memanggil
@@ -97,13 +123,60 @@ async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
         # diam-diam bagi manager.
         raise ValidationAppError("include_inactive must be true or false")
     if include_inactive and user.role not in MANAGERS:
-        include_inactive = False
+        # Filter eksplisit yang tidak dihormati diam-diam
+        # (putaran 296): sejajar vlan_service.list_vlans,
+        # tolak 422 bukan menurunkan flag diam-diam.
+        raise ValidationAppError(
+            "include_inactive is only available to Admin and Superadmin")
     if olt_id is not None:
         olt_id = payload_id(olt_id, "olt_id")
-        # olt_id eksplisit di luar scope / terhapus / tidak ada = 404,
-        # bukan 200 berisi baris global saja.
-        if not await olt_repo.exists_active(db, olt_id, scope_olt_ids(user)):
-            raise NotFoundError("OLT not found")
+    return olt_id, include_inactive, scope_olt_ids(user)
+
+
+_PROFILE_DIRECTIONS = ("download", "upload")
+
+
+def _validate_profile_search(q, direction):
+    """Gerbang pencarian daftar profil (putaran 302 A302-2):
+    q dibersihkan clean_search_term (kontrol 422), direction
+    hanya download/upload. Router membatasi pattern yang sama,
+    gerbang ini menutup pemanggil non-router supaya direction
+    asing tidak menyaring daftar jadi kosong diam-diam."""
+    term = clean_search_term(q)
+    if direction is not None and direction not in _PROFILE_DIRECTIONS:
+        raise ValidationAppError(
+            "direction must be download or upload")
+    return term, direction
+
+
+def _apply_profile_filters(stmt, olt_id, scope, include_inactive,
+                           q=None, direction=None):
+    """Saringan daftar profil: satu definisi untuk statement
+    baris, statement id halaman, dan hitungan total supaya
+    ketiganya tidak pernah menilai himpunan berbeda
+    (putaran 286). Statement wajib sudah ber-join Olt untuk
+    predikat zombie OLT terhapus. q/direction (putaran 302)
+    ikut definisi yang sama."""
+    stmt = stmt.where(or_(SpeedProfile.olt_id.is_(None),
+                          Olt.deleted_at.is_(None)))
+    if q:
+        stmt = stmt.where(
+            SpeedProfile.name.ilike(like_contains(q), escape="\\"))
+    if direction is not None:
+        stmt = stmt.where(SpeedProfile.direction == direction)
+    if not include_inactive:
+        stmt = stmt.where(SpeedProfile.is_active.is_(True))
+    if olt_id is not None:
+        stmt = stmt.where(or_(SpeedProfile.olt_id == olt_id,
+                              SpeedProfile.olt_id.is_(None)))
+    if scope is not None:
+        stmt = stmt.where(or_(SpeedProfile.olt_id.is_(None),
+                              SpeedProfile.olt_id.in_(scope)))
+    return stmt
+
+
+def _profiles_stmt(olt_id, scope, include_inactive, page=None, q=None,
+                   direction=None, total_cte=None):
     # Hitungan ONU per profil sebagai dua tabel turunan GROUP BY
     # kolom FK arahnya (putaran 87 E, pola _zone_rows putaran 84):
     # bentuk lama dua subquery skalar berkorelasi per baris profil
@@ -117,22 +190,25 @@ async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
     # join-nya. count() bukan count(id): id PK non-null sehingga
     # hasilnya sama, tetapi indeks parsial profil tidak memuat id
     # sehingga count(id) memaksa kunjungan heap per baris.
-    # _row_for (satu baris) tetap memakai count langsung.
+    # list_one (satu baris) tetap memakai count langsung.
     # Hitungan profil global ter-scope pemanggil (putaran 211):
     # profil olt_id NULL tampil ke semua, dan hitungan
     # fleet-wide membocorkan volume tenant lain ke Admin
     # ter-scope. Profil per-OLT tidak berubah (ONU-nya memang
     # se-OLT). Scope None = Superadmin.
-    count_scope = scope_olt_ids(user)
-
     def _counts(col):
         stmt = (
             select(col.label("profile_id"), func.count().label("n"))
             .where(Onu.deleted_at.is_(None))
             .group_by(col)
         )
-        if count_scope is not None:
-            stmt = stmt.where(Onu.olt_id.in_(count_scope))
+        if scope is not None:
+            stmt = stmt.where(Onu.olt_id.in_(scope))
+        if page is not None:
+            # Halaman dulu (putaran 286): turunan hitungan
+            # hanya mengagregat profil halaman lewat indeks
+            # parsial profil, bukan seluruh profil + armada.
+            stmt = stmt.where(col.in_(select(page.c.id)))
         return stmt.subquery()
 
     dl_counts = _counts(Onu.download_speed_profile_id)
@@ -154,40 +230,122 @@ async def list_profiles(db: AsyncSession, olt_id: int | None, user: User,
 
     stmt = (
         select(SpeedProfile, Olt.name, Vlan.vlan_id, Vlan.name,
-               case((SpeedProfile.direction == "download",
+               # Direction asing menghitung rujukan kedua
+             # kolom (306 B1), sama dengan detail/hapus/update:
+             # else-upload lama memasukkannya ke ember upload
+             # diam-diam dan hitungan 0 sejak 304 B3 menyimpang
+             # dari baca-balik detail.
+             case((SpeedProfile.direction == "download",
                      func.coalesce(dl_counts.c.n, 0)),
-                    else_=func.coalesce(ul_counts.c.n, 0)))
+                    (SpeedProfile.direction == "upload",
+                     func.coalesce(ul_counts.c.n, 0)),
+                    else_=func.coalesce(dl_counts.c.n, 0)
+                    + func.coalesce(ul_counts.c.n, 0)))
         .options(load_only(
             SpeedProfile.name, SpeedProfile.direction, SpeedProfile.speed_kbps,
             SpeedProfile.olt_id, SpeedProfile.vlan_db_id,
             SpeedProfile.device_profile_id, SpeedProfile.description,
             SpeedProfile.is_active))
-        .outerjoin(dl_counts, dl_counts.c.profile_id == SpeedProfile.id)
-        .outerjoin(ul_counts, ul_counts.c.profile_id == SpeedProfile.id)
-        .outerjoin(Olt, Olt.id == SpeedProfile.olt_id)
-        .outerjoin(Vlan, Vlan.id == SpeedProfile.vlan_db_id)
-        .where(or_(SpeedProfile.olt_id.is_(None), Olt.deleted_at.is_(None)))
-        .order_by(SpeedProfile.name, SpeedProfile.direction, SpeedProfile.id)
     )
-    if not include_inactive:
-        stmt = stmt.where(SpeedProfile.is_active.is_(True))
+    if total_cte is not None:
+        # Halaman + total satu statement (putaran 319 B319-1,
+        # pola list_profiles_page TR-069 putaran 308 B2): total
+        # CTE di-LEFT JOIN supaya ekor paginasi kosong tetap
+        # membawa total dari snapshot yang sama. Saringan
+        # sudah terenkode di CTE halaman (filtered_ids memakai
+        # _apply_profile_filters yang sama), jadi WHERE
+        # saringan tidak diulang di sini: pengulangan itu
+        # membuang baris total-only saat halaman kosong.
+        stmt = (stmt.select_from(total_cte)
+                .outerjoin(page, true())
+                .outerjoin(SpeedProfile, SpeedProfile.id == page.c.id)
+                .add_columns(total_cte.c.n))
+    stmt = (stmt
+            .outerjoin(dl_counts, dl_counts.c.profile_id == SpeedProfile.id)
+            .outerjoin(ul_counts, ul_counts.c.profile_id == SpeedProfile.id)
+            .outerjoin(Olt, Olt.id == SpeedProfile.olt_id)
+            .outerjoin(Vlan, Vlan.id == SpeedProfile.vlan_db_id)
+            .order_by(SpeedProfile.name, SpeedProfile.direction,
+                      SpeedProfile.id))
+    if total_cte is None:
+        stmt = _apply_profile_filters(stmt, olt_id, scope,
+                                      include_inactive, q, direction)
+        if page is not None:
+            stmt = stmt.join(page, page.c.id == SpeedProfile.id)
+    return stmt
+
+
+async def list_profiles_page(db: AsyncSession, olt_id: int | None,
+                             user: User, include_inactive: bool = False,
+                             q=None, direction=None, *,
+                             limit=None, offset=0
+                             ) -> tuple[list[SpeedProfileRow], int]:
+    """Halaman daftar profil kecepatan + total ter-scope
+    (putaran 286): jalur API terplafon MASTER_LIST_MAX
+    tanpa limit; id halaman dipotong di subquery statement
+    baris dan turunan hitungan ONU hanya mengagregat
+    profil halaman."""
+    from app.core.pagination import master_limit_offset
+
+    q, direction = _validate_profile_search(q, direction)
+    limit, offset = master_limit_offset(limit, offset)
+    olt_id, include_inactive, scope = _list_profiles_scope(
+        olt_id, user, include_inactive)
+    filtered_ids = _apply_profile_filters(
+        select(SpeedProfile.id).outerjoin(
+            Olt, Olt.id == SpeedProfile.olt_id),
+        olt_id, scope, include_inactive, q, direction)
+    page = filtered_ids.order_by(
+        SpeedProfile.name, SpeedProfile.direction, SpeedProfile.id
+    ).limit(limit).offset(offset).cte("page")
+    total_cte = (select(func.count().label("n"))
+                 .select_from(filtered_ids.subquery()).cte("total"))
+    stmt = _profiles_stmt(olt_id, scope, include_inactive, page=page,
+                          q=q, direction=direction, total_cte=total_cte)
+    # Gerbang olt_id eksplisit ikut statement halaman sebagai
+    # kolom EXISTS ter-scope di ekor baris pembawa total
+    # (putaran 547 E, pola daftar job putaran 543): bentuk lama
+    # menembak probe exists_active terpisah sebelum statement
+    # ini, padahal statement ini sudah men-join olts untuk nama
+    # dan saringan zombie. Dua statement itu membaca snapshot
+    # berbeda tanpa snapshot baca bersama, jadi OLT yang
+    # dihapus/dicabut aksesnya di antaranya tetap menyajikan
+    # halamannya (termasuk profil global) dengan 200, bukan
+    # 404. CTE total selalu menghasilkan minimal satu baris,
+    # jadi ekor paginasi kosong pun membawa putusan gerbang;
+    # tanpa olt_id gerbangnya literal True supaya bentuk baris
+    # seragam. Saringan deleted_at + scope sama persis dengan
+    # exists_active lama.
     if olt_id is not None:
-        stmt = stmt.where(or_(SpeedProfile.olt_id == olt_id,
-                              SpeedProfile.olt_id.is_(None)))
-    scope = scope_olt_ids(user)
-    if scope is not None:
-        stmt = stmt.where(or_(SpeedProfile.olt_id.is_(None),
-                              SpeedProfile.olt_id.in_(scope)))
-    rows = []
-    for profile, olt_name, vlan_id, vlan_name, onu_count in await db.execute(stmt):
-        rows.append(_row(profile, olt_name, vlan_id, vlan_name, onu_count or 0))
-    return rows
+        gate = exists(scoped(
+            select(Olt.id).where(Olt.id == olt_id,
+                                 Olt.deleted_at.is_(None)),
+            Olt.id, scope))
+    else:
+        gate = literal(True)
+    stmt = stmt.add_columns(gate.label("olt_filter_ok"))
+    result = list(await db.execute(stmt))
+    if result and olt_id is not None and not result[0][-1]:
+        # olt_id eksplisit di luar scope / terhapus / tidak ada
+        # = 404, bukan 200 berisi baris global saja.
+        raise NotFoundError("OLT not found")
+    if not result:
+        return [], 0
+    total = int(result[0][-2] or 0)
+    rows = [_row(profile, olt_name, vlan_id, vlan_name, onu_count or 0)
+            for profile, olt_name, vlan_id, vlan_name, onu_count, _n, _gate
+            in result if profile is not None]
+    return rows, total
 
 
 async def _check_refs(db: AsyncSession, olt_id: int | None, vlan_db_id: int | None,
                       user: User, *, enforce_vlan_active: bool = True) -> None:
     if olt_id is not None:
-        if not await olt_repo.exists_active(db, olt_id, scope_olt_ids(user)):
+        # FOR SHARE sampai commit profile (putaran 298): cek
+        # tanpa kunci membiarkan hapus/transfer OLT commit di
+        # antara cek dan tulis profile.
+        if not await olt_repo.exists_active_share(
+                db, olt_id, scope_olt_ids(user)):
             raise NotFoundError(f"OLT {olt_id} not found")
     if vlan_db_id is not None:
         # Kunci baris VLAN FOR SHARE sampai commit profile
@@ -209,7 +367,7 @@ async def _check_refs(db: AsyncSession, olt_id: int | None, vlan_db_id: int | No
         # jadi profile OLT A bisa menunjuk VLAN OLT B milik tenant lain.
         if vlan.olt_id is not None and vlan.olt_id != olt_id:
             raise NotFoundError(f"VLAN {vlan_db_id} not found for this OLT")
-        if vlan.olt_id is not None and not await olt_repo.exists_active(
+        if vlan.olt_id is not None and not await olt_repo.exists_active_share(
                 db, vlan.olt_id, scope_olt_ids(user)):
             raise NotFoundError(f"VLAN {vlan_db_id} not found for this OLT")
         # VLAN OLT yang belum aktif berarti push ke perangkat belum
@@ -240,7 +398,7 @@ async def _duplicate_exists(db: AsyncSession, name: str, direction: str,
                             olt_id: int | None, skip_id: int | None) -> bool:
     """Duplikat (nama bersih, arah, OLT) — nama dibandingkan setelah dibersihkan,
     karena tampilan juga dibersihkan (`SMARTOLT-10M` dan `10M` tampil identik)."""
-    cleaned = (clean_profile_name(name) or name).lower()
+    cleaned = ascii_lower(clean_profile_name(name) or name)  # ascii: K != k (676)
     # Perbandingan nama bersih butuh logika Python, tetapi hanya kolom
     # name yang diperlukan, bukan entitas profil penuh.
     stmt = select(SpeedProfile.name).where(SpeedProfile.direction == direction)
@@ -249,7 +407,7 @@ async def _duplicate_exists(db: AsyncSession, name: str, direction: str,
     if skip_id is not None:
         stmt = stmt.where(SpeedProfile.id != skip_id)
     for existing in (await db.execute(stmt)).scalars().all():
-        if (clean_profile_name(existing) or existing).lower() == cleaned:
+        if ascii_lower(clean_profile_name(existing) or existing) == cleaned:
             return True
     return False
 
@@ -284,8 +442,15 @@ async def _get(db: AsyncSession, profile_id: int, user: User,
         if allow_deleted_olt:
             # Jalur hapus cleanup: baris zombie OLT terhapus boleh
             # dijangkau pemilik scope-nya; tenant lain tetap 404.
-            olt = await db.get(Olt, profile.olt_id)
-            if olt is not None and olt.deleted_at is not None:
+            # Hanya deleted_at yang dibaca (putaran 588): db.get
+            # entitas Olt lama ikut menarik kredensial terenkripsi
+            # dan JSONB cards/settings/capabilities. Baris hilang
+            # (first() None) dibedakan dari deleted_at NULL;
+            # keduanya jatuh ke _check_refs di bawah seperti lama.
+            row = (await db.execute(
+                select(Olt.deleted_at)
+                .where(Olt.id == profile.olt_id))).first()
+            if row is not None and row[0] is not None:
                 scope = scope_olt_ids(user)
                 if scope is not None and await db.scalar(
                         select(Olt.id).where(Olt.id == profile.olt_id,
@@ -334,11 +499,19 @@ def _validate_profile_values(values: dict) -> None:
 
             values[field] = payload_id(values[field], field)
     if "description" in values and values["description"] is not None:
-        if not isinstance(values["description"], str)\
-                or len(values["description"]) > 255 or any(
-                    ord(c) < 32 or ord(c) == 127
-                    for c in values["description"]):
+        if not isinstance(values["description"], str) or any(
+                ord(c) < 32 or ord(c) == 127
+                for c in values["description"]):
             raise ValidationAppError("Description must be at most 255 characters")
+        # Kanonis seperti clean_optional_text skema (putaran
+        # 359, kelas description VLAN): spasi tepi dibuang,
+        # kosong menjadi None, batas kolom pada bentuk
+        # tersimpan, supaya "" dan "   " bukan dua keadaan
+        # berbeda dari tidak-ada.
+        desc = values["description"].strip() or None
+        if desc is not None and len(desc) > 255:
+            raise ValidationAppError("Description must be at most 255 characters")
+        values["description"] = desc
     if "is_active" in values and values["is_active"] is not None\
             and not isinstance(values["is_active"], bool):
         raise ValidationAppError("is_active must be true or false")
@@ -383,6 +556,28 @@ async def create_profile(db: AsyncSession, body: SpeedProfileCreate,
     return (await list_one(db, profile.id, user))
 
 
+def _cleaned_name_candidates(column, wanted: str):
+    """Saringan SQL superset untuk clean_profile_name(x) == wanted.
+
+    clean_profile_name hanya mengubah nama lewat tiga jalan:
+    membuang token smartolt, merapatkan pemisah dobel
+    [-_\\s]{2,}, dan memangkas pemisah tepi " -_". Baris yang
+    hasil bersihnya sama dengan wanted karena itu pasti salah
+    satu dari: lower-nya persis wanted, memuat token smartolt,
+    memuat pemisah dobel, atau berpemisah tepi. Saringan ini
+    mempersempit kandidat di SQL; penilaian akhir tetap
+    clean_profile_name di Python, jadi hasilnya identik
+    dengan memindai semua baris."""
+    lowered = ascii_lower_sql(column)
+    return or_(
+        lowered == wanted,
+        lowered.like("%smartolt%"),
+        column.op("~")(r"[-_[:space:]]{2,}"),
+        column.op("~")(r"^[- _]"),
+        column.op("~")(r"[- _]$"),
+    )
+
+
 async def _preset_refs(db: AsyncSession, profile: SpeedProfile,
                        name: str) -> list[OnuPreset]:
     """Preset yang merujuk nama profile ini (referensi nama, bukan FK).
@@ -398,16 +593,34 @@ async def _preset_refs(db: AsyncSession, profile: SpeedProfile,
     sah menargetkan OLT ini), profile global diblokir preset
     mana pun.
     """
+    # Direction asing tidak punya field preset padanan
+    # (304 B3): jangan menebak upload.
+    if profile.direction not in ("download", "upload"):
+        return []
     field = "download_profile" if profile.direction == "download"\
         else "upload_profile"
     column = getattr(OnuPreset, field)
-    stmt = select(OnuPreset).where(column.is_not(None))
+    wanted = ascii_lower(clean_profile_name(name) or name)
+    # Kandidat dipersempit di SQL (putaran 319 B319-3): bentuk
+    # lama menghidrasi seluruh preset berfield arah terisi ke
+    # Python pada tiap ganti nama/hapus/nonaktif/pindah
+    # profile, di dalam transaksi tulis berkunci profil.
+    # Hanya kolom yang dibaca pemanggil yang dimuat (owner
+    # untuk penilaian cakupan, kedua field arah untuk
+    # penulisan ulang nama).
+    from sqlalchemy.orm import load_only
+
+    stmt = (select(OnuPreset)
+            .options(load_only(OnuPreset.owner_id,
+                               OnuPreset.download_profile,
+                               OnuPreset.upload_profile))
+            .where(column.is_not(None),
+                   _cleaned_name_candidates(column, wanted)))
     if profile.olt_id is not None:
         owners = await olt_preset_owner_ids(db, profile.olt_id)
         stmt = stmt.where(OnuPreset.owner_id.in_(owners or {0}))
-    wanted = (clean_profile_name(name) or name).lower()
     return [p for p in (await db.execute(stmt)).scalars()
-            if (clean_profile_name(getattr(p, field)) or "").lower() == wanted]
+            if ascii_lower(clean_profile_name(getattr(p, field)) or "") == wanted]
 
 
 def _stranded_preset_refs(refs: list, new_owners,
@@ -476,22 +689,25 @@ async def _rename_ambiguous_preset_refs(
     """
     if profile.olt_id is None or not refs:
         return []
-    wanted = (clean_profile_name(profile.name) or profile.name).lower()
+    wanted = ascii_lower(clean_profile_name(profile.name) or profile.name)
     live_olts = select(Olt.id).where(Olt.deleted_at.is_(None))
     rows = await db.execute(
         select(SpeedProfile.olt_id, SpeedProfile.name).where(
             SpeedProfile.direction == profile.direction,
             SpeedProfile.is_active.is_(True),
             SpeedProfile.id != profile.id,
+            _cleaned_name_candidates(SpeedProfile.name, wanted),
             or_(SpeedProfile.olt_id.is_(None),
                 SpeedProfile.olt_id.in_(live_olts))))
     other_olt_ids = [olt_id for olt_id, name in rows
-                     if (clean_profile_name(name) or name).lower() == wanted]
+                     if ascii_lower(clean_profile_name(name) or name) == wanted]
     if not other_olt_ids:
         return []
-    owners_by_olt = {}
-    for olt_id in {o for o in other_olt_ids if o is not None}:
-        owners_by_olt[olt_id] = await olt_preset_owner_ids(db, olt_id)
+    # Pemilik preset semua OLT lain dalam satu statement
+    # (putaran 319 B319-2): bentuk lama menembak satu UNION
+    # per OLT bernama sama di dalam transaksi ganti nama.
+    owners_by_olt = await olt_preset_owner_ids_many(
+        db, [o for o in other_olt_ids if o is not None])
     owner_ids = {p.owner_id for p in refs}
     superadmin_ids = set(await db.scalars(
         select(User.id).where(User.id.in_(owner_ids),
@@ -528,10 +744,13 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
     # ONU yang sudah ter-apply tetap memakai profile lama sampai di-apply ulang
     # satu per satu — jadi "edit lalu push" diam-diam tetap menyimpang. Perubahan
     # deskripsi dan is_active (termasuk mengaktifkan kembali) tetap diizinkan.
-    col = Onu.download_speed_profile_id if profile.direction == "download"\
-        else Onu.upload_speed_profile_id
+    # Direction asing: hitung rujukan kedua kolom (304 B3),
+    # penjaga perubahan device tidak boleh menganggapnya
+    # tidak dipakai hanya karena arahnya tak dikenal.
     in_use = await db.scalar(
-        select(func.count()).select_from(Onu).where(col == profile.id, Onu.deleted_at.is_(None))) or 0
+        select(func.count()).select_from(Onu).where(
+            _profile_ref_condition(profile),
+            Onu.deleted_at.is_(None))) or 0
     device_fields = {"name": profile.name, "speed_kbps": profile.speed_kbps,
                      "olt_id": profile.olt_id, "vlan_db_id": profile.vlan_db_id}
     changed = [f for f, old in device_fields.items()
@@ -578,8 +797,8 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
                 "the presets first or grant access to the destination OLT before "
                 "moving this profile")
     if preset_refs and "name" in changed and (
-            (clean_profile_name(values["name"]) or values["name"]).lower()
-            != (clean_profile_name(profile.name) or profile.name).lower()):
+            ascii_lower(clean_profile_name(values["name"]) or values["name"])
+            != ascii_lower(clean_profile_name(profile.name) or profile.name)):
         # Ganti nama diteruskan ke preset perujuk di bawah, tetapi
         # penerusan itu memutus preset yang nama lamanya juga cocok
         # ke profile lain dalam cakupan pemiliknya (nama sama di
@@ -604,6 +823,8 @@ async def update_profile(db: AsyncSession, profile_id: int, body: SpeedProfileUp
     for field, value in effective.items():
         setattr(profile, field, value)
     if preset_refs and "name" in changed:
+        # preset_refs kosong untuk direction asing (304 B3),
+        # jadi cabang ini hanya menilai arah yang dikenal.
         field = "download_profile" if profile.direction == "download"\
             else "upload_profile"
         for preset in preset_refs:
@@ -639,7 +860,7 @@ async def get_or_create_from_device(db: AsyncSession, olt_id: int, device_name: 
                                     direction: str, kbps: int | None) -> SpeedProfile | None:
     """Baris `speed_profiles` untuk profil yang SUDAH ADA di device.
 
-    Kunci = (olt_id, lower(device_profile_id)): nama device-nya yang unik, bukan nama
+    Kunci = (olt_id, ascii_lower(device_profile_id)): nama device-nya yang unik, bukan nama
     tampilan. Idempoten; `speed_kbps` hanya diisi sekali supaya nilai yang diubah operator
     tidak ditimpa tiap sinkron. kbps None = device tidak melaporkannya -> tidak dibuat
     (kolom `speed_kbps` NOT NULL, dan angkanya tidak boleh dikarang).
@@ -651,12 +872,13 @@ async def get_or_create_from_device(db: AsyncSession, olt_id: int, device_name: 
     # DEVICE_SUFFIX ditambahkan, jadi profil `SMARTOLT-100M-DOWN` di perangkat tersimpan
     # sebagai `SMARTOLT-100M-DOWN_DN`. Cocokkan KEDUA bentuk, kalau tidak baris master
     # yang sama akan terduplikat tiap sinkron.
-    candidates = {device_name.lower(), (device_name + DEVICE_SUFFIX[direction]).lower()}
+    candidates = {ascii_lower(device_name),
+                  ascii_lower(device_name + DEVICE_SUFFIX[direction])}
     existing = await db.scalar(
         select(SpeedProfile).where(
             SpeedProfile.olt_id == olt_id,
             SpeedProfile.direction == direction,
-            func.lower(SpeedProfile.device_profile_id).in_(candidates),
+            ascii_lower_sql(SpeedProfile.device_profile_id).in_(candidates),
         )
     )
     if existing is not None:
@@ -670,7 +892,7 @@ async def get_or_create_from_device(db: AsyncSession, olt_id: int, device_name: 
     if isinstance(kbps, bool) or not isinstance(kbps, int)\
             or not 64 <= kbps <= 10_000_000:
         return None
-    # Indeks unik (olt_id, direction, lower(name)): profil perangkat yang
+    # Indeks unik (olt_id, direction, ascii_lower(name)): profil perangkat yang
     # nama tampilannya sama dengan baris yang sudah ada adalah profil yang
     # sama menurut aturan duplikat aplikasi; pakai baris itu, jangan
     # tabrak indeks di tengah sinkron.
@@ -679,7 +901,7 @@ async def get_or_create_from_device(db: AsyncSession, olt_id: int, device_name: 
         select(SpeedProfile).where(
             SpeedProfile.olt_id == olt_id,
             SpeedProfile.direction == direction,
-            func.lower(SpeedProfile.name) == display_name.lower(),
+            ascii_lower_sql(SpeedProfile.name) == ascii_lower(display_name),
         )
     )
     if by_name is not None:
@@ -702,7 +924,7 @@ async def get_or_create_from_device(db: AsyncSession, olt_id: int, device_name: 
             select(SpeedProfile).where(
                 SpeedProfile.olt_id == olt_id,
                 SpeedProfile.direction == direction,
-                func.lower(SpeedProfile.name) == display_name.lower(),
+                ascii_lower_sql(SpeedProfile.name) == ascii_lower(display_name),
             )
         )
         if winner is None:
@@ -711,49 +933,67 @@ async def get_or_create_from_device(db: AsyncSession, olt_id: int, device_name: 
     return profile
 
 
-async def _row_for(db: AsyncSession, profile: SpeedProfile,
-                   user: User | None = None) -> SpeedProfileRow:
-    # Satu pernyataan untuk baca-balik satu baris (putaran 96):
-    # bentuk lama membayar tiga round trip berurutan (nama OLT,
-    # entitas Vlan penuh, hitungan ONU) sesudah _get, padahal
-    # ketiganya probe PK/indeks atas baris profil yang sama.
-    # Outerjoin memberi None yang sama untuk profil global dan
-    # profil tanpa VLAN; hitungan tetap count() atas kolom FK
-    # arahnya (index-only lewat indeks parsial profil).
-    col = Onu.download_speed_profile_id if profile.direction == "download"\
-        else Onu.upload_speed_profile_id
-    # Hitungan ter-scope pemanggil seperti daftar (putaran
-    # 211); user None hanya jalur internal tanpa pemanggil
-    # HTTP ter-scope.
-    count_stmt = select(func.count()).select_from(Onu).where(
-        col == profile.id, Onu.deleted_at.is_(None))
-    if user is not None:
-        count_scope = scope_olt_ids(user)
-        if count_scope is not None:
-            count_stmt = count_stmt.where(Onu.olt_id.in_(count_scope))
-    onu_count = count_stmt.scalar_subquery()
+async def list_one(db: AsyncSession, profile_id: int, user: User) -> SpeedProfileRow:
+    # JANGAN lewat list_profiles: daftar itu memfilter is_active=True, sehingga
+    # update ke is_active=False yang sukses justru dibalas 404.
+    # Satu statement untuk seluruh baca-balik (putaran 562 E,
+    # pola detail splitter 559): bentuk lama membayar db.get
+    # profil, probe exists_active_share OLT, lalu _row_for
+    # berurutan tanpa snapshot baca bersama, jadi profil yang
+    # dipindah ke OLT di luar scope, OLT-nya dihapus, atau
+    # profilnya diubah di antaranya tetap disajikan dari field
+    # basi gerbang pertama dengan hitungan saat lain (_row_for
+    # hanya menilai keberadaan baris). Baris profil, gerbang
+    # OLT aktif ter-scope (saringan sama dengan _check_refs),
+    # nama OLT/VLAN, dan onu_count ter-scope pemanggil
+    # (putaran 211) kini dinilai statement yang sama; direction
+    # asing menghitung kedua kolom FK (306 B1) lewat CASE,
+    # sama dengan daftar. populate_existing: field profil dari
+    # statement ini menang atas salinan identity-map basi.
+    from sqlalchemy.orm import load_only
+
+    profile_id = payload_id(profile_id, "profile_id")
+    scope = scope_olt_ids(user)
+
+    def _count(col):
+        stmt = (select(func.count()).select_from(Onu)
+                .where(col == SpeedProfile.id,
+                       Onu.deleted_at.is_(None)))
+        if scope is not None:
+            stmt = stmt.where(Onu.olt_id.in_(scope))
+        return stmt.scalar_subquery()
+
+    dl_count = _count(Onu.download_speed_profile_id)
+    ul_count = _count(Onu.upload_speed_profile_id)
+    gate = SpeedProfile.olt_id.is_(None) | (
+        Olt.id.is_not(None) & Olt.deleted_at.is_(None)
+        & (true() if scope is None
+           else SpeedProfile.olt_id.in_(scope)))
     stmt = (
-        select(Olt.name, Vlan.vlan_id, Vlan.name, onu_count)
-        .select_from(SpeedProfile)
+        select(SpeedProfile, Olt.name, Vlan.vlan_id, Vlan.name,
+               case((SpeedProfile.direction == "download", dl_count),
+                    (SpeedProfile.direction == "upload", ul_count),
+                    else_=dl_count + ul_count),
+               gate.label("olt_ok"))
+        .options(load_only(
+            SpeedProfile.name, SpeedProfile.direction,
+            SpeedProfile.speed_kbps, SpeedProfile.olt_id,
+            SpeedProfile.vlan_db_id, SpeedProfile.device_profile_id,
+            SpeedProfile.description, SpeedProfile.is_active))
         .outerjoin(Olt, Olt.id == SpeedProfile.olt_id)
         .outerjoin(Vlan, Vlan.id == SpeedProfile.vlan_db_id)
-        .where(SpeedProfile.id == profile.id)
+        .where(SpeedProfile.id == profile_id)
+        .execution_options(populate_existing=True)
     )
     row = (await db.execute(stmt)).first()
     if row is None:
-        # Profil terhapus transaksi lain di antara _get dan
-        # baca-balik ini: 404 jujur, bukan baris basi.
-        raise NotFoundError(f"Speed profile {profile.id} not found")
-    olt_name, vlan_id, vlan_name, count = row
+        raise NotFoundError(f"Speed profile {profile_id} not found")
+    profile, olt_name, vlan_id, vlan_name, count, olt_ok = row
+    if not olt_ok:
+        # Pesan sama dengan gerbang _check_refs lama: OLT
+        # terhapus/di luar scope 404, bukan baris profilnya.
+        raise NotFoundError(f"OLT {profile.olt_id} not found")
     return _row(profile, olt_name, vlan_id, vlan_name, count or 0)
-
-
-async def list_one(db: AsyncSession, profile_id: int, user: User) -> SpeedProfileRow:
-    # JANGAN lewat list_profiles: daftar itu memfilter is_active=True, sehingga
-    # update ke is_active=False yang sukses justru dibalas 404. Ambil barisnya
-    # langsung (dengan cek scope yang sama seperti _get).
-    profile = await _get(db, profile_id, user)
-    return await _row_for(db, profile, user)
 
 
 async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
@@ -761,10 +1001,13 @@ async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
     profile = await _get(db, profile_id, user, allow_deleted_olt=True,
                          for_update=True)
     _require_global_write(profile.olt_id, user)
-    col = Onu.download_speed_profile_id if profile.direction == "download"\
-        else Onu.upload_speed_profile_id
+    # Direction asing menilai kedua kolom (306 B1): cabang
+    # else-upload lama melewatkan rujukan download aktif dan
+    # detach di bawah hanya menyentuh kolom upload.
     in_use = await db.scalar(
-        select(Onu.id).where(col == profile.id, Onu.deleted_at.is_(None)).limit(1)
+        select(Onu.id).where(
+            _profile_ref_condition(profile),
+            Onu.deleted_at.is_(None)).limit(1)
     )
     if in_use is not None:
         raise ConflictError("Speed profile is still used by an ONU")
@@ -778,7 +1021,10 @@ async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
     # atas hanya menghitung ONU aktif), tetapi FK-nya menabrak delete
     # keras selamanya: kosongkan rujukan baris terhapus dalam transaksi
     # yang sama (pola detach_deleted_onu_refs master data lain).
-    detached = await master_data_repo.detach_deleted_onu_refs(db, col, profile.id)
+    detached = 0
+    for ref_col in _profile_ref_columns(profile):
+        detached += await master_data_repo.detach_deleted_onu_refs(
+            db, ref_col, profile.id)
     try:
         await db.delete(profile)
         await log_activity(db, action="speed_profile.delete", entity_type="speed_profile",
@@ -796,11 +1042,16 @@ async def delete_profile(db: AsyncSession, profile_id: int, user: User) -> None:
 
 async def enqueue_push(db: AsyncSession, profile_id: int, user: User) -> int:
     """Tombol "Simpan ke OLT" -> job push_speed_profile."""
-    ensure_writes_allowed()
+    # Gerbang tulis sesudah resolusi scope dan peran (putaran
+    # 325 A325-1, pola F324-2): bentuk lama menilai
+    # allow_write_commands sebelum _get, sehingga profil
+    # hantu/di luar scope menjawab 403 berisi keadaan
+    # konfigurasi global, bukan 404 kontrak scope.
     profile = await _get(db, profile_id, user)
     # Gerbang manager cermin router (putaran 154): push antre job
     # tulis perangkat seperti create/update/delete.
     require_manager(user)
+    ensure_writes_allowed()
     if profile.olt_id is None:
         raise ConflictError("A global profile (all OLTs) cannot be pushed to a single OLT")
     if not profile.is_active:
@@ -828,12 +1079,33 @@ async def enqueue_sync(db: AsyncSession, olt_id: int, user: User) -> int:
     # non-router ("5") sebelumnya tiba di perbandingan kolom
     # bigint get_active/_require_olt_active (putaran 154).
     olt_id = payload_id(olt_id, "olt_id")
-    if not await olt_repo.exists_active(db, olt_id, scope_olt_ids(user)):
+    # FOR SHARE sampai commit job (putaran 298): probe tanpa
+    # kunci membiarkan transfer OLT commit di antara cek dan
+    # enqueue, dan job sinkron lahir untuk OLT tenant lain.
+    if not await olt_repo.exists_active_share(db, olt_id, scope_olt_ids(user)):
         raise NotFoundError(f"OLT {olt_id} not found")
     require_manager(user)
     await _require_olt_active(db, olt_id)
-    job = await job_service.enqueue(db, "sync_speed_profiles", olt_id=olt_id,
-                                    created_by=user.id)
+    try:
+        job = await job_service.enqueue(db, "sync_speed_profiles", olt_id=olt_id,
+                                        created_by=user.id)
+    except ConflictError:
+        # Klik kedua saat sinkronisasi yang sama masih
+        # antre/berjalan (putaran 328 F328-2, pola pakai-ulang
+        # enqueue_olt_job): maksud operator sudah terpenuhi
+        # oleh job aktif itu, jadi kembalikan job-nya untuk
+        # ditonton UI alih-alih 409 yang tampil sebagai galat
+        # "still pending/running". Gerbang dinilai ulang
+        # sebelum memakai ulang supaya konflik karena OLT
+        # dinonaktifkan di bawah kunci tidak menjawab 202.
+        if not await olt_repo.exists_active_share(db, olt_id, scope_olt_ids(user)):
+            raise NotFoundError(f"OLT {olt_id} not found")
+        await _require_olt_active(db, olt_id)
+        active_id = await job_repo.active_id_for_olt(
+            db, olt_id, "sync_speed_profiles")
+        if active_id is None:
+            raise
+        return active_id
     await log_activity(db, action="speed_profile.sync_requested", entity_type="speed_profile",
                        success=True, user_id=user.id, olt_id=olt_id, job_id=job.id)
     await db.commit()
@@ -846,7 +1118,14 @@ async def push_to_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
     profile_id = payload_id(
         job_payload(job).get("speed_profile_id"), "speed_profile_id")
-    profile = await db.get(SpeedProfile, profile_id)
+    # Kolom gerbang/potret saja (putaran 595): profil awal tidak
+    # dimutasi; penanda ter-push ditulis pada fresh terkunci
+    # FOR UPDATE di bawah yang tetap entitas penuh.
+    profile = (await db.execute(select(
+        SpeedProfile.id, SpeedProfile.is_active, SpeedProfile.olt_id,
+        SpeedProfile.name, SpeedProfile.direction,
+        SpeedProfile.speed_kbps).where(
+        SpeedProfile.id == profile_id))).first()
     if profile is None:
         raise NotFoundError(f"Speed profile {profile_id} not found")
     if profile.is_active is False:
@@ -871,8 +1150,14 @@ async def push_to_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # DB masih persis potret ini saat dibaca ulang terkunci.
     pushed = (profile.name, profile.direction, profile.speed_kbps,
               profile.olt_id)
+    # Nama dasar tanpa suffix arah: profil aplikasi bernama
+    # HFA_Lite-UP yang di-push apa adanya membuat HFA_Lite-UP_UP
+    # di OLT, duplikat dari SMARTOLT-HFA_Lite-UP yang sudah ada
+    # (temuan produksi TGR 2026-12-12). Driver menambahkan
+    # suffix kanonis _UP/_DN sendiri.
+    base_name = strip_device_suffix(profile.name, profile.direction)
     result = await driver.create_traffic_profile(
-        profile.name, profile.direction, profile.speed_kbps
+        base_name, profile.direction, profile.speed_kbps
     )
     verified_existing = False
     if not result.success:
@@ -890,13 +1175,13 @@ async def push_to_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         # terbukti ada persis. Bukti daftar perangkat adalah
         # penentunya; verifikasi yang tidak membuktikan apa-apa
         # mengembalikan kegagalan create asal di bawah.
-        device_name = f"{pushed[0]}{DEVICE_SUFFIX[pushed[1]]}"
+        device_name = f"{base_name}{DEVICE_SUFFIX[pushed[1]]}"
         try:
             device_profiles = await driver.list_traffic_profiles()
         except Exception:
             device_profiles = []
         verified_existing = any(
-            item.name.upper() == device_name.upper()
+            ascii_upper(item.name) == ascii_upper(device_name)
             and item.direction == pushed[1]
             and item.kbps == pushed[2]
             for item in device_profiles)
@@ -968,7 +1253,7 @@ async def push_to_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
             "Speed profile changed while the push was running; the device "
             "holds the previous values, push this profile again")
     # Nama profile di device = yang dipakai saat authorize/modify ONU.
-    fresh.device_profile_id = f"{pushed[0]}{DEVICE_SUFFIX[pushed[1]]}"
+    fresh.device_profile_id = f"{base_name}{DEVICE_SUFFIX[pushed[1]]}"
     out = {"raw_command": result.raw_command}
     if verified_existing:
         out["verified_existing"] = True
@@ -986,7 +1271,7 @@ def merge_profiles(existing: list[SpeedProfile], device: list) -> list[tuple[str
     get_or_create_from_device (putaran 115): suffix dilepas lewat
     strip_device_suffix (semua bentuk nyata -DOWN/-UP/_DOWN/_DN,
     bukan hanya _DN/_UP huruf besar), kunci nama dibandingkan
-    case-insensitive seperti indeks unik lower(name), dan
+    case-insensitive ASCII seperti indeks unik ascii_lower(name), dan
     device_profile_id yang sudah tersimpan ikut dicocokkan. Bentuk
     lama peka huruf dan hanya melepas _DN/_UP: baris `Paket20` +
     device `PAKET20_DN` melahirkan baris kedua yang menabrak indeks
@@ -997,12 +1282,12 @@ def merge_profiles(existing: list[SpeedProfile], device: list) -> list[tuple[str
     known = set()
     known_device = set()
     for p in existing:
-        known.add(((clean_profile_name(p.name) or "").lower(), p.direction))
-        known.add(((clean_profile_name(
-            strip_device_suffix(p.name, p.direction)) or "").lower(),
+        known.add((ascii_lower(clean_profile_name(p.name) or ""), p.direction))
+        known.add((ascii_lower(clean_profile_name(
+            strip_device_suffix(p.name, p.direction)) or ""),
             p.direction))
         if p.device_profile_id:
-            known_device.add((p.device_profile_id.lower(), p.direction))
+            known_device.add((ascii_lower(p.device_profile_id), p.direction))
     rows = []
     for item in device:
         # kbps di luar rentang profil sah adalah tidak terbaca
@@ -1017,9 +1302,9 @@ def merge_profiles(existing: list[SpeedProfile], device: list) -> list[tuple[str
         suffix = DEVICE_SUFFIX[item.direction]
         base = strip_device_suffix(item.name, item.direction)
         display = clean_profile_name(base) or ""
-        key = (display.lower(), item.direction)
-        device_keys = {(item.name.lower(), item.direction),
-                       (f"{base}{suffix}".lower(), item.direction)}
+        key = (ascii_lower(display), item.direction)
+        device_keys = {(ascii_lower(item.name), item.direction),
+                       (ascii_lower(f"{base}{suffix}"), item.direction)}
         if key in known or device_keys & known_device:
             continue
         # Nama yang tidak muat kolomnya (name String(100),
@@ -1040,9 +1325,13 @@ def merge_profiles(existing: list[SpeedProfile], device: list) -> list[tuple[str
 
 async def sync_from_olt(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     device = await driver.list_traffic_profiles()
+    # Tiga kolom (putaran 595): merge_profiles hanya membaca
+    # name/direction/device_profile_id baris yang sudah ada.
     existing = list((await db.execute(
-        select(SpeedProfile).where(SpeedProfile.olt_id == job.olt_id)
-    )).scalars().all())
+        select(SpeedProfile.name, SpeedProfile.direction,
+               SpeedProfile.device_profile_id).where(
+            SpeedProfile.olt_id == job.olt_id)
+    )).all())
     added = merge_profiles(existing, device)
     for device_name, direction, kbps in added:
         # `name` kolom = nama tampilan (bersih, tanpa suffix arah);

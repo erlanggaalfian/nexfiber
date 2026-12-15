@@ -5,25 +5,64 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
-    Enum,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
     Integer,
     Numeric,
     String,
+    UniqueConstraint,
     text,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, TolerantEnum
+from app.core.serial import ascii_lower_sql_text
 from app.models.mixins import TimestampMixin
 
-OnuAuthType = Enum("sn", "loid", "password", name="onu_auth_type")
-OnuStatus = Enum("online", "offline", "los", "dying_gasp", "power_off", "unknown", name="onu_status")
-OnuConfigState = Enum("success", "failed", "configuring", "initial", name="onu_config_state")
-OnuAdminState = Enum("enabled", "disabled", name="onu_admin_state")
+# Lebar kolom onus.genieacs_device_id; gerbang binding di
+# tr069_service memakai konstanta ini supaya tidak menyimpang
+# dari lebar kolom (putaran 304 B1).
+GENIEACS_DEVICE_ID_MAX_LEN = 255
+
+OnuAuthType = TolerantEnum("sn", "loid", "password", name="onu_auth_type")
+OnuStatus = TolerantEnum("online", "offline", "los", "dying_gasp", "power_off", "unknown", name="onu_status")
+OnuConfigState = TolerantEnum("success", "failed", "configuring", "initial", name="onu_config_state")
+OnuAdminState = TolerantEnum("enabled", "disabled", name="onu_admin_state")
+
+ONU_STATUS_VALUES = frozenset(OnuStatus.enums)
+ONU_ADMIN_STATE_VALUES = frozenset(OnuAdminState.enums)
+
+
+def canonical_admin_state(value: str | None) -> str | None:
+    """Admin state di luar enum kode ini dibaca belum terbaca.
+
+    TolerantEnum meneruskan nilai asing apa adanya (rollback kode
+    sesudah deploy menambah nilai onu_admin_state). Nilai itu bukan
+    enabled/disabled yang dikenal konsumen mana pun: respons
+    menampilkannya sebagai None (belum terbaca, sama seperti
+    ringkasan bulk menghitungnya unknown) dan filter
+    admin_state=none wajib ikut menangkapnya, bukan hanya IS NULL
+    (putaran 475, pola canonical_onu_status putaran 353).
+    """
+    return value if value in ONU_ADMIN_STATE_VALUES else None
+
+
+def canonical_onu_status(status: str) -> str:
+    """Status ONU di luar enum kode ini dibaca sebagai unknown.
+
+    TolerantEnum meneruskan nilai asing apa adanya (rollback kode
+    sesudah deploy menambah nilai onu_status, atau suntingan
+    manual). Hitungan yang meneruskannya mentah menampilkan kunci
+    status yang tidak dikenal konsumen himpunan tertutup mana pun,
+    jadi jumlah kategori sah tidak lagi menjumlah ke totalnya.
+    unknown adalah kategori sah enum yang sama dan perilaku
+    perhatiannya identik untuk status asing. Satu definisi untuk
+    dashboard, Detail OLT, dan filter Configured (putaran 353
+    B353-1: bentuk lama hanya dashboard yang dikanonisasi).
+    """
+    return status if status in ONU_STATUS_VALUES else "unknown"
 
 
 class Onu(TimestampMixin, Base):
@@ -37,12 +76,27 @@ class Onu(TimestampMixin, Base):
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
+        # INCLUDE olt_id (putaran 413, migrasi e2130a000072):
+        # indeks kolom filter Configured dan hitungan master
+        # ter-scope di bawah ini semuanya dinilai bersama
+        # predikat scope olt_id pemanggil (rbac.scope_olt_ids)
+        # untuk Admin/User, tetapi olt_id tidak ada di indeksnya
+        # sehingga tiap baris cocok membayar kunjungan heap
+        # hanya untuk menilai scope. Hitungan zone ter-scope
+        # putaran 408 dan tipe putaran 211 menambah predikat
+        # itu ke agregat yang sebelumnya index-only; opsi tipe
+        # Configured (group by lower(onu_type), putaran 302)
+        # dan probe keberadaan tipe ter-scope membaca onu_type
+        # aslinya juga. olt_id hanya berubah saat ONU pindah
+        # OLT dan sudah kolom kunci indeks lain, jadi pelebaran
+        # ini tidak menambah kehilangan HOT baru.
         Index(
             "uq_onu_ponport_index",
             "pon_port_id",
             "onu_index",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
+            postgresql_include=["olt_id"],
         ),
         # Satu port splitter hanya boleh dipakai satu ONU aktif: cek aplikasi
         # sudah ada di authorize/update_info, tetapi balapan persis dua request
@@ -55,6 +109,7 @@ class Onu(TimestampMixin, Base):
             "splitter_port",
             unique=True,
             postgresql_where=text("deleted_at IS NULL"),
+            postgresql_include=["olt_id"],
         ),
         # Indeks baca jalur panas (audit lapisan data 2026-12-03): detail
         # ONU dicari per serial saja (unique per-OLT tidak bisa seek dari
@@ -99,6 +154,29 @@ class Onu(TimestampMixin, Base):
         Index("ix_onus_olt_status_rx_active", "olt_id", "status", "rx_power_dbm",
               postgresql_where=text("deleted_at IS NULL"),
               postgresql_include=["id"]),
+        # Indeks urutan sortir bawaan Configured (putaran 404,
+        # migrasi e2130a000071): auth date terbaru dulu
+        # (sort=-auth_date, permintaan pemilik 2026-12-12) lahir
+        # tanpa indeks urutan, jadi tiap muat halaman bawaan
+        # mematerialisasi + mengurutkan seluruh armada aktif
+        # sebelum LIMIT bisa berhenti (terukur produksi
+        # 2026-12-12: 2.601 baris aktif, 1.326 buffer, 17,2 ms
+        # untuk halaman 50, berbanding 102 buffer dan 2,0 ms
+        # bentuk berindeks serial). DESC NULLS LAST dinyatakan
+        # eksplisit karena sapuan mundur indeks ASC menaruh NULL
+        # di depan, bukan di ujung seperti yang diminta sortir;
+        # id sebagai kunci kedua adalah pemecah seri ORDER BY
+        # halaman. INCLUDE olt_id/status/rx_power_dbm pola
+        # ix_onus_serial_olt_active (putaran 249): saringan
+        # scope/status/signal/state dinilai index-only pada
+        # sapuan berurutan yang sama tanpa kunjungan heap per
+        # kandidat. registered_at hanya berubah saat authorize
+        # atau token _authd_ perangkat, dan status/rx sudah
+        # kolom indeks lain sehingga UPDATE-nya sudah non-HOT.
+        Index("ix_onus_registered_at_active",
+              text("registered_at DESC NULLS LAST"), "id",
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["olt_id", "status", "rx_power_dbm"]),
         # Daftar id ONU per OLT TANPA saringan deleted_at
         # (putaran 138 E, migrasi e2130a000030): hitungan dan
         # ujung statistik Graph Data ter-scope menghitung histori
@@ -121,17 +199,29 @@ class Onu(TimestampMixin, Base):
         # deleted_at hanya berubah sekali per baris (sudah
         # non-HOT lewat indeks parsial deleted_at), jadi biaya
         # pemeliharaannya tidak bertambah berarti.
+        # INCLUDE pon_port_id (putaran 325 B325-3, migrasi
+        # e2130a000068): legacy_ids seri PON Graph Data membaca
+        # id ONU per pon_port_id termasuk yang ter-soft-delete,
+        # sehingga indeks parsial deleted_at IS NULL tidak bisa
+        # melayaninya dan query itu memindai heap onus penuh;
+        # dengan pon_port_id di INCLUDE indeks ini, probe
+        # per-OLT (olt_id = X AND pon_port_id = Y) dijawab
+        # index-only tanpa indeks baru.
         Index("ix_onus_olt_id_all", "olt_id", "id",
-              postgresql_include=["created_at", "deleted_at"]),
+              postgresql_include=["created_at", "deleted_at",
+                                  "pon_port_id"]),
         Index("ix_onus_rx_active", "rx_power_dbm",
               postgresql_where=text("deleted_at IS NULL AND rx_power_dbm IS NOT NULL"),
-              postgresql_include=["id"]),
+              postgresql_include=["id", "olt_id"]),
         Index("ix_onus_zone_active", "zone_id",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["olt_id"]),
         Index("ix_onus_type_active", "onu_type_id",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["olt_id"]),
         Index("ix_onus_vlan_active", "vlan_id",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["olt_id"]),
         # ix_onus_preset_active DIBUANG putaran 213 E (migrasi
         # e2130a000042): konsumennya hitungan ONU per preset
         # (daftar preset LEFT JOIN GROUP BY dan count_onus per
@@ -147,11 +237,14 @@ class Onu(TimestampMixin, Base):
         # tiap UPDATE non-HOT onus (~359/menit terukur
         # 2026-12-09). Hasil query tidak berubah.
         Index("ix_onus_dl_profile_active", "download_speed_profile_id",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["olt_id"]),
         Index("ix_onus_ul_profile_active", "upload_speed_profile_id",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["olt_id"]),
         Index("ix_onus_tr069_profile_active", "tr069_profile_id",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["olt_id"]),
         # Pencocokan device TR-069 cadangan IP manajemen dan cek
         # pemegang IP manajemen statis mencari per ip_address
         # (putaran 93 E, migrasi e2130a000023): tanpa indeks ini
@@ -159,6 +252,18 @@ class Onu(TimestampMixin, Base):
         # BitmapOr dengan cabang serial dan memaksa pemindaian
         # penuh. Parsial pada baris ber-IP saja.
         Index("ix_onus_ip_active", "ip_address",
+              postgresql_where=text(
+                  "deleted_at IS NULL AND ip_address IS NOT NULL")),
+        # Perbandingan host IP manajemen (putaran 661, migrasi
+        # e2130a000078): ip_address INET sah ber-netmask
+        # (10.0.0.5/24) dan kesamaan INET polos menilai netmask
+        # juga, jadi pencocokan device TR-069, hitungan
+        # ambiguitasnya, dan cek pemegang IP manajemen statis
+        # menilai host(ip_address). Tanpa indeks ekspresi ini
+        # ketiganya memindai onus penuh dan cabang IP
+        # _match_devices kehilangan probe BitmapOr-nya.
+        # Parsial pada himpunan yang sama dengan indeks di atas.
+        Index("ix_onus_ip_host_active", text("host(ip_address)"),
               postgresql_where=text(
                   "deleted_at IS NULL AND ip_address IS NOT NULL")),
         # Penjaga IP WAN statis ganda (static_wan_ip_holder dan
@@ -264,17 +369,27 @@ class Onu(TimestampMixin, Base):
         # sortir Configured last_seen yang tetap murah atas
         # himpunan terfilter tanpa indeks.
         Index("ix_onus_onu_type_str_active", "onu_type",
-              postgresql_where=text("deleted_at IS NULL")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["olt_id"]),
         # Probe keberadaan filter tipe ONU membandingkan
-        # lower(onu_type) (katalog unik per lower(name), ejaan
-        # perangkat bisa berbeda huruf): indeks string biasa tidak
-        # bisa seek untuk ekspresi itu, jadi probe memindai seluruh
-        # indeks tipe dengan Filter (terukur produksi 2026-12-08:
-        # 9,9 ms, 2.610 baris disaring). Indeks ekspresi ini
-        # membuat probe yang sama Index Cond (bentuk setara ejaan
-        # persis terukur 2,1 ms; migrasi e2130a000037).
-        Index("ix_onus_lower_onu_type_active", text("lower(onu_type)"),
-              postgresql_where=text("deleted_at IS NULL")),
+        # lower(btrim(onu_type)) (katalog unik per lower(name),
+        # ejaan perangkat bisa berbeda huruf dan ber-spasi tepi
+        # sejak putaran 442): indeks string biasa tidak bisa seek
+        # untuk ekspresi itu, jadi probe memindai seluruh indeks
+        # tipe dengan Filter (terukur produksi 2026-12-08 bentuk
+        # lower polos: 9,9 ms, 2.610 baris disaring). Indeks
+        # ekspresi ini membuat probe yang sama Index Cond (bentuk
+        # setara ejaan persis terukur 2,1 ms; migrasi
+        # e2130a000037, ekspresi btrim e2130a000074 putaran 444:
+        # indeks lower polos tidak lagi cocok dengan predikat
+        # btrim query, dan GROUP BY lower(btrim(...))
+        # type-options memakai sapuan index-only berurutannya).
+        # Ekspresi ascii_lower (putaran 673): lower() menyatukan
+        # string tipe warisan "K609" dengan "K609".
+        Index("ix_onus_lower_onu_type_active",
+              text(ascii_lower_sql_text("btrim(onu_type)")),
+              postgresql_where=text("deleted_at IS NULL"),
+              postgresql_include=["olt_id", "onu_type"]),
         Index("ix_onus_pon_status_rx_active", "pon_port_id", "status",
               postgresql_where=text("deleted_at IS NULL"),
               postgresql_include=["rx_power_dbm"]),
@@ -422,6 +537,11 @@ class Onu(TimestampMixin, Base):
         ForeignKeyConstraint(
             ["pon_port_id", "olt_id"], ["pon_ports.id", "pon_ports.olt_id"],
             name="fk_onus_pon_port_olt"),
+        # Putaran 277 (sisa B241): target unik FK gabungan
+        # (onu_id, olt_id) di jobs/activity_logs. id saja
+        # sudah PK, tetapi FK gabungan Postgres menuntut
+        # unik atas pasangan kolomnya persis.
+        UniqueConstraint("id", "olt_id", name="uq_onus_id_olt"),
         # Putaran 241 (sisa B238-4): bentuk JSONB yang dibaca
         # guard SQL/Python ditegakkan DB: service_vlan_ids array
         # bilangan bulat 1..4094 (contains() dan _clean_vlan_numbers
@@ -553,7 +673,13 @@ class Onu(TimestampMixin, Base):
     tr069_profile_id: Mapped[int | None] = mapped_column(
         BigInteger, ForeignKey("tr069_profiles.id"),
         nullable=True)
-    genieacs_device_id: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    # Lebar kolom dan gerbang binding memakai konstanta yang
+    # sama (putaran 304 B1): id ACS berbentuk OUI-productclass-
+    # serial bisa melewati 100 karakter pada product class dan
+    # serial panjang; kolom 100 membuat device seperti itu
+    # tidak pernah terikat.
+    genieacs_device_id: Mapped[str | None] = mapped_column(
+        String(GENIEACS_DEVICE_ID_MAX_LEN), nullable=True)
 
     zone_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("zones.id"), nullable=True)
     onu_type_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("onu_types.id"), nullable=True)
@@ -586,6 +712,29 @@ class Onu(TimestampMixin, Base):
     # WAN"). Kolom terpisah — tidak pernah diturunkan dari `ip_address` atau
     # sebaliknya; NULL = tidak ada host non-management yang bisa dipasangkan.
     wan_ip_address: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    # Trio statis terakhir terbukti (putaran 282, migrasi
+    # e2130a000058): pasangan mask/gateway/DNS primer dari
+    # wan_ip_address (WAN) dan ip_address (manajemen) saat mode
+    # static. Ditulis writeback Mode ONU/Mgmt IP, sinkron CLI,
+    # dan derive TR-069 dari nilai perangkat yang tervalidasi
+    # sebagai kesatuan; mode terbukti bukan static
+    # mengosongkannya. Tanpa kolom ini modal Mode ONU/Mgmt IP
+    # tidak bisa prefill trio dan perubahan sekecil WAN VLAN
+    # menuntut operator mengarang ulang trio (DNS kosong bahkan
+    # menghapus DNS perangkat).
+    wan_subnet_mask: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    wan_gateway: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    wan_dns: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    # Sisa daftar DNSServers TR-069 sesudah primer (putaran 284,
+    # migrasi e2130a000060): koma kanonis, None = tidak ada
+    # sekunder terbukti. Disimpan supaya simpan static TR-069
+    # berikutnya tidak menghapus DNS sekunder perangkat saat
+    # operator hanya mengubah hal lain; OMCI (primary-dns saja)
+    # dan mode bukan static mengosongkannya.
+    wan_dns_secondary: Mapped[str | None] = mapped_column(
+        String(255), nullable=True)
+    mgmt_subnet_mask: Mapped[str | None] = mapped_column(String(45), nullable=True)
+    mgmt_gateway: Mapped[str | None] = mapped_column(String(45), nullable=True)
 
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_down_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

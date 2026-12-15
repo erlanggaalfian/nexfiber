@@ -7,12 +7,14 @@ import logging
 import math
 import time
 from dataclasses import asdict
+from types import SimpleNamespace
 from datetime import UTC, datetime, timezone
 
 from pydantic import ValidationError as PydanticValidationError
-from sqlalchemy import delete, update
+from sqlalchemy import delete, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.like import clean_search_term
 
@@ -20,7 +22,7 @@ logger = logging.getLogger(__name__)
 
 from app.core.changes import effective_changes, same_value
 from app.core.config import settings
-from app.core.db import cli_read_session, device_key, olt_cli_lock, stamp_cli_write_zombie
+from app.core.db import cli_read_session, device_key, lock_in_use, olt_cli_lock, stamp_cli_write_zombie
 from app.core.exceptions import (
     AppError,
     ConflictError,
@@ -45,6 +47,7 @@ from app.core.rbac import (
     scope_olt_ids,
 )
 from app.core.security import decrypt_secret, encrypt_secret
+from app.core.serial import ascii_lower, ascii_lower_sql
 from app.core.signal import (
     SIGNAL_CRITICAL_DEFAULT_DBM,
     SIGNAL_WARN_DEFAULT_DBM,
@@ -58,15 +61,18 @@ from app.drivers.transport.registry import ensure_transport_tracking, zombie_pro
 from app.drivers.transport.snmp import SnmpTransport
 from app.drivers.types import debug_log
 from app.drivers.zte_c320 import (
+    MAX_UPLINK_PORTS,
     OID_BOARD_NAME,
     build_port_config_commands,
     normalize_uplink_name,
+    validate_uplink_name,
 )
 from app.models.job import Job
 from app.models.olt import Olt, OltAccess
 from app.models.user import User
 from app.repositories import job_repo, olt_repo, setting_repo, user_repo
 from app.repositories.activity_log_repo import log_activity
+from app.schemas.master_data import required_text_out
 from app.schemas.olt import (
     InterfaceOut,
     InterfacesOut,
@@ -92,14 +98,17 @@ from app.schemas.olt import (
 # lokal tanpa strip menyimpang dari identitas sinkron sehingga clone
 # transfer gagal memakai ulang splitter seidentitas (putaran 115).
 from app.services.master_data_service import (
+    _clean_optional_text,
     _splitter_name_key,
     normalize_master_name,
+    zone_display_and_key,
 )
 from app.schemas.olt_settings import (
     AdvancedSettingsOut,
     AdvancedSettingsUpdate,
     OltSettingsOut,
     OltSettingsUpdate,
+    _ntp_servers,
 )
 from app.services import job_service, olt_onboarding
 from app.services.onu_service import ensure_writes_allowed
@@ -121,29 +130,94 @@ async def get_olt(db: AsyncSession, olt_id: int, user: User) -> Olt:
         raise NotFoundError(f"OLT {olt_id} not found")
     return olt
 
+async def get_olt_gate(db: AsyncSession, olt_id: int, user: User) -> Olt:
+    """Gerbang keberadaan OLT ter-scope bentuk ramping (putaran 276 E).
+
+    Pemanggil yang hanya menilai ada/tidak lalu membaca id atau
+    max_onu_per_port (gerbang PON, reboot massal, baca-balik
+    kapasitas) sebelumnya memuat entitas Olt utuh lewat get_olt:
+    JSONB cards/settings/capabilities dan kredensial terenkripsi
+    ikut di-detoast per gerbang, termasuk gerbang kedua dalam
+    permintaan yang sama (_get_pon sesudah gerbang aksi). Scope,
+    404, dan pesan galatnya sama persis dengan get_olt;
+    pemanggil yang membaca field lain tetap memakai get_olt."""
+    olt_id = payload_id(olt_id, "olt_id")
+    olt = await olt_repo.get_active_gate(db, olt_id, scope_olt_ids(user))
+    if olt is None:
+        raise NotFoundError(f"OLT {olt_id} not found")
+    return olt
+
+
+async def get_olt_cards(db: AsyncSession, olt_id: int, user: User) -> Olt:
+    """Gerbang keberadaan OLT ter-scope bentuk kartu (putaran 582).
+
+    card_reboot hanya membaca id dan cards; scope, 404, dan
+    pesan galatnya sama persis dengan get_olt."""
+    olt_id = payload_id(olt_id, "olt_id")
+    olt = await olt_repo.get_active_cards(db, olt_id, scope_olt_ids(user))
+    if olt is None:
+        raise NotFoundError(f"OLT {olt_id} not found")
+    return olt
+
+
 async def get_olt_for_action(db: AsyncSession, olt_id: int, user: User) -> Olt:
     """get_olt + gate is_active, KHUSUS endpoint aksi manual (antre job, sync ulang,
     set_port_config). Detail/list sengaja tetap pakai get_olt: OLT nonaktif tetap
-    harus bisa dilihat dan diaktifkan kembali, bukan 404/409 di halaman detailnya."""
-    olt = await get_olt(db, olt_id, user)
+    harus bisa dilihat dan diaktifkan kembali, bukan 404/409 di halaman detailnya.
+
+    Barisnya bentuk gerbang aksi ramping (olt_repo._OLT_ACTION_LOAD,
+    putaran 276 E): pemanggil aksi hanya membaca id, created_at,
+    max_onu_per_port, uplink_ports, dan potret uplink; kolom
+    driver dimuat terpisah saat bacaan live benar-benar berjalan
+    (_load_olt_driver_columns)."""
+    olt_id = payload_id(olt_id, "olt_id")
+    olt = await olt_repo.get_active_action(db, olt_id, scope_olt_ids(user))
+    if olt is None:
+        raise NotFoundError(f"OLT {olt_id} not found")
     if getattr(olt, "is_active", True) is False:
         raise ConflictError(f"OLT {olt_id} is inactive; enable it first before queueing a job")
     return olt
 
-async def list_olts(db: AsyncSession, user: User) -> list[Olt]:
-    return await olt_repo.list_active(db, scope_olt_ids(user))
+
+async def list_olts_page(db: AsyncSession, user: User, *,
+                         limit=None, offset=0) -> tuple[list[Olt], int]:
+    """Halaman daftar OLT + total ter-scope (putaran 286):
+    jalur API terplafon MASTER_LIST_MAX tanpa limit.
+    list_rows jalur Dashboard tidak ikut terplafon: baris
+    per-OLT dashboard memang harus utuh."""
+    from app.core.pagination import master_limit_offset
+
+    limit, offset = master_limit_offset(limit, offset)
+    scope = scope_olt_ids(user)
+    return await olt_repo.list_active_with_total(
+        db, scope, limit=limit, offset=offset)
 
 async def quick_search(db: AsyncSession, user: User, q: str) -> list[OltQuickSearchOut]:
     # Kata kosong sesudah pangkas spasi bukan pencarian: q=" "
     # lolos min_length router tetapi sebelumnya mencocokkan nama
     # ber-spasi saja. Pencarian cepat tanpa kata = tanpa hasil,
     # bukan daftar semua OLT.
-    cleaned = clean_search_term(q)
+    cleaned = clean_search_term(q, max_length=100)
     if cleaned is None:
         return []
     rows = await olt_repo.quick_search(db, scope_olt_ids(user), cleaned)
     return [OltQuickSearchOut(id=r[0], name=r[1], host=r[2], model=r[3],
                               status=r[4]) for r in rows]
+
+
+def _access_visibility_kwargs(user: User) -> dict:
+    """Visibilitas access_user_ids pemanggil sebagai kwarg repo
+    (putaran 601): daftar penerima akses hanya ditampilkan ke
+    Superadmin dan pemilik OLT (_rows_out), jadi repo tidak
+    perlu menilai subquery-nya untuk baris yang daftarnya
+    pasti dibuang. Superadmin tanpa kwarg (bawaan repo menilai
+    semua baris, bentuk panggilan lama utuh); Admin hanya
+    baris miliknya; role lain tidak membawa daftar apa pun."""
+    if user.role == SUPERADMIN:
+        return {}
+    if user.role in MANAGERS:
+        return {"access_viewer_id": user.id}
+    return {"include_access": False}
 
 
 async def list_rows(db: AsyncSession, user: User, search: str | None = None,
@@ -152,25 +226,92 @@ async def list_rows(db: AsyncSession, user: User, search: str | None = None,
     # bentuk panggilan lama utuh untuk pemanggil lain.
     if onu_counts is None:
         rows = await olt_repo.list_rows(db, scope_olt_ids(user),
-                                       clean_search_term(search))
+                                       clean_search_term(search, max_length=100))
     else:
-        rows = await olt_repo.list_rows(db, scope_olt_ids(user),
-                                       clean_search_term(search),
-                                       onu_counts=onu_counts)
+        rows = await olt_repo.list_rows(
+            db, scope_olt_ids(user),
+            clean_search_term(search, max_length=100),
+            onu_counts=onu_counts, **_access_visibility_kwargs(user))
+    return await _rows_out(db, user, rows)
+
+
+_OLT_OUT_FIELDS = tuple(OltOut.model_fields)
+
+
+def _olt_out_fields(olt: Olt) -> dict:
+    """Nilai mentah field OltOut dari entitas, untuk skema turunan
+    (OltRow/OltDetail) divalidasi sekali saja.
+
+    Bentuk lama OltOut.model_validate(olt).model_dump() lalu
+    OltRow(**...) menjalankan seluruh validator OltOut dua kali
+    per baris pada tiap polling dashboard dan muat OLT
+    Management, termasuk redact_secrets atas last_error warisan
+    (terukur lokal putaran 364: 21,0 -> 14,7 us per baris tanpa
+    last_error, 179 -> 99 us dengan last_error berrahasia).
+    Validator yang sama (host teks, masker cli_username, redaksi
+    last_error) tetap berjalan satu kali pada skema turunan
+    karena field-nya warisan OltOut; yang dibuang hanya
+    validasi + dump antaranya. Atribut yang dibaca persis
+    himpunan load_only repo (_OLT_OUT_LOAD + id), sama seperti
+    model_validate from_attributes sebelumnya."""
+    return {field: getattr(olt, field) for field in _OLT_OUT_FIELDS}
+
+
+async def _rows_out(db: AsyncSession, user: User, rows) -> list[OltRow]:
     # access_user_ids adalah data pengelolaan akses (siapa saja yang
     # diberi akses ke OLT ini): hanya Superadmin dan pemilik OLT yang
     # melihatnya. Admin penerima akses bersama tidak perlu enumerasi
     # penerima lain, dan role User menerima daftar kosong.
-    visible_ids = [olt.id for olt, *_ in rows
-                   if user.role == SUPERADMIN or olt.owner_id == user.id]
+    # Baris jalur Dashboard (putaran 483 E) dan halaman OLT
+    # Management (putaran 522 E) membawa daftar itu di ekornya,
+    # jadi access_map terpisah hanya dibayar baris bentuk lama
+    # yang belum membawanya dan memang terlihat pemanggil;
+    # visibilitas dinilai sama di kedua bentuk, daftar bawaan
+    # baris tidak pernah bocor ke bukan pemilik.
+    visible_ids = [row[0].id for row in rows
+                   if (user.role == SUPERADMIN
+                       or row[0].owner_id == user.id)
+                   and len(row) < 6]
     access = await olt_repo.access_map(db, visible_ids) if visible_ids else {}
-    return [
-        OltRow(**OltOut.model_validate(olt).model_dump(), owner_name=owner_name,
-               access_user_ids=access.get(olt.id, []),
-               onu_count=onu_count, onu_online=onu_online, onu_los=onu_los,
-               cpu_pct=olt.cpu_pct, ram_pct=olt.ram_pct, temperature_c=olt.temperature_c)
-        for olt, owner_name, onu_count, onu_online, onu_los in rows
-    ]
+    out = []
+    for row in rows:
+        olt, owner_name, onu_count, onu_online, onu_los = row[:5]
+        if user.role == SUPERADMIN or olt.owner_id == user.id:
+            access_ids = (list(row[5] or []) if len(row) >= 6
+                          else access.get(olt.id, []))
+        else:
+            access_ids = []
+        out.append(OltRow(
+            **_olt_out_fields(olt), owner_name=owner_name,
+            access_user_ids=access_ids,
+            onu_count=onu_count, onu_online=onu_online, onu_los=onu_los,
+            cpu_pct=olt.cpu_pct, ram_pct=olt.ram_pct,
+            temperature_c=olt.temperature_c))
+    return out
+
+
+async def list_rows_page(db: AsyncSession, user: User,
+                         search: str | None = None, *,
+                         limit=None, offset=0) -> tuple[list[OltRow], int]:
+    """Halaman /api/olts/rows + total (putaran 296): jalur API
+    terplafon MASTER_LIST_MAX pola list_olts_page; list_rows
+    jalur Dashboard tetap utuh tanpa plafon."""
+    from app.core.pagination import master_limit_offset
+
+    limit, offset = master_limit_offset(limit, offset)
+    # Satu statement halaman membawa baris, total, dan
+    # access_user_ids (putaran 522 E), jadi snapshot REPEATABLE
+    # READ putaran 328 yang dulu menyelaraskan statement
+    # halaman dengan access_map sesudahnya tidak lagi dibayar:
+    # satu statement adalah snapshotnya sendiri, akses yang
+    # dicabut/diberi bersamaan tidak bisa tampil tidak sejalan
+    # dengan barisnya.
+    scope = scope_olt_ids(user)
+    cleaned = clean_search_term(search, max_length=100)
+    rows, total = await olt_repo.list_rows_with_total(
+        db, scope, cleaned, limit=limit, offset=offset,
+        **_access_visibility_kwargs(user))
+    return await _rows_out(db, user, rows), total
 
 async def _manager(db: AsyncSession, user_id: int) -> User:
     """Hanya Admin/Superadmin aktif boleh memiliki atau diberi akses ke OLT (PRD 3.7).
@@ -270,7 +411,11 @@ async def _access_wanted(db: AsyncSession, owner_id: int, user_ids: list[int],
     locked = await user_repo.lock_users(db, sorted(wanted))
     for uid in sorted(wanted):
         _require_manager(locked.get(uid))
-    return wanted
+    # Himpunan akhir kanonis terurut user_id seperti
+    # access_map (putaran 328 F328-12, pasangan
+    # set_user_access): respons pengaturan akses tidak
+    # bergantung urutan masukan.
+    return sorted(wanted)
 
 
 def _owner_transfer_access_cleanup(old_owner: int, new_owner: int,
@@ -330,10 +475,10 @@ def _transfer_stranded_preset_ids(candidates, *, olt_id: int,
             name = getattr(preset, field)
             if not name:
                 continue
-            wanted = (clean_profile_name(name) or name).lower()
+            wanted = ascii_lower(clean_profile_name(name) or name)
             matches = [p for p in profiles
                        if p.direction == direction and p.is_active
-                       and (clean_profile_name(p.name) or p.name).lower()
+                       and ascii_lower(clean_profile_name(p.name) or p.name)
                        == wanted]
             if any(p.olt_id == olt_id for p in matches) and not any(
                     p.olt_id is None or p.olt_id in post_scope_olt_ids
@@ -397,7 +542,15 @@ async def set_user_access(db: AsyncSession, user_id: int, olt_ids: list[int],
             raise NotFoundError(f"OLT {olt_id} not found")
         if owners[olt_id] != target.id:
             wanted.append(olt_id)
-    if set(wanted) == set(await olt_repo.access_olt_ids(db, target.id)):
+    # Respons kanonis terurut olt_id seperti GET (putaran 328
+    # F328-12): PUT [2,1] sebelumnya menjawab [2,1] sedangkan
+    # GET sesudahnya [1,2], jadi respons penggantian penuh
+    # bergantung urutan masukan. Penilaian 404 di atas tetap
+    # urutan masukan; yang dikanonikkan hanya himpunan akhir
+    # (respons, log, dan perbandingan himpunan sama).
+    wanted.sort()
+    current = await olt_repo.access_olt_ids(db, target.id)
+    if set(wanted) == set(current):
         # Aktor disegarkan sesudah rollback (putaran 21, pola putaran
         # 19): rollback mengedaluarsakan semua objek sesi, dan
         # pemanggil yang membaca aktor sesudahnya memicu lazy-load
@@ -405,6 +558,12 @@ async def set_user_access(db: AsyncSession, user_id: int, olt_ids: list[int],
         await db.rollback()
         await _refresh_actor(db, actor)
         return wanted
+    # Kunci baris OLT terdampak FOR UPDATE sebelum menulis
+    # akses (putaran 298): jalur ini mengubah keanggotaan
+    # scope tanpa menyentuh baris OLT, jadi cek scope tulis
+    # master yang menahan FOR SHARE baris OLT tidak
+    # terserialisasi terhadap pencabutan akses dari sini.
+    await olt_repo.lock_olt_ids(db, set(current) | set(wanted))
     await olt_repo.set_user_access(db, target.id, wanted)
     await log_activity(db, action="olt.set_user_access", entity_type="user",
                        entity_id=str(target.id), success=True, user_id=actor.id,
@@ -523,9 +682,16 @@ def _validate_olt_conn_values(values: dict, *, create: bool) -> None:
                     raise ValidationAppError(
                         "snmp_community must be at most 255 characters without control characters")
                 values[field] = value.strip()
-            elif len(value) > 1024:
+            elif len(value) > 1024 or any(
+                    ord(c) < 32 or ord(c) == 127 for c in value):
+                # Kata sandi CLI ber-newline tidak pernah cocok
+                # apa adanya di prompt login per baris, dan baris
+                # sesudahnya berpeluang terkirim terpisah pada
+                # sesi telnet (putaran 288). Spasi tetap sah dan
+                # nilai tidak di-strip.
                 raise ValidationAppError(
-                    "cli_password must be at most 1024 characters")
+                    "cli_password must be at most 1024 characters "
+                    "without control characters")
     for field in ("cli_enable_password", "snmp_community_rw"):
         if values.get(field) is not None:
             if not isinstance(values[field], str):
@@ -537,14 +703,32 @@ def _validate_olt_conn_values(values: dict, *, create: bool) -> None:
                     raise ValidationAppError(
                         "snmp_community_rw must be at most 255 characters without control characters")
                 values[field] = values[field].strip()
-            elif len(values[field]) > 1024:
+            elif len(values[field]) > 1024 or any(
+                    ord(c) < 32 or ord(c) == 127
+                    for c in values[field]):
                 raise ValidationAppError(
-                    "cli_enable_password must be at most 1024 characters")
+                    "cli_enable_password must be at most 1024 characters "
+                    "without control characters")
     if "location" in values and values["location"] is not None:
-        if not isinstance(values["location"], str)\
-                or len(values["location"]) > 255\
-                or "\x00" in values["location"]:
-            raise ValidationAppError("OLT location must be at most 255 characters")
+        # Gerbang kontrol yang sama dengan lokasi splitter
+        # (306 A3): bentuk lama hanya menolak NUL dan
+        # menjawabnya dengan pesan panjang yang salah,
+        # sedangkan kontrol lain (newline, \x01) tersimpan.
+        if not isinstance(values["location"], str):
+            raise ValidationAppError("OLT location must be text")
+        if len(values["location"]) > 255 or any(
+                ord(c) < 32 or ord(c) == 127
+                for c in values["location"]):
+            raise ValidationAppError(
+                "OLT location must be at most 255 characters "
+                "without control characters")
+        # Kanonis seperti location splitter dan teks opsional
+        # lain (clean_optional_text): spasi tepi bukan bagian
+        # lokasi dan spasi-saja berarti tidak ada lokasi, bukan
+        # nilai ketiga yang tampil kosong tetapi non-null dan
+        # memicu log perubahan palsu pada PATCH berikutnya
+        # (putaran 496).
+        values["location"] = values["location"].strip() or None
     if "is_active" in values and not isinstance(values["is_active"], bool):
         raise ValidationAppError("is_active must be true or false")
     if "vendor" in values:
@@ -670,9 +854,17 @@ async def _clone_shared_splitters(db: AsyncSession, splitters: dict,
                     for s in shared if s.zone_id}
 
     async def _read_candidates():
-        return list((await db.execute(select(Splitter).where(or_(
-            Splitter.zone_id.in_(target_zones or {0}),
-            Splitter.olt_id == olt_id)))).scalars())
+        # Kolom identitas + kapasitas saja (putaran 596):
+        # kandidat dinilai name/code/zone_id/olt_id dan target
+        # pakai-ulang dibaca capacity/name/zone_id; segarkan
+        # populate_existing sesudah kunci tetap entitas penuh.
+        return list((await db.execute(
+            select(Splitter).options(load_only(
+                Splitter.id, Splitter.name, Splitter.code,
+                Splitter.zone_id, Splitter.olt_id,
+                Splitter.capacity)).where(or_(
+                Splitter.zone_id.in_(target_zones or {0}),
+                Splitter.olt_id == olt_id)))).scalars())
 
     # Kunci baris splitter sumber DAN kandidat target pakai-ulang
     # sebelum membaca port/kapasitas (putaran 214): authorize dan
@@ -711,11 +903,18 @@ async def _clone_shared_splitters(db: AsyncSession, splitters: dict,
         .execution_options(populate_existing=True))
     manual_map: dict[tuple[int, str], Splitter] = {}
     coded_map: dict[tuple[int, str, str], Splitter] = {}
+    # Ember tanpa zone dan tanpa code (putaran 290): identitasnya
+    # (olt, nama ternormalisasi) cermin indeks uq_splitter_nz_name;
+    # tanpa peta ini clone splitter auto-provision menabrak
+    # indeks itu dan transfer gagal 409 selamanya.
+    nz_map: dict[tuple[int | None, str], Splitter] = {}
     for row in existing:
         if row.id in shared_ids:
             continue
         if row.code is None and row.zone_id is not None:
             manual_map[(row.zone_id, _splitter_name_key(row.name))] = row
+        elif row.code is None and row.zone_id is None:
+            nz_map[(row.olt_id, _splitter_name_key(row.name))] = row
         elif row.code is not None and row.olt_id is not None:
             coded_map[(row.olt_id, row.code,
                        _splitter_name_key(row.name))] = row
@@ -804,13 +1003,69 @@ async def _clone_shared_splitters(db: AsyncSession, splitters: dict,
         target_zone = zone_remap.get(sp.zone_id, sp.zone_id)\
             if sp.zone_id else None
         clone_olt = sp.olt_id if sp.olt_id == olt_id else None
+        # Identitas clone sama persis dengan sumber (putaran
+        # 292): coded ber-olt_id OLT ini, nz berjangkar OLT
+        # ini/global, dan manual yang zonanya sudah milik
+        # pemilik baru membuat clone menabrak indeks uniknya
+        # sendiri karena sumber dikecualikan dari peta
+        # pakai-ulang — satu-satunya baris seidentitas adalah
+        # sumber itu sendiri, jadi transfer menjawab 409
+        # deterministik selamanya. Sumber adalah target
+        # pakai-ulang yang benar HANYA bila zone-nya ikut
+        # terlihat pemilik baru: zone NULL terlihat lewat
+        # scope OLT dan zone yang berpindah pemilik dengan id
+        # sama tetap terlihat, tetapi coded berzone lama yang
+        # zone-nya digandakan ke pemilik baru (target_zone
+        # berbeda) tidak terlihat pemilik baru (owned_splitter
+        # menuntut pemilik zone sama) dan ONU berpindah yang
+        # zone-nya diremap melanggar invariant zone-splitter
+        # pada edit berikutnya (putaran 293). Keadaan itu
+        # ditolak eksplisit di cabang same_identity di bawah,
+        # bukan dibiarkan menjadi splitter yatim. Cek muat
+        # dilewati: ONU berpindah sudah duduk di splitter
+        # itu, portnya tidak berubah.
+        same_identity = (
+            (sp.code is None and target_zone is not None
+             and target_zone == sp.zone_id)
+            or (sp.code is None and target_zone is None
+                and clone_olt == sp.olt_id)
+            or (sp.code is not None and clone_olt is not None
+                and clone_olt == sp.olt_id))
         reuse = None
         if sp.code is None and target_zone is not None:
             reuse = manual_map.get(
                 (target_zone, _splitter_name_key(sp.name)))
+        elif sp.code is None and target_zone is None:
+            reuse = nz_map.get(
+                (clone_olt, _splitter_name_key(sp.name)))
         elif sp.code is not None and clone_olt is not None:
             reuse = coded_map.get(
                 (clone_olt, sp.code, _splitter_name_key(sp.name)))
+        if reuse is None and same_identity:
+            if sp.code is not None and sp.zone_id is not None\
+                    and target_zone != sp.zone_id:
+                # Coded bersama berzone lama (putaran 293):
+                # clone seidentitas mustahil (indeks unik
+                # OLT+code+nama tanpa zone), memindah zone
+                # sumber merusak rujukan pemilik lama, dan
+                # memakai sumber apa adanya meninggalkan ONU
+                # berpindah berzone clone menunjuk splitter
+                # berzone lama yang tidak terlihat pemilik
+                # baru. Tolak eksplisit: sesudah kaitan
+                # bersama dilepas (ONU OLT lain, preset tidak
+                # berpindah, atau anak di luar transfer),
+                # splitter mengikuti remap zone seperti biasa.
+                raise ConflictError(
+                    f"Transfer rejected: coded splitter {sp.name} "
+                    "is still shared with the previous owner "
+                    "through its zone; detach the shared ONU, "
+                    "preset, or child splitter links first, "
+                    "then transfer again")
+            # Tidak ada baris seidentitas lain: sumber sendiri
+            # targetnya (baris seidentitas pemilik baru tetap
+            # menang lewat peta di atas bila ada).
+            targets[sp.id] = (sp.id, sp.zone_id)
+            continue
         if reuse is not None:
             await _check_reuse_fit(sp, reuse)
             targets[sp.id] = (reuse.id, reuse.zone_id)
@@ -830,6 +1085,8 @@ async def _clone_shared_splitters(db: AsyncSession, splitters: dict,
         # Salinan berikutnya seidentitas memakai ulang salinan ini.
         if sp.code is None and target_zone is not None:
             manual_map[(target_zone, _splitter_name_key(sp.name))] = clone
+        elif sp.code is None and target_zone is None:
+            nz_map[(clone_olt, _splitter_name_key(sp.name))] = clone
         elif sp.code is not None and clone_olt is not None:
             coded_map[(clone_olt, sp.code,
                        _splitter_name_key(sp.name))] = clone
@@ -925,8 +1182,13 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
     # armada, tidak kehilangan rujukan apa pun.
     stranded_preset_ids: set[int] = set()
     if not old_owner_retains_access:
-        old_user = await db.get(User, old_owner)
-        if old_user is not None and old_user.role != SUPERADMIN:
+        # Hanya role pemilik lama yang dinilai (putaran 593):
+        # satu kolom, bukan entitas penuh ber-password_hash.
+        # Role NOT NULL, jadi None persis berarti baris hilang,
+        # paritas pemeriksaan old_user is not None bentuk lama.
+        old_role = await db.scalar(
+            select(User.role).where(User.id == old_owner))
+        if old_role is not None and old_role != SUPERADMIN:
             candidates = [p for p in (await db.execute(
                 select(OnuPreset).where(
                     OnuPreset.owner_id == old_owner))).scalars()
@@ -972,8 +1234,12 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
     # lama yang tidak terlihat pemilik baru.
     preset_splitter_ids = {p.splitter_id for p in presets.values()
                            if p.splitter_id is not None}
+    # id/olt_id/zone_id saja (putaran 596): bacaan awal hanya
+    # menentukan semesta kunci + zone; sesudah kunci baris
+    # dibaca ulang populate_existing entitas penuh di bawah.
     splitters = {s.id: s for s in (await db.execute(
-        select(Splitter).where(or_(
+        select(Splitter).options(load_only(
+            Splitter.id, Splitter.olt_id, Splitter.zone_id)).where(or_(
             Splitter.olt_id == olt_id,
             Splitter.id.in_(splitter_ids or {0}),
             Splitter.id.in_(preset_splitter_ids or {0}))))).scalars()}
@@ -984,6 +1250,49 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
     zone_ids = set(onu_zone_ids)
     zone_ids |= {p.zone_id for p in presets.values() if p.zone_id}
     zone_ids |= {s.zone_id for s in splitters.values() if s.zone_id}
+
+    # Kunci baris master semesta transfer SEBELUM probe shared
+    # (putaran 294 B294-1): bentuk lama menghitung himpunan
+    # shared dari potret tanpa kunci, jadi penempelan asing
+    # (authorize/edit info/preset zone-saja di OLT lain) yang
+    # commit di antara probe dan commit transfer tidak terlihat
+    # probe — master yang sebenarnya shared diperlakukan tidak
+    # shared, zone/preset berpindah pemilik sementara rujukan
+    # tenant lama menempel padanya. Urutan kunci splitter ->
+    # preset -> zone, terurut id per tabel, sama dengan urutan
+    # jalur penempelan (splitter dulu, lalu zone/preset), jadi
+    # tidak ada siklus deadlock. Sesudah kunci, entitas dibaca
+    # ulang (populate_existing) dan zone_ids dihitung ulang
+    # dari keadaan terkunci sebelum zone dikunci; probe shared
+    # di bawah lalu menilai keadaan yang tidak bisa berubah
+    # sampai commit transfer. Baris ONU OLT ini sendiri sudah
+    # terserialisasi kunci baris OLT pemanggil.
+    if splitters:
+        await db.execute(select(Splitter.id).where(
+            Splitter.id.in_(sorted(splitters))
+        ).order_by(Splitter.id).with_for_update())
+        splitters = {s.id: s for s in (await db.execute(
+            select(Splitter).where(Splitter.id.in_(sorted(splitters)))
+            .execution_options(populate_existing=True))).scalars()}
+        preset_splitters = {sid: (splitters[sid].olt_id,
+                                  splitters[sid].zone_id)
+                            for sid in preset_splitter_ids
+                            if sid in splitters}
+    if presets:
+        await db.execute(select(OnuPreset.id).where(
+            OnuPreset.id.in_(sorted(presets))
+        ).order_by(OnuPreset.id).with_for_update())
+        presets = {p.id: p for p in (await db.execute(
+            select(OnuPreset).where(OnuPreset.id.in_(sorted(presets)))
+            .execution_options(populate_existing=True))).scalars()}
+        preset_ids = set(presets)
+    zone_ids = set(onu_zone_ids)
+    zone_ids |= {p.zone_id for p in presets.values() if p.zone_id}
+    zone_ids |= {s.zone_id for s in splitters.values() if s.zone_id}
+    if zone_ids:
+        await db.execute(select(Zone.id).where(
+            Zone.id.in_(sorted(zone_ids))
+        ).order_by(Zone.id).with_for_update())
 
     shared_preset_ids: set[int] = set()
     if preset_ids:
@@ -1037,8 +1346,13 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
     remapped_splitter_ids = set(splitters) - shared_splitter_ids\
         - foreign_splitter_ids
 
+    # Kolom yang dimutasi/disalin clone saja (putaran 596):
+    # owner_id/name berpindah, external_id/koordinat disalin.
     zones = list((await db.execute(
-        select(Zone).where(Zone.id.in_(zone_ids)))).scalars())\
+        select(Zone).options(load_only(
+            Zone.id, Zone.owner_id, Zone.name, Zone.external_id,
+            Zone.latitude, Zone.longitude))
+        .where(Zone.id.in_(zone_ids)))).scalars())\
         if zone_ids else []
     existing_zones: dict[str, Zone] = {}
     shared_zone_ids: set[int] = set()
@@ -1052,13 +1366,17 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
         # Urutan id membuat pilihan deterministik bila pemilik baru
         # terlanjur punya dua varian gaya nama yang sama.
         zone_keys = {normalize_master_name(z.name) for z in zones}
-        for z in (await db.execute(
-                select(Zone).where(
+        # id/name saja (putaran 596): zone pemilik baru hanya
+        # dipetakan per kunci nama dan targetnya dibaca id-nya.
+        for zid, zname in await db.execute(
+                select(Zone.id, Zone.name).where(
                     Zone.owner_id == new_owner,
-                    func.btrim(func.lower(func.regexp_replace(
+                    ascii_lower_sql(func.btrim(func.regexp_replace(
                         Zone.name, r"[_\s]+", " ", "g"))).in_(zone_keys))
-                .order_by(Zone.id))).scalars():
-            existing_zones.setdefault(normalize_master_name(z.name), z)
+                .order_by(Zone.id)):
+            existing_zones.setdefault(
+                normalize_master_name(zname),
+                SimpleNamespace(id=zid, name=zname))
         # Tiga sumber shared lama sebagai tiga himpunan DISTINCT:
         # ONU OLT lain, splitter di luar himpunan OLT ini, preset
         # yang tidak ikut berpindah. Gabungannya adalah OR ketiga
@@ -1090,21 +1408,45 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
         if existing is not None:
             zone_targets[zone.id] = existing
             continue
+        # Nama pindah/kloning dikanonikkan ke bentuk display
+        # (putaran 316): nama warisan bergaris bawah yang
+        # berpindah apa adanya tidak tertangkap indeks unik
+        # translate(name, ...) bila create_zone bersamaan membuat bentuk
+        # spasinya, sehingga pemilik baru berakhir dengan dua
+        # zone beridentitas ternormalisasi sama. Bentuk kanonis
+        # membuat balapan itu menabrak indeks unik dan dijawab
+        # konflik yang bisa diulang di flush bawah.
+        display_name = zone_display_and_key(zone.name)[0] or zone.name
         if zone.id not in shared_zone_ids and zone.owner_id == old_owner:
             zone.owner_id = new_owner
+            zone.name = display_name
             zone_targets[zone.id] = zone
             existing_zones[normalize_master_name(zone.name)] = zone
             zones_moved += 1
         else:
-            clone = Zone(owner_id=new_owner, name=zone.name,
+            clone = Zone(owner_id=new_owner, name=display_name,
                          external_id=zone.external_id,
                          latitude=zone.latitude, longitude=zone.longitude)
             db.add(clone)
             zone_targets[zone.id] = clone
             existing_zones[normalize_master_name(zone.name)] = clone
             zones_cloned += 1
-    if zones_cloned:
-        await db.flush()
+    if zones_moved or zones_cloned:
+        try:
+            await db.flush()
+        except IntegrityError as exc:
+            # Zone seidentitas yang dibuat transaksi lain sesudah
+            # probe existing di atas menabrak indeks unik nama
+            # kanonis di flush ini: konflik balapan yang bisa
+            # dicoba lagi (percobaan berikutnya memakai ulang
+            # baris itu), pola flush kloning splitter.
+            await db.rollback()
+            if is_unique_violation(exc):
+                raise ConflictError(
+                    "Transfer rejected: a zone with the same identity was "
+                    "just created at the same time under the destination owner; "
+                    "try the transfer again") from exc
+            raise
     zone_remap = {old_id: target.id
                   for old_id, target in zone_targets.items()}
     zone_pairs = [(o, n) for o, n in zone_remap.items() if o != n]
@@ -1150,11 +1492,19 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
     presets_moved = presets_cloned = 0
     preset_targets: dict[int, int] = {}
     if presets:
-        existing_presets = {p.name.lower(): p for p in (await db.execute(
+        # Identitas nama preset ber-btrim seperti preset_name_taken
+        # (putaran 445): preset tujuan ber-spasi tepi adalah preset
+        # yang sama, bukan alasan membuat klon kedua.
+        # ascii_lower, bukan lower(): K menjadi k menyatukan preset
+        # "Kantor" milik pemilik baru dengan "Kantor" yang dipindah
+        # (putaran 671, pola preset_name_taken).
+        existing_presets = {ascii_lower(p.name.strip()): p
+                            for p in (await db.execute(
             select(OnuPreset).where(
                 OnuPreset.owner_id == new_owner,
-                func.lower(OnuPreset.name).in_(
-                    {p.name.lower() for p in presets.values()})))).scalars()}
+                ascii_lower_sql(func.btrim(OnuPreset.name)).in_(
+                    {ascii_lower(p.name.strip())
+                     for p in presets.values()})))).scalars()}
         # Keputusan akhir per preset satu helper murni: splitter
         # tidak bersama mengikuti remap zone, splitter bersama
         # diganti salinan/target pakai-ulangnya.
@@ -1162,7 +1512,7 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
         for preset in presets.values():
             if preset.owner_id == new_owner:
                 continue
-            existing = existing_presets.get(preset.name.lower())
+            existing = existing_presets.get(ascii_lower(preset.name.strip()))
             if existing is not None:
                 preset_targets[preset.id] = existing.id
                 continue
@@ -1179,7 +1529,7 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
                 preset.owner_id = new_owner
                 preset.zone_id = new_zone
                 preset.splitter_id = splitter_id
-                existing_presets[preset.name.lower()] = preset
+                existing_presets[ascii_lower(preset.name.strip())] = preset
                 presets_moved += 1
             else:
                 clone = OnuPreset(
@@ -1191,7 +1541,7 @@ async def _transfer_masters(db: AsyncSession, olt_id: int, old_owner: int,
                     zone_id=new_zone, splitter_id=splitter_id)
                 db.add(clone)
                 preset_clones.append((preset.id, clone))
-                existing_presets[preset.name.lower()] = clone
+                existing_presets[ascii_lower(preset.name.strip())] = clone
                 presets_cloned += 1
         if preset_clones:
             await db.flush()
@@ -1410,7 +1760,16 @@ async def delete_olt(db: AsyncSession, olt_id: int, user: User, confirm_name: st
             f"OLT is running a device write job ({names}); "
             "wait for that job to finish, then delete it again")
     onu_count = await olt_repo.count_onus(db, olt_id)
-    if onu_count and confirm_name != olt.name:
+    # Nama yang dinilai adalah nama kanonis yang tampil di
+    # OltOut (required_text_out, putaran 541), bukan olt.name
+    # mentah: nama warisan ber-spasi tepi tampil terpangkas,
+    # jadi mengetik persis nama tampil sebelumnya tetap 409
+    # dan OLT ber-ONU itu tidak pernah bisa dihapus. Kedua
+    # sisi lewat definisi yang sama; nama di luar domain tulis
+    # tampil apa adanya dan tetap dinilai apa adanya.
+    _canonical_name = required_text_out(100)
+    if onu_count and _canonical_name(confirm_name) \
+            != _canonical_name(olt.name):
         raise ConflictError(f"OLT still has {onu_count} ONUs; type the OLT name to confirm")
     now = datetime.now(UTC)
     olt.deleted_at = now
@@ -1515,8 +1874,11 @@ def _bounded_lock(locks: dict, key) -> asyncio.Lock:
     lock = locks.get(key)
     if lock is None:
         if len(locks) >= 5000:
+            # lock_in_use, bukan locked() polos: penunggu yang
+            # baru dibangunkan belum memegang kunci tetapi seksi
+            # kritis berikutnya miliknya (putaran 375 C1).
             for stale_id in [k for k, v in locks.items()
-                             if not v.locked()][:64]:
+                             if not lock_in_use(v)][:64]:
                 del locks[stale_id]
         lock = locks[key] = asyncio.Lock()
     return lock
@@ -1584,6 +1946,14 @@ async def test_connection(db: AsyncSession, body: OltTestRequest, user: User) ->
                 "model is required when vendor is set")
         get_driver_class(_probe_values["vendor"], canonical_model(
             _probe_values["vendor"], _probe_values["model"]))
+    elif "model" in _probe_values:
+        # Arah sebaliknya juga dinilai (putaran 292): model
+        # tanpa vendor sebelumnya tidak pernah dibaca, uji
+        # berjalan sebagai subtree ZTE dan bisa sukses untuk
+        # model yang simpan sesudahnya pasti ditolak, sehingga
+        # operator mengira pasangan vendor/modelnya terverifikasi.
+        raise ValidationAppError(
+            "vendor is required when model is set")
     host = str(body.host)
     async with _test_conn_lock(host, body.snmp_port, body.snmp_version):
         return await _test_connection_locked(db, body, user, host)
@@ -1815,9 +2185,21 @@ async def _probe_snmp_community_locked(
     # cap di bawah dinilai dari transport probe ini sendiri.
     ensure_transport_tracking()
     try:
+        # Beku tulis (putaran 300): probe tidak boleh membuat
+        # community baru ke perangkat saat ALLOW_WRITE_COMMANDS
+        # mati; driver hanya membaca yang sudah ada. Driver lama
+        # tanpa parameter allow_create dipanggil seperti dulu
+        # (mereka menjawab tanpa community, bukan menulis).
+        import inspect as _inspect
+
+        _ensure_kwargs = {}
+        if "allow_create" in _inspect.signature(
+                driver.ensure_snmp_communities).parameters:
+            _ensure_kwargs["allow_create"] = (
+                settings.allow_write_commands)
         community, community_rw, created, verified, verified_rw = (
             await driver.ensure_snmp_communities(
-                body.snmp_port, body.snmp_version))
+                body.snmp_port, body.snmp_version, **_ensure_kwargs))
     except asyncio.CancelledError as exc:
         # Probe bisa sudah menulis community + write ke perangkat
         # saat request dibatalkan: kunci advisory lepas selagi
@@ -1870,6 +2252,12 @@ async def _probe_snmp_community_locked(
             success=False, user_id=user.id,
             raw_output=f"SNMP community could not be read and could not be created for {host}")
         await db.commit()
+        if not settings.allow_write_commands:
+            raise ValidationAppError(
+                "SNMP community could not be read from the device "
+                "configuration and write commands are disabled, so "
+                "no community was created; enter the community "
+                "manually or enable write commands")
         raise ValidationAppError(
             "SNMP community could not be read from the device configuration "
             "and could not be created automatically; enter the community manually")
@@ -1956,11 +2344,42 @@ def _snapshot_interfaces(olt: Olt) -> tuple[list[InterfaceOut], datetime] | None
     at = getattr(olt, "uplink_snapshot_at", None)
     if not isinstance(raw, list) or at is None:
         return None
-    try:
-        rows = [InterfaceOut.model_validate(item) for item in raw]
-    except Exception:
+    # Baris dinilai satu-satu (putaran 457, pola _cards_parsed):
+    # bentuk lama memvalidasi seluruh daftar sekaligus, jadi
+    # satu baris korup (nama bukan-teks, kind asing) membuang
+    # seluruh potret dan memaksa baca live CLI 7-60 detik
+    # padahal baris lain sah. Baris rusak dan duplikat nama
+    # (satu port satu baris, kemunculan pertama menang)
+    # dilewati berhitungan dalam satu warning, dan daftar
+    # berplafon MAX_UPLINK_PORTS baris (jauh di atas port
+    # uplink plus smartgroup sasis mana pun) supaya respons
+    # tidak tumbuh mengikuti array JSONB korup. Semua baris rusak berarti
+    # potret tidak terbaca (None, baca live), bukan daftar
+    # kosong yang mengklaim OLT tanpa port uplink; daftar
+    # kosong tersimpan tetap kosong yang jujur.
+    rows: list[InterfaceOut] = []
+    seen: set[str] = set()
+    invalid = duplicate = overflow = 0
+    for item in raw:
+        if len(rows) >= MAX_UPLINK_PORTS:
+            overflow += 1
+            continue
+        try:
+            row = InterfaceOut.model_validate(item)
+        except Exception:
+            invalid += 1
+            continue
+        if row.name in seen:
+            duplicate += 1
+            continue
+        seen.add(row.name)
+        rows.append(row)
+    if invalid or duplicate or overflow:
         logger.warning(
-            "Potret uplink OLT %s rusak, diabaikan", olt.id)
+            "Baris potret uplink OLT %s dilewati: %s tidak "
+            "valid, %s duplikat nama, %s melewati plafon",
+            olt.id, invalid, duplicate, overflow)
+    if raw and not rows:
         return None
     if at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
@@ -2013,9 +2432,11 @@ async def _refresh_interfaces_bg(olt_id: int) -> None:
 
     try:
         async with SessionLocal() as db:
-            olt = await db.get(Olt, olt_id)
-            if olt is None or getattr(olt, "deleted_at", None) is not None\
-                    or not getattr(olt, "is_active", True):
+            # Kolom driver + potret saja (putaran 276 E): db.get
+            # entitas penuh ikut men-detoast cards/settings/
+            # capabilities yang tidak dibaca bacaan live.
+            olt = await olt_repo.get_driver_columns(db, olt_id)
+            if olt is None or not getattr(olt, "is_active", True):
                 return
             async with _interfaces_lock(olt_id):
                 await _list_interfaces_live(db, olt, force=False)
@@ -2055,6 +2476,11 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User,
         raise ValidationAppError("force must be a boolean")
     snap = _snapshot_interfaces(olt)
     now = datetime.now(timezone.utc)
+    # Scope pemanggil dibangun sekarang, sebelum bacaan live
+    # meng-commit transaksi (putaran 320 A2): sesudah CLI 7-60
+    # detik scope dinilai ulang dari objek Select ini, bukan
+    # dari objek user yang sudah kedaluwarsa oleh commit.
+    caller_scope = scope_olt_ids(user)
     if force:
         # Jeda minimum antar bacaan live (putaran 133): potret
         # yang baru berumur hitungan detik dikembalikan apa
@@ -2068,7 +2494,9 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User,
                     snap[1], datetime.now(timezone.utc))\
                     < INTERFACES_FORCE_MIN_GAP_S:
                 return _interfaces_envelope(olt.id, snap[0], snap[1])
-            return await _list_interfaces_live(db, olt, force=True)
+            return await _list_interfaces_live(
+                db, olt, force=True, caller_scope=caller_scope,
+                has_caller=True)
     if snap is not None:
         if _snapshot_age_s(snap[1], now) > INTERFACES_REFRESH_AFTER_S:
             _schedule_interfaces_refresh(olt.id)
@@ -2077,11 +2505,47 @@ async def list_interfaces(db: AsyncSession, olt_id: int, user: User,
         snap = _snapshot_interfaces(olt)
         if snap is not None:
             return _interfaces_envelope(olt.id, snap[0], snap[1])
-        return await _list_interfaces_live(db, olt, force=False)
+        return await _list_interfaces_live(
+            db, olt, force=False, caller_scope=caller_scope,
+            has_caller=True)
 
 
-async def _list_interfaces_live(db: AsyncSession, olt: Olt, force: bool = False) -> InterfacesOut:
-    """Satu bacaan live Interfaces; pemanggil memegang kunci per OLT."""
+async def _load_olt_driver_columns(db: AsyncSession, olt: Olt) -> Olt:
+    """Baris OLT berkolom driver untuk bacaan live tab Uplink.
+
+    Gerbang aksi (get_olt_for_action) sengaja tidak memuat
+    kredensial driver: buka tab yang dilayani potret tidak
+    boleh men-detoast kolom kredensial terenkripsi. Kolom
+    driver baru dimuat di sini, sesaat sebelum bacaan live
+    benar-benar berjalan (putaran 276 E). Baris yang tidak
+    kembali (fake tes, baris hilang di antara gerbang dan
+    bacaan) mempertahankan objek gerbang apa adanya, sama
+    seperti bentuk lama yang meneruskan objek yang sama.
+    Objek yang kolom drivernya sudah termuat (penyegaran latar
+    memuatnya di muka) tidak dibaca ulang."""
+    from sqlalchemy import inspect as _sa_inspect
+
+    state = _sa_inspect(olt, raiseerr=False)
+    if state is not None and "cli_password_enc" not in state.unloaded:
+        return olt
+    loaded = await olt_repo.get_driver_columns(db, olt.id)
+    return loaded if loaded is not None else olt
+
+
+async def _list_interfaces_live(db: AsyncSession, olt: Olt, force: bool = False,
+                                caller_scope=None,
+                                has_caller: bool = False) -> InterfacesOut:
+    """Satu bacaan live Interfaces; pemanggil memegang kunci per OLT.
+
+    Sesudah CLI selesai scope dinilai ulang sebelum potret
+    disimpan/dikembalikan (putaran 320 A2): cek scope di awal
+    list_interfaces mendahului sesi CLI 7-60 detik, jadi admin
+    yang aksesnya dicabut, OLT-nya ditransfer, atau OLT-nya
+    dihapus di tengah bacaan sebelumnya tetap menerima topologi
+    uplink dan menulis potret+sinkron VLAN atas OLT yang sudah
+    bukan miliknya. Jalur pemanggil user menilai ulang
+    exists_active_share atas scope pemanggil; jalur latar tanpa
+    pemanggil menilai OLT masih hidup dan aktif."""
     # Driver dibangun dari baris OLT (menyalin kredensial), lalu
     # transaksi murni baca ini diakhiri sebelum I/O perangkat
     # supaya koneksi pool tidak tertahan selama sesi CLI (E-02).
@@ -2089,6 +2553,7 @@ async def _list_interfaces_live(db: AsyncSession, olt: Olt, force: bool = False)
     # yang sama (2026-12-08): penggabungan cadangan konfigurasi
     # lama dibuang karena daftar VLAN dari cadangan bisa basi
     # dan tidak lengkap.
+    olt = await _load_olt_driver_columns(db, olt)
     driver = build_driver(olt)
     await db.commit()
     # Baca live ini job baca: berjalan paralel tanpa kunci sesi tulis
@@ -2115,6 +2580,18 @@ async def _list_interfaces_live(db: AsyncSession, olt: Olt, force: bool = False)
             raise ConflictError(
                 "OLT refused a new read session; try again in a moment") from exc
         raise
+    # Nilai ulang hak atas OLT ini sesudah CLI, sebelum potret
+    # apa pun disimpan atau dikembalikan (putaran 320 A2).
+    if has_caller:
+        still_allowed = await olt_repo.exists_active_share(
+            db, olt.id, caller_scope)
+    else:
+        still_allowed = await db.scalar(
+            select(Olt.id).where(Olt.id == olt.id,
+                                 Olt.deleted_at.is_(None),
+                                 Olt.is_active.is_(True))) is not None
+    if not still_allowed:
+        raise NotFoundError(f"OLT {olt.id} not found")
     out = [InterfaceOut(**asdict(row)) for row in rows]
     fetched_at = datetime.now(timezone.utc)
     _store_interfaces(olt.id, out, fetched_at)
@@ -2245,8 +2722,26 @@ async def push_port_config(db: AsyncSession, job: Job, driver) -> dict:
                        user_id=job.created_by, job_id=job.id, olt_id=job.olt_id,
                        raw_command=result.raw_command, raw_output=result.raw_output)
     if not result.success:
+        # Commit kegagalan ter-fencing token klaim (putaran 293,
+        # pola vlan_service._record): commit polos ikut
+        # mempersistensikan job.result eksekusi zombie dan
+        # menimpa result sukses klaim pengganti yang sudah
+        # terminal. Nilai polos ditangkap sebelum rollback
+        # fenced_log_commit supaya relog tidak membaca atribut
+        # ORM kedaluwarsa.
+        job_id, olt_id, created_by = job.id, job.olt_id, job.created_by
+
+        async def _relog() -> None:
+            await log_activity(
+                db, action="olt.push_port_config", entity_type="olt",
+                entity_id=str(olt_id), success=False,
+                user_id=created_by, job_id=job_id, olt_id=olt_id,
+                raw_command=result.raw_command,
+                raw_output=result.raw_output)
+
         job.result = {"debug_log": debug_log(result)}
-        await db.commit()
+        await job_repo.fenced_log_commit(
+            db, job_id, getattr(job, "started_at", None), _relog)
         raise result_error(result, "OLT rejected the command")
     return {"debug_log": debug_log(result), "port": payload["port"]}
 
@@ -2265,10 +2760,14 @@ async def set_pon_admin(db: AsyncSession, olt_id: int, slot: int, port: int,
     olt = await get_olt_for_action(db, olt_id, user)
     olt_id = olt.id
     require_manager(user)
-    ensure_writes_allowed()
+    # Keberadaan PON dinilai sebelum gerbang tulis (putaran
+    # 325 A325-5): bentuk lama menjawab PON hantu 403 berisi
+    # keadaan konfigurasi global saat tulis mati, padahal
+    # endpoint PON lain menjawab 404 untuk port yang sama.
+    pon = await _get_pon(db, olt_id, slot, port, user)
     if not isinstance(enabled, bool):
         raise ValidationAppError("PON port admin state must be a boolean")
-    pon = await _get_pon(db, olt_id, slot, port, user)
+    ensure_writes_allowed()
     # Shutdown PON memutus seluruh ONU di port itu:
     # konfirmasi server wajib sesudah cakupan/keberadaan
     # dinilai (putaran 274), sama seperti reboot massal PON.
@@ -2301,9 +2800,17 @@ async def push_pon_admin(db: AsyncSession, job: Job, driver) -> dict:
     enabled = payload.get("enabled")
     if not isinstance(enabled, bool):
         raise ValidationAppError("PON port enabled must be a boolean")
+    from sqlalchemy.orm import load_only
+
     from app.models.olt import PonPort
 
-    pon = await db.get(PonPort, pon_port_id)
+    # load_only (putaran 595): admin_state/oper_state dimutasi
+    # ORM di bawah, kolom lain yang dibaca hanya identitas
+    # OLT/slot/port; description/ifindex/max_onus dibuang.
+    pon = await db.scalar(select(PonPort).options(load_only(
+        PonPort.id, PonPort.olt_id, PonPort.slot, PonPort.port,
+        PonPort.admin_state, PonPort.oper_state)).where(
+        PonPort.id == pon_port_id))
     if pon is None or pon.olt_id != job.olt_id:
         raise NotFoundError(f"Port PON {pon_port_id} not found on this OLT")
     result = await driver.set_pon_admin(pon.slot, pon.port, enabled)
@@ -2314,8 +2821,25 @@ async def push_pon_admin(db: AsyncSession, job: Job, driver) -> dict:
                        after={"slot": pon.slot, "port": pon.port,
                               "enabled": enabled})
     if not result.success:
+        # Commit kegagalan ter-fencing token klaim (putaran 293,
+        # pola push_port_config di atas): result zombie tidak
+        # boleh menimpa result klaim pengganti.
+        job_id, olt_id, created_by = job.id, job.olt_id, job.created_by
+        slot, port_no = pon.slot, pon.port
+
+        async def _relog() -> None:
+            await log_activity(
+                db, action="olt.push_pon_admin", entity_type="olt",
+                entity_id=str(olt_id), success=False,
+                user_id=created_by, job_id=job_id, olt_id=olt_id,
+                raw_command=result.raw_command,
+                raw_output=result.raw_output,
+                after={"slot": slot, "port": port_no,
+                       "enabled": enabled})
+
         job.result = {"debug_log": debug_log(result)}
-        await db.commit()
+        await job_repo.fenced_log_commit(
+            db, job_id, getattr(job, "started_at", None), _relog)
         raise result_error(result, "OLT rejected the PON port admin command")
     from app.drivers.zte_c320 import parse_pon_oper_state
 
@@ -2333,14 +2857,19 @@ async def push_pon_admin(db: AsyncSession, job: Job, driver) -> dict:
             "oper_state": pon.oper_state}
 
 
-# Job sinkron berkala yang pemicu manualnya idempoten: klik Scan ulang /
-# Sync pelanggan / Perbarui metrik saat job terjadwal sejenis sedang antre
-# atau berjalan sudah memenuhi maksud operator (data sedang disegarkan),
-# jadi job aktif itu dikembalikan untuk ditonton UI, bukan ditolak 409.
-# Tipe manual lain (backup, test, simpan konfigurasi) tetap konflik supaya
-# operator tahu aksinya belum dimulai.
+# Pemicu manual per-OLT idempoten (putaran 328 F328-2):
+# klik kedua saat job sejenis masih antre/berjalan sudah
+# memenuhi maksud operator (aksi yang diminta sedang
+# berjalan), jadi job aktif itu dikembalikan untuk ditonton
+# UI, bukan ditolak 409 yang menampilkan galat seolah aksi
+# gagal dimulai. Berlaku semua tipe manual single-active:
+# sinkron berkala, backup, test koneksi, dan simpan
+# konfigurasi — job tulis per OLT memang serial, jadi save
+# yang sedang berjalan menangkap running-config saat ia
+# dieksekusi dan klik kedua tidak membutuhkan job kedua.
 _REUSE_ACTIVE_SYNC = {
     "sync_unconfigured", "sync_onu_status", "sync_onu_optical", "sync_olt_metrics",
+    "test_connection", "save_olt_config", "backup_olt_config",
 }
 
 
@@ -2365,9 +2894,6 @@ OLT_JOB_TYPES = frozenset({
 async def enqueue_olt_job(db: AsyncSession, olt_id: int, job_type: str, user: User) -> int:
     # Aksi manual (test/refresh/backup) ditolak untuk OLT nonaktif; anti-pileup
     # untuk tipe yang sama ada di job_service.enqueue.
-    if job_type == "save_olt_config" and not settings.allow_write_commands:
-        raise ForbiddenError(
-            "ALLOW_WRITE_COMMANDS=false: write commands to the OLT are disabled")
     olt = await get_olt_for_action(db, olt_id, user)
     olt_id = olt.id
     # Sesudah resolusi scope supaya OLT di luar cakupan tetap
@@ -2377,6 +2903,16 @@ async def enqueue_olt_job(db: AsyncSession, olt_id: int, job_type: str, user: Us
             f"Unknown OLT job type: {short_repr(job_type)}")
     if job_type in MANAGER_OLT_JOBS:
         require_manager(user)
+    # Gerbang tulis save-config sesudah scope, allowlist, dan
+    # peran (putaran 324 F): bentuk lama menilai
+    # allow_write_commands sebelum get_olt_for_action,
+    # sehingga OLT hantu/tenant lain menjawab 403 berisi
+    # keadaan konfigurasi global, bukan 404 kontrak scope,
+    # dan urutan galatnya menyimpang dari jalur tulis
+    # saudara (set_pon_admin menilai scope+peran dulu).
+    if job_type == "save_olt_config" and not settings.allow_write_commands:
+        raise ForbiddenError(
+            "ALLOW_WRITE_COMMANDS=false: write commands to the OLT are disabled")
     try:
         # Sinkron manual operator = rekonsiliasi penuh (mode ringan
         # hanya untuk siklus berkala).
@@ -2392,6 +2928,12 @@ async def enqueue_olt_job(db: AsyncSession, olt_id: int, job_type: str, user: Us
         # sana berarti menjawab 202 untuk OLT nonaktif. Verifikasi
         # ulang gerbang yang sama sebelum memakai ulang (putaran 55).
         await get_olt_for_action(db, olt_id, user)
+        if job_type == "save_olt_config" and not settings.allow_write_commands:
+            # Gerbang tulis dimatikan di antara cek awal dan
+            # konflik: jangan jawab 202 menunjuk job save
+            # untuk pemanggil yang kini tidak boleh menulis.
+            raise ForbiddenError(
+                "ALLOW_WRITE_COMMANDS=false: write commands to the OLT are disabled")
         active_id = await job_repo.active_id_for_olt(db, olt_id, job_type)
         if active_id is None:
             raise
@@ -2403,7 +2945,12 @@ async def enqueue_olt_job(db: AsyncSession, olt_id: int, job_type: str, user: Us
             # ringan yang sudah running tidak bisa diubah, jadi
             # konflik jujur ber-active_job_id, bukan 202 sukses
             # palsu menunjuk job ringan.
-            active = await db.get(Job, active_id)
+            # Hanya payload + status yang dinilai di bawah;
+            # db.get entitas penuh ikut menarik result JSONB
+            # job aktif hanya untuk dibuang (putaran 597).
+            active = (await db.execute(
+                select(Job.payload, Job.status)
+                .where(Job.id == active_id))).first()
             payload = getattr(active, "payload", None)
             if isinstance(payload, dict) and payload.get("full") is True:
                 return active_id
@@ -2436,12 +2983,17 @@ async def sync_status(db: AsyncSession, olt_id: int, user: User) -> OltSyncStatu
     olt_id = payload_id(olt_id, "olt_id")
     # Hanya (id, created_at) yang dibaca status_payload: entitas
     # penuh per poll 3 detik adalah kerja buang (putaran 72 E).
-    # Scope/404 sama dengan get_olt.
-    identity = await olt_repo.get_active_identity(
-        db, olt_id, scope_olt_ids(user))
+    # Record rantai ikut statement identitas yang sama lewat
+    # outer join settings (putaran 528): poll tidak lagi
+    # membayar db.get(Setting) kedua sesudahnya. Scope/404
+    # sama dengan get_olt, validasi record satu definisi
+    # parse_chain_record dengan jalur _load worker.
+    identity = await olt_repo.get_active_identity_with_setting(
+        db, olt_id, scope_olt_ids(user),
+        f"{olt_onboarding.KEY_PREFIX}{olt_id}")
     if identity is None:
         raise NotFoundError(f"OLT {olt_id} not found")
-    record = await olt_onboarding.load_chain(db, olt_id)
+    record = olt_onboarding.parse_chain_record(identity[2])
     return OltSyncStatus(**olt_onboarding.status_payload(
         identity[0], identity[1], record))
 
@@ -2464,27 +3016,36 @@ async def sync_all(db: AsyncSession, olt_id: int, user: User) -> OltSyncStatus:
         olt.id, olt.created_at, record))
 
 async def list_pon_ports(db: AsyncSession, olt_id: int, user: User) -> list[PonPortOut]:
-    olt = await get_olt(db, olt_id, user)
-    # Id kanonis dari baris terverifikasi cakupan, bukan nilai
-    # mentah pemanggil (putaran 154).
-    return _pon_ports(olt, await olt_repo.list_pon_ports(db, olt.id))
+    # Gerbang keberadaan/scope dan agregat PON satu statement
+    # (putaran 537 E, pola sync-status 528/olt-access 534):
+    # gerbang lama hanya membaca max_onu_per_port dari baris OLT
+    # yang sudah di-join agregatnya. Id dinilai ketat payload_id
+    # yang sama dengan get_olt_gate (putaran 154).
+    olt_id = payload_id(olt_id, "olt_id")
+    found = await olt_repo.list_pon_ports_scoped(
+        db, olt_id, scope_olt_ids(user))
+    if found is None:
+        raise NotFoundError(f"OLT {olt_id} not found")
+    max_onu_per_port, rows = found
+    return _pon_ports(max_onu_per_port, rows)
 
-def _pon_ports(olt: Olt, rows) -> list[PonPortOut]:
+def _pon_ports(max_onu_per_port: int, rows) -> list[PonPortOut]:
     return [
         PonPortOut(id=pon.id, slot=pon.slot, port=pon.port, ifindex=pon.ifindex,
                    oper_state=pon.oper_state, onu_count=count,
-                   capacity=pon.max_onus or olt.max_onu_per_port,
+                   capacity=pon.max_onus or max_onu_per_port,
                    last_sync_at=pon.last_sync_at,
                    description=pon.description, admin_state=pon.admin_state,
                    tx_power_dbm=float(pon.tx_power_dbm) if pon.tx_power_dbm is not None else None,
                    temperature_c=float(pon.temperature_c) if pon.temperature_c is not None else None,
-                   online_count=online, avg_rx_dbm=avg_rx, max_onus=pon.max_onus)
-        for pon, count, online, avg_rx in rows
+                   online_count=online, avg_rx_dbm=avg_rx, max_onus=pon.max_onus,
+                   used_index_count=used)
+        for pon, count, online, avg_rx, used in rows
     ]
 
 
 async def _get_pon(db: AsyncSession, olt_id: int, slot: int, port: int, user: User):
-    olt = await get_olt(db, olt_id, user)
+    olt = await get_olt_gate(db, olt_id, user)
     olt_id = olt.id
     # slot/port mentah sebelumnya masuk query apa adanya: True
     # menyamar slot 1 dan teks meledak galat tipe (putaran 139);
@@ -2591,7 +3152,7 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
     # sekali di sini dan dipakai ulang cabang max_onus (putaran 72
     # E: bentuk lama mengambilnya tiga kali dalam satu permintaan
     # lewat _get_pon, cabang max_onus, dan baca-balik akhir).
-    olt = await get_olt(db, olt_id, user)
+    olt = await get_olt_gate(db, olt_id, user)
     olt_id = olt.id
     slot = payload_int(slot, "slot", 0, 2147483647)
     port = payload_int(port, "port", 0, 2147483647)
@@ -2666,13 +3227,13 @@ async def update_pon_port(db: AsyncSession, olt_id: int, slot: int, port: int,
                                olt_id=olt_id, after={"slot": slot, "port": port,
                                                      "max_onus": body.max_onus})
             await db.commit()
-    olt = await get_olt(db, olt_id, user)
+    olt = await get_olt_gate(db, olt_id, user)
     # Baca-balik satu PON saja (putaran 72 E): agregat semua PON
     # OLT untuk mengembalikan satu PonPortOut adalah kerja buang.
     row = await olt_repo.pon_port_row(db, olt_id, slot, port)
     if row is None:
         raise NotFoundError(f"Port PON {slot}/{port} not found on this OLT")
-    return _pon_ports(olt, [row])[0]
+    return _pon_ports(olt.max_onu_per_port, [row])[0]
 
 
 async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
@@ -2721,7 +3282,20 @@ async def pon_change_zone(db: AsyncSession, olt_id: int, slot: int, port: int,
         # True sebelumnya memindahkan semua ONU PON ke zone 1 dan
         # teks meledak galat tipe (putaran 139).
         body.zone_id = payload_id(body.zone_id, "zone_id")
-        zone = await db.get(Zone, body.zone_id)
+        # Zone dikunci FOR SHARE sesudah kunci OLT/PonPort/
+        # splitter di atas (putaran 320 A5, pola
+        # master_data_service._zone_for_write): db.get tanpa
+        # kunci membiarkan hapus zone bersamaan (FOR UPDATE +
+        # probe pemakaian) commit di antara cek ini dan UPDATE
+        # ONU, sehingga UPDATE menabrak FK dan menjawab 409
+        # generik yang menyesatkan. delete_zone hanya mengunci
+        # baris zone, jadi kunci SHARE sesudah kunci PON ini
+        # tidak membentuk siklus; yang menunggu menilai ulang
+        # keberadaan/pemilik dari baris terkunci (404 jujur).
+        zone = await db.scalar(
+            select(Zone).where(Zone.id == body.zone_id)
+            .with_for_update(read=True)
+            .execution_options(populate_existing=True))
         owner = owner_scope_id(user)
         if zone is None or (owner is not None and zone.owner_id != owner):
             raise NotFoundError("Zone not found")
@@ -2842,7 +3416,7 @@ async def slot_reboot_onus(db: AsyncSession, olt_id: int, slot: int,
                            user: User, confirm: bool = False) -> PonBulkResult:
     # Slot yang tidak ada adalah 404, bukan sukses 0 job: varian PON
     # sudah mengecek keberadaan port lewat _get_pon.
-    olt = await get_olt(db, olt_id, user)
+    olt = await get_olt_gate(db, olt_id, user)
     olt_id = olt.id
     slot = payload_int(slot, "slot", 0, 2147483647)
     from sqlalchemy import func, select
@@ -2857,7 +3431,7 @@ async def slot_reboot_onus(db: AsyncSession, olt_id: int, slot: int,
 
 
 async def card_reboot(db: AsyncSession, olt_id: int, slot: int, user: User) -> None:
-    olt = await get_olt(db, olt_id, user)
+    olt = await get_olt_cards(db, olt_id, user)
     slot = payload_int(slot, "slot", 0, 2147483647)
     # Slot yang tidak ada adalah 404, bukan 501 (putaran 211,
     # pola slot_reboot_onus dan update_pon_port): 501 berarti
@@ -2879,17 +3453,39 @@ async def card_reboot(db: AsyncSession, olt_id: int, slot: int, user: User) -> N
 
 
 async def create_lag(db: AsyncSession, olt_id: int, user: User) -> None:
-    await get_olt(db, olt_id, user)
+    await get_olt_gate(db, olt_id, user)
     raise NotSupportedError(
         "Uplink LAG creation has not been verified against CLI commands on a real device")
 
 def _uplink_ports_out(olt_id: int, raw: object) -> list[str]:
-    """Sanitasi JSONB uplink_ports: hanya string yang diteruskan.
+    """Sanitasi JSONB uplink_ports: hanya nama port uplink sah.
 
     Pola _cards_out: baris korup hasil edit manual DB (item angka/
     null/objek, atau bentuk bukan list) sebelumnya diteruskan mentah
     ke OltDetail list[str] sehingga Detail OLT menjawab 422 untuk
-    OLT yang sehat. Item rusak dilewati dengan log peringatan."""
+    OLT yang sehat. Item rusak dilewati dengan log peringatan.
+
+    Teks bukan nama port juga item rusak (putaran 423, pola map
+    VLAN putaran 420): driver hanya menyimpan hasil
+    validate_uplink_name, jadi deskripsi operator/kosong/perintah
+    dari baris korup tampil sebagai port uplink dan membuat
+    known_uplinks set_port_config/set_vlan_ports tidak kosong
+    sehingga port sah mana pun ditolak 422. Nama dinilai validator
+    yang sama dengan jalur tulis/driver; dua ejaan port yang sama
+    runtuh ke satu bentuk kanonis.
+
+    Panjang array JSONB tidak dibatasi constraint DB, jadi
+    pemeriksaan duplikat memakai set (bukan `in` atas list yang
+    kuadratik) dan entri yang dilewati diringkas satu warning
+    berhitungan, bukan satu warning ber-repr utuh per entri:
+    baris korup raksasa tidak boleh membanjiri journal pada
+    tiap GET Detail OLT (putaran 437 E). Nama sah pun
+    berplafon MAX_UPLINK_PORTS (putaran 472, batas yang sama
+    dengan potret interfaces): kombinasi nama sah jauh
+    melampaui jumlah port fisik sasis mana pun, jadi tanpa
+    plafon respons Detail OLT dan set known_uplinks tumbuh
+    mengikuti JSONB korup. Ekor sesudah plafon tidak dinilai
+    lagi karena keluaran tidak bisa berubah."""
     if not isinstance(raw, list):
         if raw:
             logger.warning(
@@ -2897,32 +3493,90 @@ def _uplink_ports_out(olt_id: int, raw: object) -> list[str]:
                 olt_id)
         return []
     out: list[str] = []
-    for item in raw:
-        if isinstance(item, str):
-            out.append(item)
-        else:
-            logger.warning(
-                "Port uplink OLT %s bukan teks, dilewati: %r", olt_id, item)
+    seen: set[str] = set()
+    invalid = duplicate = overflow = 0
+    first_skipped = None
+    for index, item in enumerate(raw):
+        if len(out) >= MAX_UPLINK_PORTS:
+            overflow = len(raw) - index
+            if first_skipped is None:
+                first_skipped = item
+            break
+        try:
+            canonical = validate_uplink_name(item)
+        except ValueError:
+            invalid += 1
+            if first_skipped is None:
+                first_skipped = item
+            continue
+        if canonical in seen:
+            duplicate += 1
+            if first_skipped is None:
+                first_skipped = item
+            continue
+        seen.add(canonical)
+        out.append(canonical)
+    if invalid or duplicate or overflow:
+        logger.warning(
+            "Port uplink OLT %s dilewati: %s bukan nama port sah, "
+            "%s ganda sesudah kanonisasi, %s melewati plafon "
+            "(contoh pertama: %s)",
+            olt_id, invalid, duplicate, overflow,
+            short_repr(first_skipped))
     return out
 
 
-def _cards_out(olt_id: int, cards: object) -> list[OltCardOut]:
-    """Validasi kartu JSONB satu-satu; kartu rusak dilewati, bukan 500."""
+def _cards_parsed(olt_id: int, cards: object) -> tuple[list[OltCardOut], int]:
+    """Validasi kartu JSONB satu-satu; kartu rusak dilewati, bukan 500.
+
+    Mengembalikan (kartu sah, jumlah yang dilewati) supaya
+    pemanggil bisa membedakan daftar kosong karena belum
+    terbaca dari daftar kosong karena semua kartu terbaca
+    tidak valid (putaran 322). Bentuk bukan list yang berisi
+    dihitung satu yang dilewati: isinya tidak bisa dinilai
+    per kartu, tetapi jelas ada data kartu yang tidak sah.
+
+    Satu slot hanya memuat satu kartu fisik (slot sah 0..64),
+    jadi entri sah kedua untuk slot yang sama adalah duplikat
+    korup: dilewati dan terhitung pada jumlah yang dilewati,
+    entri pertama dipertahankan. Tanpa itu respons Detail OLT
+    tumbuh mengikuti panjang array JSONB yang tidak dibatasi
+    constraint, bukan jumlah slot (maks 65). Warning entri
+    yang dilewati diringkas satu berhitungan, bukan satu per
+    entri (putaran 437 E, pola _uplink_ports_out)."""
     if not isinstance(cards, list):
         if cards:
             logger.warning("Daftar kartu OLT %s tidak berbentuk list, diabaikan", olt_id)
-        return []
+            return [], 1
+        return [], 0
     out: list[OltCardOut] = []
+    seen_slots: set[int] = set()
+    invalid = duplicate = 0
+    first_errors = None
     for card in cards:
         try:
-            out.append(OltCardOut.model_validate(card))
+            parsed = OltCardOut.model_validate(card)
         except PydanticValidationError as exc:
-            logger.warning(
-                "Kartu OLT %s tidak valid, dilewati: %s",
-                olt_id,
-                [(err["loc"], err["type"]) for err in exc.errors()],
-            )
-    return out
+            invalid += 1
+            if first_errors is None:
+                first_errors = [(err["loc"], err["type"])
+                                for err in exc.errors()]
+            continue
+        if parsed.slot in seen_slots:
+            duplicate += 1
+            continue
+        seen_slots.add(parsed.slot)
+        out.append(parsed)
+    if invalid or duplicate:
+        logger.warning(
+            "Kartu OLT %s dilewati: %s tidak valid, %s duplikat "
+            "slot (galat pertama: %s)",
+            olt_id, invalid, duplicate, first_errors)
+    return out, invalid + duplicate
+
+
+def _cards_out(olt_id: int, cards: object) -> list[OltCardOut]:
+    return _cards_parsed(olt_id, cards)[0]
 
 
 async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
@@ -2932,23 +3586,38 @@ async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
     halaman tidak pernah menghubungi OLT sendiri.
     """
     olt_id = payload_id(olt_id, "olt_id")
+    # Satu snapshot REPEATABLE READ untuk kedua statement di
+    # bawah (putaran 560 A/B, pola dashboard/vlan): tanpa ini
+    # baris OLT ter-scope dan agregat PON/status membaca
+    # snapshot READ COMMITTED berbeda, jadi OLT yang dihapus/
+    # berpindah pemilik/aksesnya dicabut di antaranya tetap
+    # menyajikan hitungan PON/ONU-nya dan onu_count bisa
+    # menilai saat lain dari baris OLT pada respons yang sama.
+    # Viewer salinan lepas dipakai sesudahnya karena rollback
+    # snapshot meng-expire objek user sesi.
+    from app.core.db import begin_read_snapshot
+
+    user = await begin_read_snapshot(db, user)
     # Dua query gabungan (E-12 putaran 46): OLT+nama pemilik dalam satu
     # join PK, dan baris PON + hitungan status dalam satu GROUP BY
     # (PON, status). Bentuk lama menembak empat query terpisah
     # (get_olt, owner_name, onu_count_by_status, list_pon_ports) untuk
-    # data yang sama; access_user_ids tetap query tersendiri karena
-    # hanya ditembak untuk Superadmin/pemilik.
+    # data yang sama. access_user_ids ikut statement pertama sejak
+    # putaran 525 (pola Dashboard 483/OLT Management 522), bukan
+    # query ketiga sesudahnya untuk Superadmin/pemilik.
     found = await olt_repo.get_active_with_owner(db, olt_id, scope_olt_ids(user))
     if found is None:
         raise NotFoundError(f"OLT {olt_id} not found")
-    olt, owner = found
+    olt, owner, access_ids = found
     pon_rows, by_status = await olt_repo.pon_ports_with_status(db, olt_id)
+    cards_out, cards_invalid = _cards_parsed(olt.id, olt.cards)
     return OltDetail(
-        **OltOut.model_validate(olt).model_dump(),
+        **_olt_out_fields(olt),
         owner_name=owner,
         # Sama seperti list_rows: daftar akses hanya untuk Superadmin
-        # dan pemilik OLT.
-        access_user_ids=await olt_repo.access_user_ids(db, olt_id)
+        # dan pemilik OLT; daftar bawaan statement pertama tidak
+        # bocor ke penerima akses bersama/role User.
+        access_user_ids=access_ids
         if user.role == SUPERADMIN or olt.owner_id == user.id else [],
         onu_count=sum(by_status.values()),
         onu_by_status=by_status,
@@ -2959,8 +3628,9 @@ async def get_detail(db: AsyncSession, olt_id: int, user: User) -> OltDetail:
         software_version=olt.software_version,
         sys_name=olt.sys_name,
         sys_location=olt.sys_location,
-        cards=_cards_out(olt.id, olt.cards),
-        pon_ports=_pon_ports(olt, pon_rows),
+        cards=cards_out,
+        cards_invalid_count=cards_invalid,
+        pon_ports=_pon_ports(olt.max_onu_per_port, pon_rows),
         uplink_ports=_uplink_ports_out(olt.id, olt.uplink_ports),
     )
 
@@ -3027,6 +3697,95 @@ def _coerce_advanced(stored: dict) -> dict:
     return out
 
 
+def _ntp_servers_out(olt_id: int, raw: object) -> list[str]:
+    """Sanitasi JSONB ntp_servers: hanya server NTP sah.
+
+    Pola _uplink_ports_out (putaran 423): jalur tulis menilai
+    tiap token lewat _ntp_servers (host/IP unicast sah, bukan
+    loopback, maks 255 karakter, daftar maks 8), tetapi jalur
+    baca sebelumnya hanya menyaring isinstance str. Token
+    warisan/suntingan manual yang tidak sah (999.999.999.999,
+    a;b, 127.0.0.1, string raksasa), duplikat ejaan, dan
+    daftar melebihi plafon tampil apa adanya sebagai server
+    NTP, lalu form Settings yang menyimpannya kembali
+    menjawab 422 sehingga perubahan lain ikut tertahan.
+    Tiap item dinilai validator tulis yang sama; yang tidak
+    sah atau ganda sesudah kanonisasi dilewati. Semua korup
+    berarti daftar kosong jujur.
+
+    Sesudah plafon 8 tercapai keluaran tidak bisa berubah
+    lagi, jadi ekor daftar tidak dinilai sama sekali: bentuk
+    lama tetap memvalidasi dan mencatat satu warning per
+    entri ekor, sehingga array korup raksasa membanjiri
+    journal pada tiap GET Settings. Entri yang dilewati
+    diringkas satu warning berhitungan (putaran 437 E, pola
+    _uplink_ports_out)."""
+    if not isinstance(raw, list):
+        if raw:
+            logger.warning(
+                "Daftar server NTP OLT %s tidak berbentuk list, diabaikan",
+                olt_id)
+        return []
+    out: list[str] = []
+    seen: set[str] = set()
+    invalid = duplicate = tail = 0
+    first_skipped = None
+    for index, item in enumerate(raw):
+        if len(out) >= 8:
+            tail = len(raw) - index
+            break
+        try:
+            cleaned = _ntp_servers([item])
+        except (ValueError, TypeError, AttributeError):
+            invalid += 1
+            if first_skipped is None:
+                first_skipped = item
+            continue
+        token = cleaned[0]
+        if token in seen:
+            duplicate += 1
+            if first_skipped is None:
+                first_skipped = item
+            continue
+        seen.add(token)
+        out.append(token)
+    if invalid or duplicate or tail:
+        logger.warning(
+            "Server NTP OLT %s dilewati: %s bukan host/IP sah, "
+            "%s ganda sesudah kanonisasi, %s entri ekor sesudah "
+            "plafon 8 tidak dinilai (contoh pertama: %s)",
+            olt_id, invalid, duplicate, tail,
+            short_repr(first_skipped))
+    return out
+
+
+def _connection_note_out(note) -> str | None:
+    """Catatan koneksi JSONB -> bentuk kanonis jalur tulis.
+
+    Satu definisi teks opsional master (_clean_optional_text):
+    spasi tepi dibuang, kosong menjadi None, kontrol/panjang
+    berlebih/bukan-teks di luar domain menjadi None (putaran
+    499, menuntaskan domain tulis putaran 460 yang hanya
+    menilai NUL dan panjang mentah)."""
+    try:
+        return _clean_optional_text(note, "Connection note", 255)
+    except ValidationAppError:
+        return None
+
+
+def _credential_present(olt, flag: str, value: str) -> bool:
+    """Penanda keberadaan kredensial untuk _settings_out.
+
+    Jalur baca settings (putaran 584) membawa has_* yang dinilai
+    di SQL tanpa nilai kredensialnya; jalur tulis membawa
+    entitas terkunci utuh dan dinilai dari kolomnya langsung.
+    Satu definisi untuk kelima kredensial."""
+    flagged = getattr(olt, flag, None)
+    if flagged is not None:
+        return bool(flagged)
+    return bool(getattr(olt, value, None))
+
+
 def _settings_out(olt: Olt) -> OltSettingsOut:
     stored = olt.settings if isinstance(olt.settings, dict) else {}
     merged = {**OLT_SETTINGS_DEFAULTS, **stored}
@@ -3034,25 +3793,36 @@ def _settings_out(olt: Olt) -> OltSettingsOut:
     # JSONB korup tidak boleh membuat GET settings menjawab 422
     # atau mengubah string menjadi daftar karakter.
     note = merged["connection_note"]
-    ntp = merged["ntp_servers"]
     igmp = merged["max_igmp_channels"]
     return OltSettingsOut(
         olt_id=olt.id, name=olt.name, host=str(olt.host), vendor=str(olt.vendor),
         model=olt.model, cli_protocol=str(olt.cli_protocol), cli_port=olt.cli_port,
-        cli_username_masked="********" if olt.cli_username else "",
-        has_cli_password=bool(olt.cli_password_enc),
-        has_cli_enable_password=bool(olt.cli_enable_password_enc),
+        cli_username_masked="********" if _credential_present(
+            olt, "has_cli_username", "cli_username") else "",
+        has_cli_password=_credential_present(
+            olt, "has_cli_password", "cli_password_enc"),
+        has_cli_enable_password=_credential_present(
+            olt, "has_cli_enable_password", "cli_enable_password_enc"),
         snmp_version=olt.snmp_version, snmp_port=olt.snmp_port,
-        has_snmp_community=bool(olt.snmp_community_enc),
-        has_snmp_community_rw=bool(olt.snmp_community_rw_enc),
+        has_snmp_community=_credential_present(
+            olt, "has_snmp_community", "snmp_community_enc"),
+        has_snmp_community_rw=_credential_present(
+            olt, "has_snmp_community_rw", "snmp_community_rw_enc"),
         max_onu_per_port=olt.max_onu_per_port,
         software_version=olt.software_version, hardware_version=olt.firmware_version,
-        connection_note=note if isinstance(note, str) else None,
+        # Domain tulis yang sama (maks 255, tanpa kontrol,
+        # kanonis strip-atau-None putaran 499): catatan
+        # warisan/suntingan manual di luar itu sebelumnya tampil
+        # apa adanya lalu form Settings yang menyimpannya kembali
+        # menjawab 422 dan menahan perubahan lain (putaran 460,
+        # pola ntp_servers putaran 429). Di luar domain bukan
+        # catatan sah, jadi None, bukan teks terpotong karangan;
+        # spasi tepi warisan dikanonisasi, spasi-saja kosong.
+        connection_note=_connection_note_out(note),
         signal_warn_dbm=olt_signal_warn_dbm(olt.settings),
         signal_critical_dbm=olt_signal_critical_dbm(olt.settings),
         reject_below_dbm=olt_reject_below_dbm(olt.settings),
-        ntp_servers=[s for s in ntp if isinstance(s, str)]
-        if isinstance(ntp, list) else [],
+        ntp_servers=_ntp_servers_out(olt.id, merged["ntp_servers"]),
         iptv_enabled=merged["iptv_enabled"]
         if isinstance(merged["iptv_enabled"], bool) else True,
         max_igmp_channels=igmp if isinstance(igmp, int)
@@ -3063,7 +3833,14 @@ def _settings_out(olt: Olt) -> OltSettingsOut:
 
 
 async def get_olt_settings(db: AsyncSession, olt_id: int, user: User) -> OltSettingsOut:
-    olt = await get_olt(db, olt_id, user)
+    # Bentuk ramping settings (putaran 584): kolom tampilan +
+    # keberadaan kredensial saja, bukan entitas penuh get_olt.
+    # Id ketat, scope, 404, dan pesan galat sama persis.
+    olt_id = payload_id(olt_id, "olt_id")
+    olt = await olt_repo.get_active_settings(
+        db, olt_id, scope_olt_ids(user))
+    if olt is None:
+        raise NotFoundError(f"OLT {olt_id} not found")
     # Gerbang manager cermin router admin (putaran 154), sesudah
     # cakupan 404: isinya penanda kredensial dan ambang OLT.
     require_manager(user)
@@ -3119,8 +3896,6 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
         data["max_igmp_channels"] = payload_int(
             data["max_igmp_channels"], "max_igmp_channels", 1, 1024)
     if "ntp_servers" in data:
-        from app.schemas.olt_settings import _ntp_servers
-
         if not isinstance(data["ntp_servers"], (list, tuple)):
             # String tunggal sebelumnya diiterasi per karakter
             # menjadi daftar server satu huruf.
@@ -3136,11 +3911,17 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
         if _key in data and not isinstance(data[_key], bool):
             raise ValidationAppError(f"{_key} must be true or false")
     if "connection_note" in data:
-        if not isinstance(data["connection_note"], str)\
-                or len(data["connection_note"]) > 255\
-                or "\x00" in data["connection_note"]:
-            raise ValidationAppError(
-                "Connection note must be at most 255 characters")
+        # Kanonis seperti teks opsional lain (putaran 499,
+        # definisi bersama _clean_optional_text): spasi tepi
+        # dibuang, kosong/spasi-saja menjadi None (pengosongan
+        # catatan), kontrol selain NUL ikut ditolak. Bentuk
+        # lama hanya menolak NUL dan panjang mentah, jadi
+        # catatan spasi-saja dan ber-newline tersimpan apa
+        # adanya. Null eksplisit sudah ditolak loop di atas,
+        # jadi None hasil kanonisasi di sini hanya berarti
+        # operator mengosongkan catatan.
+        data["connection_note"] = _clean_optional_text(
+            data["connection_note"], "Connection note", 255)
     # Pasangan nilai + flag clear_* yang kontradiktif ditolak sebelum
     # tulis apa pun (putaran 91): sebelumnya salah satu menang
     # diam-diam tergantung keadaan lama — nilai baru terhapus flag
@@ -3195,7 +3976,12 @@ async def update_olt_settings(db: AsyncSession, olt_id: int, body: OltSettingsUp
     settings = dict(olt.settings) if isinstance(olt.settings, dict) else {}
     effective_settings = {**OLT_SETTINGS_DEFAULTS, **settings}
     for key in OLT_SETTINGS_DEFAULTS:
-        if key in data and data[key] is not None\
+        # connection_note None hasil kanonisasi adalah
+        # pengosongan yang sah (putaran 499), bukan null
+        # eksplisit yang sudah ditolak di atas; kunci lain
+        # tetap melewati None seperti sebelumnya.
+        if key in data and (data[key] is not None
+                            or key == "connection_note")\
                 and not same_value(effective_settings.get(key), data[key]):
             settings[key] = data[key]
             changed.append(key)
@@ -3303,17 +4089,25 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
             data[_key] = payload_int(_value, _key, _lo, _hi)
         elif not isinstance(_value, bool):
             raise ValidationAppError(f"{_key} must be true or false")
-    interval_keys = {"polling_status_seconds", "polling_metadata_seconds",
-                     "polling_optical_seconds",
-                     "polling_unconfigured_seconds", "traffic_sample_minutes",
-                     "auto_save_config_minutes"}
+    # Hanya interval yang dibaca sekali saat worker mulai
+    # (start_scheduler) yang menuntut restart.
+    # auto_save_config_minutes tidak termasuk: tick
+    # save_olt_config tetap 5 menit dan gerbangnya membaca
+    # interval pengaturan segar tiap tick, jadi perubahan
+    # menit auto-save berlaku langsung seperti sakelarnya
+    # (putaran 523); penanda restart untuknya menyala palsu.
+    boot_interval_keys = {"polling_status_seconds",
+                          "polling_metadata_seconds",
+                          "polling_optical_seconds",
+                          "polling_unconfigured_seconds",
+                          "traffic_sample_minutes"}
     changed = {k: v for k, v in data.items()
                if v is not None and not same_value(current.get(k), v)}
     if not changed:
         await db.rollback()
         await _refresh_actor(db, user)
         return AdvancedSettingsOut(**current, requires_worker_restart=False)
-    restart = any(k in changed for k in interval_keys)
+    restart = any(k in changed for k in boot_interval_keys)
     current.update(changed)
 
     from sqlalchemy.dialects.postgresql import insert as _pg_insert
@@ -3323,7 +4117,10 @@ async def update_advanced_settings(db: AsyncSession, body: AdvancedSettingsUpdat
         description="Advanced settings: polling intervals and automation",
     ).on_conflict_do_update(
         index_elements=[Setting.key],
-        set_={"value": current, "updated_by": user.id})
+        # updated_at eksplisit, pola setting_repo putaran 362:
+        # onupdate ORM tidak berlaku untuk klausa DO UPDATE.
+        set_={"value": current, "updated_by": user.id,
+              "updated_at": datetime.now(UTC)})
     await db.execute(stmt)
     await log_activity(db, action="settings.advanced_update", entity_type="setting",
                        entity_id=ADVANCED_KEY, success=True, user_id=user.id,

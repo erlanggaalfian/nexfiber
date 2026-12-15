@@ -44,6 +44,18 @@ export function OltKpiRowSkeleton({ flat = false, className = "" }: { flat?: boo
             <div className="mt-3">
               <div className="h-4 w-32 bg-sunken" />
               <div className="mt-0.5 h-4 w-28 bg-sunken" />
+              {/* Konteks asli membungkus di kartu mobile sempit
+                  (putaran 556): segmen "metrics sync · 10 min ago"
+                  dua baris sampai viewport ±439px dan tanggalnya
+                  ikut dua baris di bawah 387px, sehingga kartu
+                  Temperature asli 170px di 390px dan 186px di
+                  320px berbanding skeleton dua bar 154px, baris
+                  KPI melompat 16-34px saat data tiba. Bar
+                  tambahan setinggi pitch baris konteks 16px
+                  (mt-0.5 + h-[14px]) tampil hanya di bawah ambang
+                  bungkus terukur itu. */}
+              <div className="mt-0.5 h-[14px] w-24 bg-sunken min-[440px]:hidden" />
+              <div className="mt-0.5 h-[14px] w-20 bg-sunken min-[387px]:hidden" />
             </div>
           ) : (
             <div className="mt-3 h-4 w-28 bg-sunken" />
@@ -53,9 +65,9 @@ export function OltKpiRowSkeleton({ flat = false, className = "" }: { flat?: boo
     </div>
   );
 }
-export function OltKpiRow({ onuCount, capacity, online, los, unknown, statusOnline, temperatureC, lastSyncAt, flat = false, className = "" }: {
+export function OltKpiRow({ onuCount, capacity, online, los, unknown, statusOnline, temperatureC, lastSyncAt, healthSyncAt = null, flat = false, className = "" }: {
   onuCount: number;
-  /** pon_port_count × max_onu_per_port; 0 berarti port PON belum terdeteksi. */
+  /** Kapasitas total dari oltTotalCapacity (jumlah per PON, override menang); 0 berarti port PON belum terdeteksi. */
   capacity: number;
   online: number;
   los: number;
@@ -63,6 +75,10 @@ export function OltKpiRow({ onuCount, capacity, online, los, unknown, statusOnli
   statusOnline: boolean;
   temperatureC: number | null;
   lastSyncAt: string | null;
+  /** Cap sinkron metrik (kesehatan) terbaru: kesegaran
+      temperature dinilai dari ini, bukan kontak sinkron mana
+      pun (putaran 289). */
+  healthSyncAt?: string | null;
   flat?: boolean;
   className?: string;
 }) {
@@ -104,7 +120,7 @@ export function OltKpiRow({ onuCount, capacity, online, los, unknown, statusOnli
         flat={flat}
         label="Temperature"
         value={<TempValue kpi value={temperatureC} />}
-        context={lastSyncAt ? (
+        context={(healthSyncAt ?? lastSyncAt) ? (
           /* Dua baris pola PairedTime (putaran 253): absolut di
              atas, label sinkron + relatif di bawahnya. Tiga
              baris lama ("metrics sync" / tanggal / "just now")
@@ -115,8 +131,8 @@ export function OltKpiRow({ onuCount, capacity, online, los, unknown, statusOnli
              tersempit ±230px dan membungkus jujur di ponsel.
              mt-auto KpiCard menjaga dasarnya sejajar. */
           <MetaSegments stacked segments={[
-            <span key="t" className="font-mono-num">{fmtDateTime(lastSyncAt)}</span>,
-            <span key="ago">{statusOnline ? "metrics sync" : "last"} · <span className="font-mono-num">{fmtAgo(lastSyncAt)}</span></span>,
+            <span key="t" className="font-mono-num">{fmtDateTime(healthSyncAt ?? lastSyncAt)}</span>,
+            <span key="ago">{healthSyncAt ? (statusOnline ? "metrics sync" : "last metrics sync") : "last sync"} · <span className="font-mono-num">{fmtAgo(healthSyncAt ?? lastSyncAt)}</span></span>,
           ]} />
         ) : "never synced yet"}
         icon={<Thermometer size={16} aria-hidden />}

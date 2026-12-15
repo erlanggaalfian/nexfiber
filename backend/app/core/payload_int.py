@@ -44,6 +44,16 @@ def strict_int(value) -> int | None:
     return None
 
 
+# Desimal ASCII kanonis untuk jalur string safe_float: [0-9]
+# eksplisit, bukan \d/float() polos yang menerima digit Unicode
+# dan underscore pemisah ("1_0" menjadi 10.0, putaran 621,
+# kelas strict_int 269 D8 di berkas ini). Bentuk yang selama ini
+# sah dipertahankan: tanda opsional, ".5"/"5.", eksponen, dan
+# spasi tepi dinilai lewat strip() sebelum pola ini.
+_FLOAT_TEXT_RE = re.compile(
+    r"[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?")
+
+
 def safe_float(value) -> float | None:
     """Float finite dari nilai tersimpan/eksternal, atau None.
 
@@ -56,7 +66,9 @@ def safe_float(value) -> float | None:
     yang float()-nya inf) menjadi None: pemanggil menilai None
     sebagai tidak terbaca/default/422 sesuai jalurnya. String
     angka diterima seperti float() lama (jalur astext JSONB
-    membaca ambang sebagai teks)."""
+    membaca ambang sebagai teks), tetapi hanya desimal ASCII
+    kanonis: underscore/digit Unicode bukan bacaan perangkat
+    atau JSONB yang sah (putaran 621)."""
     if value is None or isinstance(value, bool):
         return None
     if isinstance(value, int | float):
@@ -67,10 +79,10 @@ def safe_float(value) -> float | None:
     elif isinstance(value, Decimal):
         out = float(value)
     elif isinstance(value, str):
-        try:
-            out = float(value.strip())
-        except ValueError:
+        text = value.strip()
+        if _FLOAT_TEXT_RE.fullmatch(text) is None:
             return None
+        out = float(text)
     else:
         return None
     return out if math.isfinite(out) else None
@@ -111,6 +123,25 @@ def clean_vlan_numbers(value) -> list[int]:
     return [n for n in value
             if isinstance(n, int) and not isinstance(n, bool)
             and 1 <= n <= 4094]
+
+
+def recorded_service_port_indices(value) -> list[int] | None:
+    """Indeks service-port tercatat sah dari JSONB tersimpan, atau None.
+
+    Satu definisi untuk gerbang pengurangan Attached VLANs
+    (onu_action_service) dan penanda index_recorded Detail ONU
+    (onu_service): daftar tersimpan yang memuat entri di luar
+    domain builder (1..512, MAX_SERVICE_PORT_INDEX driver)
+    adalah daftar tidak terbaca, bukan daftar parsial hasil
+    saringan diam-diam — menyaringnya membuat pengurangan VLAN
+    meninggalkan service-port di luar domain tetap meneruskan
+    VLAN lama (putaran 107 D7). Daftar kosong sah (tercatat,
+    tidak ada service-port)."""
+    if isinstance(value, list) and all(
+            isinstance(n, int) and not isinstance(n, bool)
+            and 1 <= n <= 512 for n in value):
+        return list(value)
+    return None
 
 
 def job_payload(job) -> dict:

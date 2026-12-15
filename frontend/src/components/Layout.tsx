@@ -11,7 +11,7 @@ import { describeJobError, formatJobError } from "../lib/jobError";
 import { HEADER, TABS, pageTitle, settingsFor } from "../lib/nav";
 import { CaretRight, ClockCounterClockwise, Key } from "@phosphor-icons/react";
 import { THEMES, useTheme, type Theme } from "../lib/theme";
-import { dashSr, fmtTime, nf, onuName, pluralUnit, ponLabel, roleLabel, statusDot, statusLabel } from "./data";
+import { dashSr, fmtTime, nf, onuName, pluralUnit, ponLabel, retryRestoringFocus, roleLabel, statusDot, statusLabel } from "./data";
 import { ToastProvider, useToast } from "./ui/Toast";
 import { Button } from "./ui/button";
 import { ThemeToggle } from "./ui/ThemeToggle";
@@ -26,8 +26,13 @@ const overlay = "z-50 rounded-md border border-subtle bg-surface p-1 shadow-over
    (label centang dan radio px-2, judul SectionHead): gap-2 lama
    satu-satunya baris ikon 16px ke label text-sm yang menempelkan
    glifnya 8px ke teks (putaran 230). */
+/* Hover item dropdown hanya latar halus, tanpa outline biru:
+   outline highlighted lama bertabrakan dengan latar menu aktif di
+   atasnya sehingga terlihat dobel dan jelek (tangkapan pengguna
+   2026-12-15, menu Settings). Menu aktif tetap beda lewat teks
+   semibold dan aksen kiri. */
 const menuItem =
-  "flex h-10 origin-left cursor-pointer items-center gap-2.5 rounded-sm px-2 text-sm text-primary outline-none transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none active:scale-[0.99] data-[highlighted]:bg-subtle data-[highlighted]:outline-2 data-[highlighted]:outline-solid data-[highlighted]:outline-focus max-lg:min-h-12";
+  "flex h-10 origin-left cursor-pointer items-center gap-2.5 rounded-sm px-2 text-sm text-primary outline-none transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none active:scale-[0.99] data-[highlighted]:bg-subtle data-[highlighted]:text-ink max-lg:min-h-12";
 
 function usePending() {
   /* Badge hanya butuh angka: endpoint count-only ber-scope (putaran
@@ -150,14 +155,20 @@ function StatusPill({ disconnected, compact = false }: { disconnected: boolean; 
     <Popover.Root>
       <Popover.Trigger
         className={`flex items-center gap-1.5 rounded-sm text-xs text-secondary transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-subtle hover:text-primary active:scale-[0.98] ${compact ? "size-11 justify-center" : "h-10 px-2"}`}
-        aria-label={`System status: ${label}`}
+        /* Nama diawali label status yang terlihat di xl ke atas
+           ("System active" dan seterusnya), bukan "System status"
+           di depannya: perintah suara menyebut teks terlihat itu
+           (putaran 363). Di bawah xl labelnya sr-only, nama yang
+           sama tetap menyebut statusnya lebih dulu. */
+        aria-label={`${label}: system status`}
       >
         <span className={`size-1.5 rounded-full ${color}`} aria-hidden />
         <span className={compact ? "sr-only" : "max-xl:sr-only"}>{label}</span>
       </Popover.Trigger>
       <Popover.Portal>
-        {/* Nama popover sama dengan pemicunya (putaran 199, pola
-            popover MultiFilter). */}
+        {/* Nama popover menyebut konsep yang sama dengan pemicunya
+            (putaran 199, pola popover MultiFilter); pemicunya kini
+            diawali label status terlihat (putaran 363). */}
         <Popover.Content align="end" sideOffset={4} aria-label="System status" className={`${overlay} w-60 p-3 text-sm`}>
           <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
             <dt className="text-muted">Worker</dt>
@@ -179,7 +190,14 @@ function StatusPill({ disconnected, compact = false }: { disconnected: boolean; 
                membaca ulang endpoint-nya (putaran 254). */
             <div className="mt-3">
               <p className="text-muted" role="status">System status could not be read{q.error ? `: ${q.error.message}` : ""}. The worker state is unknown, not proven down.</p>
-              <Button size="sm" variant="secondary" className="mt-2 w-full" aria-label="Try again reading system status" onClick={() => q.refetch()} busy={q.isFetching}>Try Again</Button>
+              {/* Try Again yang berhasil melepas blok galat ini
+                  dari popover bersama tombol terfokusnya, jadi
+                  fokus jatuh ke body di dalam popover yang masih
+                  terbuka; pulihkan ke popovernya (satu-satunya
+                  wadah ber-tabindex, tanpa kontrol lain) lewat
+                  helper bersama, hanya bila fokus sudah di body
+                  (putaran 519). */}
+              <Button size="sm" variant="secondary" className="mt-2 w-full" aria-label="Try Again reading system status" onClick={(e) => void retryRestoringFocus(() => q.refetch(), e.currentTarget.closest('[role="dialog"]'))} busy={q.isFetching}>Try Again</Button>
             </div>
           )}
         </Popover.Content>
@@ -240,39 +258,25 @@ export { ThemeToggle };
 
 type SearchHit = { key: string; kind: "onu" | "olt"; title: string; sub: string; to: string; status: string };
 
-/** AUDIT §4.1: pemicu Quick Search ringan. Desktop: tombol mirip input
- *  di klaster kanan top bar (sejajar pill status, tema, avatar), tinggi
- *  40px setoken kontrol kepala lain, placeholder + hint ⌘K (DESIGN
- *  §11); mobile: tombol ikon saja.
+/** Pemicu Quick Search mobile: tombol ikon saja. Kotak pencarian
+ *  desktop di header dihilangkan atas perintah pengguna 2026-12-15;
+ *  palette desktop tetap bisa dibuka dengan Ctrl+K atau Cmd+K.
  *  Palette-nya di QuickSearchPalette di bawah. */
-function QuickSearchTrigger({ onOpen, compact = false }: { onOpen: () => void; compact?: boolean }) {
-  if (compact) {
-    return (
-      <button
-        type="button"
-        onClick={onOpen}
-        className="flex size-12 shrink-0 items-center justify-center rounded-sm text-secondary transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-subtle hover:text-primary active:scale-[0.98]"
-        aria-label="Search ONUs or OLTs (Ctrl+K)"
-        title="Search (Ctrl+K)"
-      >
-        <MagnifyingGlass size={20} aria-hidden />
-      </button>
-    );
-  }
+function QuickSearchTrigger({ open, onOpen }: { open: boolean; onOpen: () => void }) {
+  /* Palette dibuka manual dari keadaan Layout, bukan Dialog.Trigger
+     Radix, jadi semantik pemicu dialognya ditulis tangan:
+     aria-haspopup dialog dan aria-expanded mengikuti keadaan
+     palette, setoken pemicu sheet Settings navbar bawah. */
   return (
     <button
       type="button"
       onClick={onOpen}
-      className="flex h-10 w-56 min-w-0 items-center gap-2 rounded-lg border border-subtle bg-subtle px-3 text-sm text-secondary transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:border-strong hover:bg-surface hover:text-primary active:scale-[0.99] xl:w-72"
+      className="flex size-12 shrink-0 items-center justify-center rounded-sm text-secondary transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-subtle hover:text-primary active:scale-[0.98]"
       aria-label="Search ONUs or OLTs (Ctrl+K)"
+      aria-haspopup="dialog" aria-expanded={open}
+      title="Search (Ctrl+K)"
     >
-      {/* Ikon 16px setoken ikon cari SearchField dan kepala dialog
-          pencarian di berkas ini: 15px lama satu-satunya ukuran
-          ikon rute fokus di luar keluarga 14 tombol, 16 kepala,
-          20 ikon-saja, 22 keadaan kosong (putaran 230). */}
-      <MagnifyingGlass size={16} aria-hidden className="shrink-0" />
-      <span className="min-w-0 flex-1 truncate text-left">Search serial number, name, OLT…</span>
-      <kbd className="hidden shrink-0 rounded-sm border border-subtle bg-surface px-1.5 py-0.5 font-mono text-[11px] leading-none xl:block">⌘K</kbd>
+      <MagnifyingGlass size={20} aria-hidden />
     </button>
   );
 }
@@ -305,7 +309,14 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
 
   // Minimal 3 karakter: pola ILIKE di bawah 3 karakter tidak membentuk
   // trigram sehingga pencarian memindai tabel (E-09 putaran 40).
-  const ready = open && debounced.length >= 3;
+  // Dinilai per code point: .length UTF-16 menyalakan gerbang
+  // pada 2 karakter astral (putaran 285).
+  /* Satu gerbang code point untuk query, cabang render, dan
+     pengumuman (putaran 314): cabang render lama menilai
+     .length UTF-16, jadi 2 karakter astral menampilkan vonis
+     "No matching" dari pencarian yang tidak pernah berjalan. */
+  const termReady = [...debounced].length >= 3;
+  const ready = open && termReady;
   const onus = useQuery({
     queryKey: ["quick-search-onus", debounced],
     queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ q: debounced, page: 1, size: 8, sort: "serial" })}`),
@@ -345,6 +356,9 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
   }, [onus.data, olts.data]);
   const onuHits = hits.filter((h) => h.kind === "onu");
   const oltHits = hits.filter((h) => h.kind === "olt");
+  /* Total hasil untuk pengumuman: ONU dibatasi 8 baris tampil,
+     totalnya dari server (putaran 314). */
+  const totalHits = (onus.data?.total ?? onuHits.length) + oltHits.length;
   /* Hasil menyusut saat query kedua tiba lebih lambat: indeks aktif
      bisa melewati hasil terakhir sehingga aria-activedescendant
      menggantung dan Enter tidak membuka apa pun. Jepit ke hasil
@@ -445,21 +459,30 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
           <input
             ref={inputRef}
             value={q}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => setQ([...e.target.value.replace(/[\u0000-\u001f\u007f]/g, "")].slice(0, 100).join(""))}
             onKeyDown={onKeyDown}
             role="combobox"
             aria-expanded={ready}
             aria-controls="quick-search-results"
             aria-activedescendant={hits[safeActive]?.key}
             placeholder="Search serial number, customer name, OLT…"
-            aria-label="Search serial number, customer name, OLT"
+            aria-label="Search serial number, customer name, OLT…"
             /* Batas endpoint terketat: quick-search OLT menolak
                q di atas 100 karakter (422) sedangkan daftar ONU
                menerima 200; tempelan panjang lama membuat grup
                OLT galat sementara grup ONU tetap menjawab
-               (putaran 272). */
-            maxLength={100}
-            autoComplete="off" spellCheck={false}
+               (putaran 272). Dijepit per code point di onChange
+               seperti SearchField bersama, bukan atribut
+               maxLength UTF-16 yang memotong kueri astral di
+               separuh batas; karakter kontrol dibuang supaya
+               tempelan ber-tab tidak menjadi 422
+               (putaran 285). */
+            /* autoCapitalize/autoCorrect mati dan Enter ponsel
+               berlabel Search setoken SearchField bersama:
+               cari cepat mencakup serial number, kapital dan
+               koreksi ponsel mengotori kode yang diketik
+               (putaran 348). */
+            autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" enterKeyHint="search"
             className="min-w-0 flex-1 bg-transparent text-base text-primary outline-none placeholder:text-faint focus:shadow-none"
           />
           {q && (
@@ -484,9 +507,14 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
           {/* Jumlah hasil terumumkan: hasil yang tiba async tidak
               terbaca pembaca layar tanpa daerah hidup ini. */}
           <span className="sr-only" aria-live="polite">
-            {debounced.length < 3 ? "" : noHits ? `No results for "${debounced}".` : hits.length > 0 ? `${nf.format(hits.length)} ${pluralUnit("result", hits.length)} found.` : "Searching…"}
+            {/* Pengumuman memakai total server ONU, bukan
+                baris tampil yang dibatasi 8 (putaran 314):
+                catatan terlihat "Showing X of Y" sudah jujur,
+                pengumuman pembaca layarnya yang melebihkan
+                ketepatan hitungan tampil. */}
+            {!termReady ? "" : noHits ? `No results for "${debounced}".` : hits.length > 0 ? `${nf.format(totalHits)} ${pluralUnit("result", totalHits)} found.` : "Searching…"}
           </span>
-          {debounced.length < 3 ? (
+          {!termReady ? (
             <p className="px-3 py-4 text-sm text-secondary">Type at least 3 characters to search serial number, customer name, or OLT.</p>
           ) : noHits ? (
             <p className="px-3 py-4 text-sm text-secondary">No results for “{debounced}”.</p>
@@ -497,13 +525,20 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
                 {onuSearching ? (
                   <p className="px-3 py-2 text-sm text-secondary">Searching…</p>
                 ) : onuFailed ? (
+                  /* Try Again kedua grup yang berhasil melepas baris
+                     galatnya dari dialog bersama tombol terfokusnya,
+                     jadi fokus jatuh ke body di dalam dialog cari
+                     yang masih terbuka; pulihkan lewat helper
+                     bersama ke kontrol aktif pertama dialog (isian
+                     cari), hanya bila fokus sudah di body
+                     (putaran 519). */
                   <p className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-sm text-down" role="alert">
                     {/* gap-3 setoken baris galat teks + tombol Coba lagi
                         lain (putaran 227-229): gap-2 lama menempelkan
                         tombol Coba lagi ke pesan galat pencariannya
                         (putaran 230). */}
                     ONU search failed.
-                    <Button size="sm" variant="secondary" aria-label="Try again searching ONUs" busy={onus.isFetching} onClick={() => onus.refetch()}>Try Again</Button>
+                    <Button size="sm" variant="secondary" aria-label="Try Again searching ONUs" busy={onus.isFetching} onClick={(e) => void retryRestoringFocus(() => onus.refetch(), e.currentTarget.closest('[role="dialog"]'))}>Try Again</Button>
                   </p>
                 ) : onuHits.length > 0 ? (
                   <>
@@ -527,7 +562,7 @@ function QuickSearchPalette({ open, onClose }: { open: boolean; onClose: () => v
                 ) : oltFailed ? (
                   <p className="flex flex-wrap items-center gap-x-3 gap-y-2 px-3 py-2 text-sm text-down" role="alert">
                     OLT search failed.
-                    <Button size="sm" variant="secondary" aria-label="Try again searching OLTs" busy={olts.isFetching} onClick={() => olts.refetch()}>Try Again</Button>
+                    <Button size="sm" variant="secondary" aria-label="Try Again searching OLTs" busy={olts.isFetching} onClick={(e) => void retryRestoringFocus(() => olts.refetch(), e.currentTarget.closest('[role="dialog"]'))}>Try Again</Button>
                   </p>
                 ) : oltHits.length > 0 ? (
                   <ul>{oltHits.map((h) => row(h, hits.indexOf(h)))}</ul>
@@ -568,7 +603,7 @@ function headerActiveTo(path: string): string | null {
   return null;
 }
 
-function DesktopHeader({ pending, disconnected, onSearchOpen }: { pending: number; disconnected: boolean; onSearchOpen: () => void }) {
+function DesktopHeader({ pending, disconnected }: { pending: number; disconnected: boolean }) {
   const { pathname } = useLocation();
   const activeTo = headerActiveTo(pathname);
   const headerLink = (to: string) => ({
@@ -596,12 +631,10 @@ function DesktopHeader({ pending, disconnected, onSearchOpen }: { pending: numbe
           <SettingsMenu />
           <Link to="/logs" {...headerLink("/logs")}>Logs</Link>
         </nav>
-        {/* Klaster kanan: cari + status + tema + avatar satu grup sejajar.
-            Cari tidak lagi di zone tengah flex-1: nav kiri yang lebar
-            membuatnya terlihat melayang kanan-tengah (perintah pemilik
-            2026-12-02, letak lebih pas di klaster utilitas kanan). */}
+        {/* Klaster kanan: status + tema + avatar satu grup sejajar.
+            Kotak pencarian desktop dihilangkan atas perintah
+            pengguna 2026-12-15, palette tetap lewat Ctrl+K. */}
         <div className="ml-auto flex shrink-0 items-center gap-2">
-          <QuickSearchTrigger onOpen={onSearchOpen} />
           <StatusPill disconnected={disconnected} />
           <ThemeToggle />
           <AvatarMenu />
@@ -626,11 +659,12 @@ function pageSection(path: string): string | null {
 /** Top bar mobile: tanpa hamburger sejak 2026-12-01 — navigasi mobile
  *  hanya bottom bar (drawer lama menduplikasi tab bawah + halaman Lainnya).
  *  Kiri: tombol kembali (halaman turunan) + judul; kanan: status, cari, avatar. */
-function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen }: {
+function MobileTopBar({ isTab, title, section, disconnected, searchOpen, onSearchOpen }: {
   isTab: boolean;
   title: string;
   section: string | null;
   disconnected: boolean;
+  searchOpen: boolean;
   onSearchOpen: () => void;
 }) {
   const navigate = useNavigate();
@@ -668,7 +702,7 @@ function MobileTopBar({ isTab, title, section, disconnected, onSearchOpen }: {
         <span className="block break-words text-base font-semibold leading-tight tracking-display text-primary">{title}</span>
       </span>
       <StatusPill disconnected={disconnected} compact />
-      <QuickSearchTrigger onOpen={onSearchOpen} compact />
+      <QuickSearchTrigger open={searchOpen} onOpen={onSearchOpen} />
       <AvatarMenu />
     </header>
   );
@@ -793,7 +827,7 @@ function BottomNav({ pending }: { pending: number }) {
         if (t.to === "/lainnya") {
           return (
             <button key={t.to} type="button" data-settings-trigger onClick={() => setSheetOpen(true)}
-                    aria-current={active ? "true" : undefined} aria-haspopup="dialog"
+                    aria-current={active ? "true" : undefined} aria-haspopup="dialog" aria-expanded={sheetOpen}
                     className={tabCls(active)}>
               {tabInner(t, active)}
             </button>
@@ -932,12 +966,13 @@ export function Layout() {
           <span>Job update connection lost. Job updates may be delayed until the connection recovers.</span>
         </p>
       )}
-      <DesktopHeader pending={pending} disconnected={disconnected} onSearchOpen={() => setSearchOpen(true)} />
+      <DesktopHeader pending={pending} disconnected={disconnected} />
       <MobileTopBar
         isTab={isTab}
         title={pageTitle(pathname)}
         section={pageSection(pathname)}
         disconnected={disconnected}
+        searchOpen={searchOpen}
         onSearchOpen={() => setSearchOpen(true)}
       />
       <QuickSearchPalette open={searchOpen} onClose={() => setSearchOpen(false)} />
@@ -949,7 +984,11 @@ export function Layout() {
           (queue kosong, ubah password) tidak berhenti di tengah layar
           dengan canvas mengintip di bawahnya. */}
       <div className="mx-auto flex w-full max-w-[1440px] flex-1 flex-col lg:p-2">
-        <main id="konten" className="flex-1 bg-surface p-5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:p-8 lg:rounded-sheet lg:px-8 lg:py-9 lg:pb-14">
+        {/* sm hanya px/pt, bukan sm:p-8: p-8 menimpa pb 6.5rem jadi
+            32px padahal navbar bawah 65px masih tampil sampai lg,
+            sehingga pagination Logs tertutup 33px di 768-1023px
+            (putaran 547). */}
+        <main id="konten" className="flex-1 bg-surface p-5 pb-[calc(6.5rem+env(safe-area-inset-bottom))] sm:px-8 sm:pt-8 lg:rounded-sheet lg:px-8 lg:py-9 lg:pb-14">
           <Outlet />
         </main>
       </div>

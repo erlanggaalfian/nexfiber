@@ -1,0 +1,40 @@
+show gpon remote-onu ip-host gpon-onu_1/2/5:11
+ONU WAN Interfaces
+Host ID:            1
+Host name:          ppp0
+Identify:
+IP addres:          0.0.0.0
+Mask:               0.0.0.0
+Gateway:            0.0.0.0
+Primary DNS:        0.0.0.0
+Second DNS:         0.0.0.0
+DHCP enable:        disable
+Ping response:      disable
+Traceroute response:disable
+MAC address:        0055.a1b2.c3d4
+Current IP address: 198.51.100.88
+Current mask:       255.255.255.255
+Current gateway:    198.51.100.1
+Current primary DNS:192.0.2.53
+Current second DNS: 0.0.0.0
+Domain name:
+
+Host ID:            2
+Host name:          nas0_3
+Identify:
+IP addres:          0.0.0.0
+Mask:               0.0.0.0
+Gateway:            0.0.0.0
+Primary DNS:        0.0.0.0
+Second DNS:         0.0.0.0
+DHCP enable:        enable
+Ping response:      enable
+Traceroute response:enable
+MAC address:        0055.a1b2.c3d5
+Current IP address: 192.0.2.20
+Current mask:       255.255.255.0
+Current gateway:    192.0.2.1
+Current primary DNS:192.0.2.1
+Current second DNS: 0.0.0.0
+Domain name:
+OLT#

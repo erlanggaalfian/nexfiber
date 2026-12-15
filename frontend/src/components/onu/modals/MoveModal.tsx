@@ -3,13 +3,13 @@
  *  Daftar PON diambil dari endpoint pon-ports OLT; PON asal tidak ditawarkan. */
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, type PonPort, type Splitter } from "../../../lib/api";
+import { api, apiList, type PonPort, type Splitter } from "../../../lib/api";
 import { FilterStateNote, monoMutedText, mutedText } from "../../crud";
-import { pluralUnit, ponLabel } from "../../data";
+import { NoticeBanner, pluralUnit, ponLabel, ponStateIs } from "../../data";
 import { ModalShell, Row, Select, type SupportErrProps } from "./ModalShell";
 
 export function MoveModal(
-  { oltId, currentSlot, currentPort, splitterId, supported, note, busy, error, onClose, onSubmit, icon, subtitle, supportError, onRetrySupport, supportRetryBusy }:
+  { oltId, currentSlot, currentPort, splitterId, supported, note, busy, error, onClose, onSubmit, icon, subtitle, supportError, onRetrySupport, supportRetryBusy, blockedReason }:
   SupportErrProps & {
     oltId: number;
     currentSlot: number;
@@ -29,9 +29,20 @@ export function MoveModal(
   },
 ) {
   const [target, setTarget] = useState("");
+  /* PON asal saat modal dibuka dibekukan (putaran 291):
+     baris "Current PON" mengikuti nilai hidup, jadi ONU
+     yang dipindah operator lain selagi modal terbuka
+     dinyatakan, bukan diam-diam memindah dari PON baru
+     ke tujuan pilihan lama. */
+  const [basePon] = useState(() => `${currentSlot}/${currentPort}`);
+  const ponChanged = `${currentSlot}/${currentPort}` !== basePon;
   const ponPorts = useQuery({
     queryKey: ["pon-ports", oltId],
     queryFn: () => api<PonPort[]>(`/api/olts/${oltId}/pon-ports`),
+    /* Penilaian ulang PON terpilih di bawah hanya hidup
+       bila daftarnya menyegar selagi modal terbuka
+       (putaran 291, pola banner konflik putaran 289). */
+    refetchInterval: 15_000,
   });
   const ports = (ponPorts.data ?? [])
     .filter((p) => !(p.slot === currentSlot && p.port === currentPort))
@@ -44,37 +55,59 @@ export function MoveModal(
      mengaku bebas (putaran 273). */
   const splitters = useQuery({
     queryKey: ["splitters", "all"],
-    queryFn: () => api<Splitter[]>("/api/splitters"),
+    queryFn: () => apiList<Splitter>("/api/splitters"),
     enabled: splitterId != null,
+    refetchInterval: 15_000,
   });
-  const splitter = splitterId != null ? splitters.data?.find((s) => s.id === splitterId) : undefined;
+  const splitter = splitterId != null ? splitters.data?.items.find((s) => s.id === splitterId) : undefined;
   const splitterUnknown = splitterId != null && (splitters.isPending || splitters.isError || (splitters.isSuccess && !splitter));
   const boundPonId = splitter?.pon_port_id ?? null;
   const splitterBlock = (p: (typeof ports)[number]) => boundPonId != null && p.id !== boundPonId;
   /* PON tujuan tidak bisa menerima ONU ini bila penuh,
      tidak aktif, atau terhalang ikatan splitter: ketiganya
-     ditolak backend sebelum perintah dikirim. Kapasitas di
-     bawah ONU ID lama TIDAK lagi menahan: worker move
-     memilih indeks bebas baru di PON tujuan, gerbang penuh
-     backend menghitung indeks terpakai 1..kapasitas
-     (putaran 273). */
+     ditolak backend sebelum perintah dikirim. Penuh dinilai
+     dari `used_index_count` backend (indeks terpakai
+     1..kapasitas, definisi gerbang `_pon_index_full` yang
+     sama, putaran 280), bukan `onu_count` mentah: ONU
+     berindeks di atas kapasitas atau tanpa indeks lama
+     membuat frontend menolak Move yang backend terima.
+     Kapasitas di bawah ONU ID lama TIDAK menahan: worker
+     move memilih indeks bebas baru di PON tujuan. */
   const unavailable = (p: (typeof ports)[number]) =>
-    p.onu_count >= p.capacity || p.oper_state === "down" || splitterBlock(p);
+    p.used_index_count >= p.capacity || ponStateIs(p.oper_state, "down") || splitterBlock(p);
+  /* PON terpilih dinilai ulang per render: daftar bisa
+     berubah sesudah refetch selagi modal terbuka, dan PON
+     yang menjadi penuh, tidak aktif, atau terhalang
+     splitter lama tetap bisa dikirim menjadi penolakan
+     umum sesudah klik (putaran 281). */
+  const pickedUnavailable = picked !== undefined && unavailable(picked);
+  const pickedGone = target !== "" && picked === undefined && ponPorts.isSuccess;
   return (
-    <ModalShell title="Move PON" icon={icon} subtitle={subtitle} action="Move" warn dirty={target !== ""} {...{ supported, note, busy, error, onClose, supportError, onRetrySupport, supportRetryBusy }}
-                disabled={picked === undefined || splitterUnknown}
+    <ModalShell title="Move PON" icon={icon} subtitle={subtitle} action="Move" warn dirty={target !== ""} {...{ supported, note, busy, error, onClose, supportError, onRetrySupport, supportRetryBusy, blockedReason }}
+                disabled={picked === undefined || pickedUnavailable || splitterUnknown || ponChanged}
+                /* Sebab kaki hanya yang belum tampil (putaran 591,
+                   pola drawer putaran 590): PON berubah sudah
+                   banner, PON terpilih tidak tersedia atau hilang
+                   sudah galat isian, memuat dan gagal daftar PON
+                   sudah nota isian, dan tidak ada PON tujuan atau
+                   semuanya terhalang sudah teks badan. Yang
+                   tinggal di kaki ikatan splitter yang belum
+                   terbaca (tanpa tampilan badan) dan belum memilih
+                   PON tujuan. Penahan Move tetap rantai penuh. */
                 disabledReason={splitterUnknown
                   ? splitters.isPending ? "Loading the splitter binding…"
-                    : "Failed to load the splitter binding."
-                  : picked === undefined
-                  ? ponPorts.isPending ? "Loading PON list…"
-                    : ponPorts.isError ? "Failed to load the PON list."
-                    : ports.length === 0 ? "No other PONs detected on this OLT yet."
-                    : ports.every(unavailable)
-                      ? "All other PONs are full, inactive, or blocked by the splitter binding."
-                      : "Select a destination PON first."
+                    : splitters.data?.truncated ? "The splitter list is incomplete, so the splitter binding could not be verified."
+                      : "Failed to load the splitter binding."
+                  : picked === undefined && !ponPorts.isPending && !ponPorts.isError && !pickedGone
+                    && ports.length > 0 && !ports.every(unavailable)
+                    ? "Select a destination PON first."
                   : undefined}
-                onSubmit={() => picked && onSubmit({ board: picked.slot, port: picked.port })}>
+                onSubmit={() => picked && !ponChanged && onSubmit({ board: picked.slot, port: picked.port })}>
+      {ponChanged && (
+        <NoticeBanner tone="warn" role="status" className="mb-4">
+          This ONU moved to another PON on the server while this dialog was open. The current PON below is the latest one; close and reopen this dialog to review it before moving.
+        </NoticeBanner>
+      )}
       <Row label="Current PON">
         <span className={monoMutedText}>{ponLabel(currentSlot, currentPort)}</span>
       </Row>
@@ -82,7 +115,7 @@ export function MoveModal(
           atau gagal, dalam keadaan nonaktif: teks pendek lama
           menyusutkan modal lalu melompat saat pilihan tiba
           (putaran 125). */}
-      <Row label="Destination PON">
+      <Row label="Destination PON" error={pickedUnavailable || pickedGone ? "The selected PON is no longer available. Select another PON." : undefined}>
         <>
           {/* Nota keadaan daftar dan penjelasan tidak ada PON
               tujuan terhubung ke select-nya (putaran 205). */}
@@ -94,12 +127,12 @@ export function MoveModal(
               // matikan pilihannya di sini, bukan gagal di device
               // sesudah job berjalan. Backend menolak ketiganya
               // juga sebelum perintah dikirim.
-              const full = p.onu_count >= p.capacity;
-              const down = p.oper_state === "down";
+              const full = p.used_index_count >= p.capacity;
+              const down = ponStateIs(p.oper_state, "down");
               const blocked = splitterBlock(p);
               return (
                 <option key={p.id} value={`${p.slot}/${p.port}`} disabled={full || down || blocked}>
-                  {ponLabel(p.slot, p.port)} ({p.onu_count} of {p.capacity} {pluralUnit("ONU", p.capacity)}){full ? " · full" : down ? " · inactive" : blocked ? " · splitter bound to another PON" : ""}
+                  {ponLabel(p.slot, p.port)} ({p.used_index_count} of {p.capacity} {pluralUnit("ONU", p.capacity)} indexes used){full ? " · full" : down ? " · inactive" : blocked ? " · splitter bound to another PON" : ""}
                 </option>
               );
             })}

@@ -17,7 +17,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router";
-import { ErrorState, NoticeBanner, PageTitle, PctValue, RX_BUCKETS, StaleBanner, TempValue, dashSr, dropWhen, fmt1, fmtAgo, fmtTimeDay, nf, onuDisplayName, pluralUnit, orDashSr, ponLabel, statusParts, validRxDbm, vendorLabel } from "../components/data";
+import { ErrorState, NoticeBanner, PageTitle, PctValue, RX_BUCKETS, StaleBanner, TempValue, dashSr, dropWhen, fmt1, fmtAgo, fmtTimeDay, nf, oltLabelById, oltOptionLabel, onuDisplayName, pluralUnit, orDashSr, ponLabel, statusParts, validRxDbm, vendorLabel, normalizedCounts, oltStatusIs } from "../components/data";
 import { MetaSegments, cellSub, divideList, factRow, headLink, kpiGrid4Rata, signalGrid, wrapCenterRow, monoNowrap, monoBreak, monoStrong, mutedText, mutedTextXs, sectionStack, skeletonTitleLg, strongBreak, strongInk, hoverTransition } from "../components/crud";
 import { Button, buttonClass } from "../components/ui/button";
 import { Card, cardShellShadow } from "../components/ui/Card";
@@ -40,17 +40,30 @@ const scopeSuffix = (d: Dash, sep: "?" | "&"): string => {
   if (!d.olts.some((o) => !o.is_active)) return "";
   return sep + d.olts.filter((o) => o.is_active).map((o) => `olt_id=${o.id}`).join("&");
 };
+/* Seluruh OLT nonaktif: cakupan aktif kosong tidak punya bentuk
+   olt_id di backend, jadi tautan cakupan lama runtuh menjadi
+   Configured tanpa saringan yang totalnya bertabrakan dengan
+   angka kartu 0 (putaran 282). Kartu/ubin menjadi statis. */
+const noActiveOlt = (d: Dash) => d.olts.length > 0 && !d.olts.some((o) => o.is_active);
 const hasInactiveOlt = (d: Dash) => d.olts.some((o) => !o.is_active);
 
 /* Satu hitungan total/online/los/notOnline untuk kartu KPI dan
    snapshot perubahan: dua salinan lama bisa menyimpang diam-diam
    (putaran 272). */
 function dashboardTotals(d: Dash) {
-  const onu = d.onu_by_status;
+  const onu = normalizedCounts(d.onu_by_status);
   const total = sum(onu);
   const online = onu.online ?? 0;
   return { total, online, los: onu.los ?? 0, notOnline: total - online };
 }
+
+/* ONU online tanpa bacaan Rx (putaran 290): bucket signal
+   "los" menghitung semua ONU tanpa bacaan (belum terukur +
+   tidak online), jadi selisihnya terhadap tidak-online
+   adalah ONU online yang sinyalnya belum terverifikasi.
+   Negatif (agregat sesaat tidak konsisten) dijepit nol. */
+const onlineNoReading = (d: Dash) =>
+  Math.max(0, (normalizedCounts(d.onu_by_signal).los ?? 0) - dashboardTotals(d).notOnline);
 
 /** Angka hitung naik 650ms dari nilai tampil sebelumnya (0 saat pertama
  *  tampil) ke nilai baru, ease-out kubik seperti countUp prototipe.
@@ -114,7 +127,14 @@ function LosBanner({ los, scope }: { los: number; scope: string }) {
         <span className="font-mono-num">{nf.format(los)}</span> active LOS
       </p>
       <p className={mutedText}>Fiber cable break detected, check the related customer's fiber path.</p>
-      <Link to={`/configured?status=los${scope}`} className={`${buttonClass("secondary", "sm")} ml-auto max-sm:ml-0 max-sm:w-full`}>
+      {/* Nama aksesibel menyebut jumlahnya seperti tautan View all
+          berkualifikasi di halaman ini: "View LOS" polos tidak
+          menyebut berapa ONU yang dibuka daftarnya (putaran 333).
+          Diawali frasa terlihatnya utuh "View LOS" (putaran 355):
+          bentuk "View <jumlah> LOS ..." lama memecah frasa itu
+          sehingga perintah suara menyebut teks yang tidak ada
+          di nama aksesibelnya. */}
+      <Link to={`/configured?status=los${scope}`} aria-label={`View LOS: ${nf.format(los)} LOS ${pluralUnit("ONU", los)} in Configured`} className={`${buttonClass("secondary", "sm")} ml-auto max-sm:ml-0 max-sm:w-full`}>
         View LOS
       </Link>
     </NoticeBanner>
@@ -125,9 +145,10 @@ function LosBanner({ los, scope }: { los: number; scope: string }) {
  *  Angka memakai CountUp; tint latar 2 detik saat auto-refresh mengubah
  *  angka diteruskan lewat prop `changed` seperti sebelumnya. */
 function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
-  const onu = d.onu_by_status;
+  const onu = normalizedCounts(d.onu_by_status);
   const { total, online, los, notOnline } = dashboardTotals(d);
   const scope = scopeSuffix(d, "&");
+  const linkScope = noActiveOlt(d) ? undefined : scope;
   // "Tidak online" = total - online, termasuk unknown. Link-nya memakai
   // SEMUA status itu (filter status backend menerima list) supaya daftar
   // yang terbuka sama persis dengan angka kartu.
@@ -164,7 +185,7 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
   /* Terhubung hanya OLT aktif berstatus online: status OLT
      nonaktif membeku dan tidak membuktikan sambungan kini
      (putaran 272). */
-  const oltOnline = d.olts.filter((o) => o.is_active && o.status === "online").length;
+  const oltOnline = d.olts.filter((o) => o.is_active && oltStatusIs(o.status, "online")).length;
   return (
     <div className={`stagger ${kpiGrid4Rata} tracking-display`}>
       {/* Label jamak seperti KPI Total ONUs Detail OLT: bentuk
@@ -180,21 +201,37 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
              angka kartu hanya armada aktif (putaran 272). */
           ...(hasInactiveOlt(d) ? [<span className="whitespace-nowrap">active OLTs only</span>] : []),
         ]} />}
-        icon={<Users size={20} />} tint="fiber" to={`/configured${scopeSuffix(d, "?")}`} changed={changed.has("total")} />
+        icon={<Users size={20} />} tint="fiber" to={linkScope === undefined ? undefined : `/configured${scopeSuffix(d, "?")}`} linkHint="View all ONUs in Configured" changed={changed.has("total")} />
+      {/* Kualifikasi cakupan melekat pada kartu Online/LOS
+          sendiri (putaran 314): segmen "active OLTs only" lama
+          hanya di kartu Total, jadi "no LOS"/"no ONUs yet"
+          terbaca armada penuh padahal angka hanya armada
+          aktif. */}
       <KpiCard label="Online" value={<CountUp value={online} />}
-        context={total > 0
-          ? <><span className="font-semibold whitespace-nowrap text-ink"><PctValue value={onlinePct} decimals={1} /></span> of total</>
-          : "no ONUs yet"}
-        icon={<Globe size={20} />} tint="up" to={`/configured?status=online${scope}`} changed={changed.has("online")} />
+        context={<MetaSegments segments={[
+          ...(total > 0
+            ? [<span className="whitespace-nowrap"><span className={strongInk}><PctValue value={onlinePct} decimals={1} /></span> of total</span>]
+            : [<span className="whitespace-nowrap">no ONUs yet</span>]),
+          ...(hasInactiveOlt(d) ? [<span className="whitespace-nowrap">active OLTs only</span>] : []),
+        ]} />}
+        icon={<Globe size={20} />} tint="up" to={linkScope === undefined ? undefined : `/configured?status=online${scope}`} linkHint="View online ONUs in Configured" changed={changed.has("online")} />
       <KpiCard label="LOS"
         value={<span className={los > 0 ? "text-down" : undefined}><CountUp value={los} /></span>}
-        context={los > 0 ? "fiber cable broken" : "no LOS"}
-        icon={<LinkBreak size={20} />} tint="down" to={`/configured?status=los${scope}`} changed={changed.has("los")} />
+        context={<MetaSegments segments={[
+          <span className="whitespace-nowrap">{los > 0 ? "fiber cable broken" : "no LOS"}</span>,
+          ...(hasInactiveOlt(d) ? [<span className="whitespace-nowrap">active OLTs only</span>] : []),
+        ]} />}
+        icon={<LinkBreak size={20} />} tint="down" to={linkScope === undefined ? undefined : `/configured?status=los${scope}`} linkHint="View LOS ONUs in Configured" changed={changed.has("los")} />
       <KpiCard label="Not online" value={<CountUp value={notOnline} />}
         /* Armada kosong: notOnline 0 bukan bukti semua ONU online,
            konteksnya sama dengan kartu Online di sebelahnya
            (putaran 264). */
-        context={total === 0 ? "no ONUs yet" : notOnline === 0 ? "all ONUs online" : (
+        context={total === 0 || notOnline === 0 ? (
+          <MetaSegments segments={[
+            <span className="whitespace-nowrap">{total === 0 ? "no ONUs yet" : "all ONUs online"}</span>,
+            ...(hasInactiveOlt(d) ? [<span className="whitespace-nowrap">active OLTs only</span>] : []),
+          ]} />
+        ) : (
           /* Pemisah hanya di antara segmen satu baris, tidak pernah
              membuka baris; frasa segmen dijaga utuh (nowrap). */
           <span className="flex flex-col gap-0.5">
@@ -213,9 +250,10 @@ function KpiGrid({ d, changed }: { d: Dash; changed: ReadonlySet<string> }) {
                 <span key={s.label} className="whitespace-nowrap"><span className="font-mono-num">{nf.format(s.n)}</span> {s.label}</span>
               ))} />
             ))}
+            {hasInactiveOlt(d) && <MetaSegments segments={[<span className="whitespace-nowrap">active OLTs only</span>]} />}
           </span>
         )}
-        icon={<Plug size={20} />} tint="idle" to={`/configured?${notOnlineQuery}${scope}`} changed={changed.has("notOnline")} />
+        icon={<Plug size={20} />} tint="idle" to={linkScope === undefined ? undefined : `/configured?${notOnlineQuery}${scope}`} linkHint="View not-online ONUs in Configured" changed={changed.has("notOnline")} />
     </div>
   );
 }
@@ -234,6 +272,10 @@ type AttnItem = {
   chip: ReactNode;
   to: string;
   action: string;
+  /* Kualifikasi nama aksesibel tautan judul bila judulnya saja
+     tidak membedakan baris (ONU senama): serial + OLT PON
+     seperti segmen terlihat barisnya (putaran 329). */
+  ariaLabel?: string;
 };
 
 const ATTN_KIND: Record<string, { icon: Icon; tint: KpiTint; label: string }> = {
@@ -245,7 +287,7 @@ const ATTN_KIND: Record<string, { icon: Icon; tint: KpiTint; label: string }> = 
 };
 
 function buildAttention(d: Dash): AttnItem[] {
-  const onu = d.onu_by_status;
+  const onu = normalizedCounts(d.onu_by_status);
   const unknown = onu.unknown ?? 0;
   const items: AttnItem[] = [];
   // "sejak HH.MM" untuk baris putus: bertanggal bila bukan hari ini,
@@ -256,23 +298,31 @@ function buildAttention(d: Dash): AttnItem[] {
     return ` since ${dropWhen(iso)}`;
   };
   for (const a of d.attention ?? []) {
+    /* Jenis, status, dan admin_state dinilai hasil trim tanpa
+       peka huruf (putaran 665): nilai warisan bertepi spasi atau
+       berhuruf besar tidak lagi jatuh ke Unknown, kehilangan
+       segmen sejak putus, atau terbaca aktif padahal nonaktif. */
+    const kind = a.kind.trim().toLowerCase();
     // Jenis tak dikenal tidak dikarang menjadi Down: label jujurnya
     // Belum diketahui dengan ikon tanya dan tint netral.
-    const meta = ATTN_KIND[a.kind] ?? { icon: Question, tint: "idle" as KpiTint, label: "Unknown" };
+    const meta = ATTN_KIND[kind] ?? { icon: Question, tint: "idle" as KpiTint, label: "Unknown" };
     const rxVal = a.rx_power_dbm === null ? null : Number(a.rx_power_dbm);
-    const down = a.kind === "los" || a.kind === "powerdown" || a.kind === "down";
+    const down = kind === "los" || kind === "powerdown" || kind === "down";
     // Jenis powerdown menggabungkan dying_gasp dan power_off di backend;
     // label baris mengikuti status ONU-nya supaya sama dengan pill di
     // Detail ONU (Dying Gasp untuk dying_gasp, PowerDown untuk power_off).
-    const kindLabel = a.kind === "powerdown" && a.status === "dying_gasp" ? "Dying Gasp" : meta.label;
+    const kindLabel = kind === "powerdown" && a.status.trim().toLowerCase() === "dying_gasp" ? "Dying Gasp" : meta.label;
     // ONU nonaktif admin terbaca Nonaktif seperti di daftar ONU lain;
     // jenis masalah device-nya tetap disebut dalam kurung.
-    const disabled = a.admin_state === "disabled";
+    const disabled = (a.admin_state ?? "").trim().toLowerCase() === "disabled";
     const label = disabled ? `Inactive (${kindLabel})` : kindLabel;
     items.push({
       key: `onu-${a.onu_id}`, icon: meta.icon, tint: disabled ? "idle" : meta.tint,
       // Payload perhatian hanya membawa customer_name (tanpa nama
       // device): judul jatuh ke serial number lewat helper bersama.
+      // Label OLT dinilai dari olt_id payload (backend putaran 321)
+      // lewat helper yang sama dengan baris aktivitas: nama polos
+      // lama tidak membedakan OLT senama antar-tenant.
       title: onuDisplayName(a),
       // Segmen meta bersama: label PON dan frasa Rx/sejak utuh
       // sebaris, pemisah tidak menggantung di ujung baris kartu
@@ -280,7 +330,7 @@ function buildAttention(d: Dash): AttnItem[] {
       why: (
         <MetaSegments segments={[
           label,
-          <>{a.olt_name} <span className="whitespace-nowrap">PON <span className={monoNowrap}>{ponLabel(a.slot, a.port)}</span></span></>,
+          <>{oltLabelById(d.olts, a.olt_id, a.olt_name)} <span className="whitespace-nowrap">PON <span className={monoNowrap}>{ponLabel(a.slot, a.port)}</span></span></>,
           ...(validRxDbm(rxVal) ? [<span className="whitespace-nowrap">Rx <span className="font-mono-num">{fmt1(rxVal)}</span> dBm</span>] : []),
           /* Cap waktu mono seperti segmen PON dan Rx di baris
              yang sama: frasa sejak sans penuh lama membuat
@@ -289,24 +339,34 @@ function buildAttention(d: Dash): AttnItem[] {
           ...(down && since(a.last_down_at) ? [<span className="whitespace-nowrap">since <span className="font-mono-num">{dropWhen(a.last_down_at as string)}</span></span>] : []),
         ]} />
       ),
-      chip: <span className={monoNowrap}>{a.serial_number}</span>, to: `/onu/${a.onu_id}`, action: "Detail",
+      chip: <span className={monoBreak} title={a.serial_number}>{a.serial_number}</span>, to: `/onu/${a.onu_id}`, action: "Detail",
+      ariaLabel: `${onuDisplayName(a)}: ONU details (${a.serial_number}, ${oltLabelById(d.olts, a.olt_id, a.olt_name)} PON ${ponLabel(a.slot, a.port)})`,
     });
   }
   /* OLT nonaktif masuk perhatian tanpa memandang statusnya:
      status online-nya membeku sejak penonaktifan, jadi saringan
      status lama tidak pernah memunculkan baris nonaktifnya
      (putaran 272). */
-  for (const o of d.olts.filter((x) => x.status !== "online" || !x.is_active)) {
+  for (const o of d.olts.filter((x) => !oltStatusIs(x.status, "online") || !x.is_active)) {
     /* OLT nonaktif tidak gagal sinkron: sinkronnya memang dimatikan
        operator, jadi sebab dan kapsulnya menyebut nonaktif, bukan
        kegagalan (putaran 266). */
     items.push({
-      key: `olt-${o.id}`, icon: Broadcast, tint: o.is_active ? "down" : "idle", title: o.name,
+      /* Judul berhost bila senama seperti Daftar OLT di halaman
+         yang sama (putaran 318): dua OLT senama yang gagal
+         tampil sebagai dua baris perhatian berjudul sama persis
+         dan hanya tautannya yang membedakan. */
+      key: `olt-${o.id}`, icon: Broadcast, tint: o.is_active ? "down" : "idle", title: oltOptionLabel(d.olts, o),
       why: o.is_active
         ? "OLT failed to sync, the ONU data below it may be outdated."
         : "OLT is inactive, so its ONU data is not being synced.",
-      chip: !o.is_active ? "Inactive" : o.status === "unreachable" ? "Unreachable" : "Offline",
+      chip: !o.is_active ? "Inactive" : oltStatusIs(o.status, "unreachable") ? "Unreachable" : "Offline",
       to: `/olt/${o.id}`, action: "Detail",
+      /* Nama tautan judul menyebut tujuannya seperti baris Daftar
+         OLT di halaman ini dan daftar OLT (putaran 349, 351):
+         cadangan "Detail <label>" lama satu-satunya baris
+         perhatian tanpa tujuan di nama aksesibelnya. */
+      ariaLabel: `${oltOptionLabel(d.olts, o)}: OLT details`,
     });
   }
   if (unknown > 0) {
@@ -314,6 +374,11 @@ function buildAttention(d: Dash): AttnItem[] {
       key: "unknown", icon: Question, tint: "idle", title: "Unknown",
       why: "Status not read yet, usually because its OLT is not connected.",
       chip: <><span className="font-mono-num">{nf.format(unknown)}</span> {pluralUnit("ONU", unknown)}</>, to: `/configured?status=unknown${scopeSuffix(d, "&")}`, action: "View",
+      /* Hitungan kapsul ikut nama aksesibel tautan judul seperti
+         tautan View LOS banner di halaman ini: "View Unknown"
+         polos tidak menyebut berapa ONU yang dibuka daftarnya
+         (putaran 347, pola putaran 333). */
+      ariaLabel: `Unknown: view ${nf.format(unknown)} unknown-status ${pluralUnit("ONU", unknown)} in Configured`,
     });
   }
   if (d.unconfigured > 0) {
@@ -321,6 +386,7 @@ function buildAttention(d: Dash): AttnItem[] {
       key: "unconfigured", icon: MagnifyingGlass, tint: "warn", title: "Unconfigured",
       why: "Newly detected ONUs waiting for authorization.",
       chip: <><span className="font-mono-num">{nf.format(d.unconfigured)}</span> {pluralUnit("ONU", d.unconfigured)}</>, to: "/unconfigured", action: "Authorize",
+      ariaLabel: `Unconfigured: authorize ${nf.format(d.unconfigured)} unconfigured ${pluralUnit("ONU", d.unconfigured)}`,
     });
   }
   return items;
@@ -345,7 +411,10 @@ function AttentionCard({ d }: { d: Dash }) {
   // Rincian total per jenis dari backend: tanpa rincian, angka total
   // (tidak online + signal lemah/kritis) bertabrakan dengan KPI Tidak
   // Online di halaman yang sama dan terbaca sebagai angka yang salah.
-  const byKind = d.attention_by_kind ?? {};
+  /* Kunci rincian per jenis dinilai hasil trim tanpa peka huruf
+     dan varian kunci yang sama dijumlahkan (putaran 665), sama
+     seperti jenis baris perhatian di atas. */
+  const byKind = normalizedCounts(d.attention_by_kind);
   const downCount = (byKind.los ?? 0) + (byKind.down ?? 0) + (byKind.powerdown ?? 0);
   const signalCount = (byKind.weak ?? 0) + (byKind.critical ?? 0);
   /* Rincian sebagai node: angka mono, kata sans seperti
@@ -362,8 +431,21 @@ function AttentionCard({ d }: { d: Dash }) {
           atas pesan "semua dalam keadaan baik" adalah alarm
           tanpa alarm (putaran 124). */}
       <SectionHead icon={items.length ? <Warning size={16} /> : <CheckCircle size={16} />} tint={items.length ? "down" : "up"} title="Needs attention"
+        /* justify-between di mobile: cakupan rata kiri di baris
+           penuhnya dan View all terdorong ke tepi kanan, sejajar
+           tepi kanan Manage OLTs dan View all Recent Activity di
+           halaman yang sama; tanpa itu View all menempel sesudah
+           teks cakupan di tengah kartu (tangkapan putaran 474:
+           tepi kanan 179px berbanding 353px dua tautan kepala
+           lain). Desktop tidak berubah: klaster tetap gap-3. */
+        rightClassName="max-sm:basis-full max-sm:ml-0 max-sm:justify-between"
         right={<>
-          <span className={`${mutedText} max-sm:hidden`}>{hasInactiveOlt(d) ? "from active OLTs" : "from all OLTs"}</span>
+          {/* Kualifikasi cakupan tampil juga di mobile sebagai
+              baris penuh rata kiri seperti meta Rx Signal
+              Distribution: disembunyikan di mobile lama
+              membuat daftar perhatian terbaca armada penuh
+              (putaran 314). */}
+          <span className={mutedText}>{hasInactiveOlt(d) ? "from active OLTs" : "from all OLTs"}</span>
           {/* Tautan kepala bagian satu pola dengan tautan kepala
               Daftar ONU Detail OLT: transisi warna token gerak,
               target 44px di wilayah sentuh dan 40px desktop
@@ -374,7 +456,7 @@ function AttentionCard({ d }: { d: Dash }) {
           {/* Umpan tekan scale 0.98 setoken Button quiet: tautan teks
               kustom ini hanya bergaris bawah saat hover, tekannya
               tanpa umpan bentuk (putaran 196). */}
-          <Link to="/configured" aria-label="View all ONUs in Configured" className={headLink}>View all</Link>
+          {!noActiveOlt(d) && <Link to={`/configured${scopeSuffix(d, "?")}`} aria-label="View all ONUs in Configured" className={headLink}>View all</Link>}
         </>} />
       {items.length === 0 ? (
         /* Armada kosong bukan bukti semua ONU sehat: pesannya
@@ -383,6 +465,14 @@ function AttentionCard({ d }: { d: Dash }) {
         dashboardTotals(d).total === 0 ? (
           <EmptyState icon={<CheckCircle size={22} aria-hidden />} message="No ONUs yet. Newly detected ONUs will appear in Unconfigured."
                       action={<Link to="/unconfigured" className={buttonClass("primary", "md")}>View Unconfigured</Link>} />
+        ) : onlineNoReading(d) > 0 ? (
+          /* ONU online tanpa bacaan Rx tidak masuk jenis perhatian
+             backend (LOS/kritis/lemah/powerdown/down), jadi daftar
+             perhatian kosong bukan bukti semua ONU sehat selagi
+             ada ONU online yang sinyalnya belum terukur: pesannya
+             menyebut jumlah itu alih-alih mengaku semuanya baik
+             (putaran 290). */
+          <EmptyState icon={<CheckCircle size={22} aria-hidden />} message={`Nothing needs attention. ${nf.format(onlineNoReading(d))} online ${pluralUnit("ONU", onlineNoReading(d))} ${onlineNoReading(d) === 1 ? "has" : "have"} no Rx reading yet, so ${onlineNoReading(d) === 1 ? "its" : "their"} signal is unverified.`} />
         ) : (
           <EmptyState icon={<CheckCircle size={22} aria-hidden />} message="Nothing needs attention. All ONUs are in good condition." />
         )
@@ -427,7 +517,7 @@ function AttentionCard({ d }: { d: Dash }) {
                   {/* Umpan tekan permukaan 0.99 dari tepi kiri: tautan judul
                       selebar blok ini menyusut ke tengah bila origin
                       bawaan, teksnya melompat mendatar (putaran 196). */}
-                  <Link to={x.to} aria-label={`${x.action} ${x.title}`} className={`-my-3 block origin-left py-3 ${strongBreak} text-ink ${hoverTransition} hover:text-brand-text hover:underline motion-reduce:transition-none active:scale-[0.99] lg:-my-2.5 lg:py-2.5`}>{x.title}</Link>
+                  <Link to={x.to} aria-label={x.ariaLabel ?? `${x.action} ${x.title}`} className={`-my-3 block origin-left py-3 ${strongBreak} text-ink ${hoverTransition} hover:text-brand-text hover:underline motion-reduce:transition-none active:scale-[0.99] lg:-my-2.5 lg:py-2.5`}>{x.title}</Link>
                   <span className="mt-0.5 block text-sm break-words text-muted">{x.why}</span>
                 </span>
                 {/* Di mobile kapsul + tombol turun ke baris kedua sejajar
@@ -435,7 +525,7 @@ function AttentionCard({ d }: { d: Dash }) {
                     Kapsul baris ONU adalah nomor serinya: awalan sr-only
                     menyebutkannya, angka polos tanpa konteks tidak
                     memberi tahu pembaca layar itu nomor apa. */}
-                <TonePill tone={ATTN_TONE[x.tint]} dot={false} className="max-sm:ml-[46px]">
+                <TonePill tone={ATTN_TONE[x.tint]} dot={false} wrap={x.key.startsWith("onu-")} className="max-sm:ml-[46px]">
                   {x.key.startsWith("onu-") && <span className="sr-only">Serial Number </span>}{x.chip}
                 </TonePill>
                 {/* Di mobile tombol menempel tepi kanan baris keduanya
@@ -462,7 +552,7 @@ function AttentionCard({ d }: { d: Dash }) {
 }
 
 /** Distribusi signal Rx (prototipe): bar bertumpuk dengan penanda ambang
- *  -25 dan -28 dBm (batas warna bar) pada posisi kumulatif bucket, lalu statistik per
+ *  -25 dan -28 (batas warna bar) pada posisi kumulatif bucket, lalu statistik per
  *  bucket (angka CountUp, label Indonesia, rentang dBm). Warna bar dari
  *  RX_BUCKETS bersama supaya label dan warna tidak pernah menyimpang.
  *  Sorot silang dipertahankan: hover atau fokus satu bucket me-ring
@@ -491,17 +581,17 @@ function SignalCard({ d, changed, hovered, onHover }: {
   hovered: string | null;
   onHover: (key: string | null) => void;
 }) {
-  const sig = d.onu_by_signal;
+  const sig = normalizedCounts(d.onu_by_signal);
   const buckets = SIGNAL_ORDER.map((b) => ({
     ...b,
     value: sig[b.key] ?? 0,
-    to: `/configured?signal=${b.key}${scopeSuffix(d, "&")}`,
+    to: noActiveOlt(d) ? undefined : `/configured?signal=${b.key}${scopeSuffix(d, "&")}`,
     changedKey: b.key === "los" ? "sigLos" : b.key,
   }));
   // Total ONU terklasifikasi (termasuk LOS tanpa bacaan): penyebut bar.
   // Disebut "terukur" hanya yang punya bacaan Rx, jadi teksnya "ONU" saja.
   const measured = buckets.reduce((a, b) => a + b.value, 0);
-  const unknown = d.onu_by_status.unknown ?? 0;
+  const unknown = normalizedCounts(d.onu_by_status).unknown ?? 0;
   const hoverProps = (key: string) => ({
     onMouseEnter: () => onHover(key),
     onMouseLeave: () => onHover(null),
@@ -529,27 +619,33 @@ function SignalCard({ d, changed, hovered, onHover }: {
   }).filter((b) => b.value > 0);
   // Penanda batas hanya bermakna bila ada data di kedua sisinya.
   // Dua tahap: penanda batas warna (-25, -28) wajib dan hanya gugur
-  // bila menempel penanda wajib sebelumnya (<7%); penanda opsional
-  // (-27) tampil hanya bila berjarak minimal 9% dari penanda wajib,
+  // bila menempel penanda wajib sebelumnya (<11%); penanda opsional
+  // (-27) tampil hanya bila berjarak minimal 11% dari penanda wajib,
   // supaya label tidak bertabrakan di bar sempit tetapi batas -27
-  // tetap terlabel saat Lemah membesar.
+  // tetap terlabel saat Lemah membesar. Ambang 11% dari lebar label
+  // mono 11px: dua label "-25"/"-28" sekitar 20px butuh jarak pusat
+  // 20px, dan label rata kiri di bawah 10% memanjang penuh ke kanan
+  // sehingga kebutuhan terburuknya sekitar 33px atau 10,6% lebar isi
+  // kartu mobile 310px; ambang lama 7/9% meloloskan pasangan yang
+  // masih tumpang tindih (putaran 327). Label "-28" tanpa satuan
+  // seperti ubin bucket di bawahnya.
   const boundaries = segments.filter((b) => b.tick && b.right > 0 && b.right < 100);
   let lastTickPct = -100;
   const mandatory = boundaries.filter((b) => !b.tickOptional).flatMap((b) => {
-    if (b.right - lastTickPct < 7) return [];
+    if (b.right - lastTickPct < 11) return [];
     lastTickPct = b.right;
     return [{ key: b.key, label: b.tick as string, pct: b.right }];
   });
   const optional = boundaries.filter((b) => b.tickOptional
-    && mandatory.every((m) => Math.abs(m.pct - b.right) >= 9))
+    && mandatory.every((m) => Math.abs(m.pct - b.right) >= 11))
     .map((b) => ({ key: b.key, label: b.tick as string, pct: b.right }));
   const ticks = [...mandatory, ...optional].sort((a, b) => a.pct - b.pct);
   // Label penanda rata tengah pada tepinya; di dekat ujung bar label
   // diratakan ke dalam supaya tidak meluber, garis penandanya tetap
-  // persis di tepi segmen. Ambang 10/90: label terpanjang "-28 dBm"
-  // selebar sekitar 46px, setengahnya 7,5 persen lebar kartu mobile
-  // 308px, jadi label rata tengah di atas 90 persen sudah mepet tepi
-  // (probe clipped putaran 46).
+  // persis di tepi segmen. Ambang 10/90: label terpanjang "-28"
+  // selebar sekitar 20px, setengahnya 3,2 persen lebar kartu mobile
+  // 310px; ambang 10/90 lama dipertahankan supaya label tidak
+  // pernah mepet tepi (probe clipped putaran 46).
   const tickAlign = (pct: number) => pct < 10 ? "translate-x-0" : pct > 90 ? "-translate-x-full" : "-translate-x-1/2";
   return (
     <Card>
@@ -561,7 +657,10 @@ function SignalCard({ d, changed, hovered, onHover }: {
         right={<span className={mutedText}>
           <MetaSegments segments={[
             <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(measured)}</span> {pluralUnit("ONU", measured)}</span>,
-            ...(unknown > 0 ? [<span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(unknown)}</span> status unknown</span>] : []),
+            /* Unknown sudah termasuk total terukur (bucket No
+               reading): segmen dinyatakan sebagai bagian total,
+               bukan tambahan di luarnya (putaran 300). */
+            ...(unknown > 0 ? [<span className="whitespace-nowrap">including <span className="font-mono-num">{nf.format(unknown)}</span> status unknown</span>] : []),
             /* Nol terukur dinyatakan, bukan bar kosong tanpa
                sebab; cakupan aktif dinyatakan bila ada OLT
                nonaktif (putaran 272). */
@@ -604,8 +703,37 @@ function SignalCard({ d, changed, hovered, onHover }: {
           ubin dan grid Aktivitas terbaru di bawahnya terasa lebih
           rapat dari ritme kartu Dashboard lain (putaran 108). */}
       <div className={signalGrid}>
-        {buckets.map((b) => (
-          <Link key={b.key} to={b.to} aria-label={`Signal ${b.label} (${b.range}): ${nf.format(b.value)} ${pluralUnit("ONU", b.value)}`}
+        {buckets.map((b) => {
+          /* Ubin statis tanpa umpan hover/tekan: permukaan
+             yang tidak bisa diklik lama berubah garis saat
+             hover dan menyusut saat ditekan seolah tautan
+             (putaran 314, cermin cabang statis KpiCard). */
+          const tileBase = `block rounded-lg border bg-sunken p-5 ${b.key === "los" ? "col-span-2 lg:col-span-1" : ""} ${changed.has(b.changedKey) ? "border-brand" : "border-line/60"} ${dim(b.key, false)}`;
+          const tileClass = `${tileBase} ${hoverTransition} motion-reduce:transition-none hover:border-line-strong focus-visible:border-line-strong active:bg-subtle active:scale-[0.99]`;
+          const tileBody = (<>
+            <span className="block font-mono-num text-xl leading-none font-bold tracking-display">
+              <CountUp value={b.value} />
+            </span>
+            <span className={`mt-1.5 flex items-center gap-1.5 text-sm font-semibold ${b.text}`}>
+              <span aria-hidden className={`size-2 shrink-0 rounded-full ${b.color}`} />
+              {b.label}
+            </span>
+            <span className={cellSub}>{rangeNodes(b.range)}</span>
+          </>);
+          /* Tanpa OLT aktif ubin statis: tautan cakupan kosong
+             lama membuka Configured tanpa saringan (putaran 282). */
+          return b.to === undefined ? (
+            <div key={b.key} className={tileBase}>{tileBody}</div>
+          ) : (
+          /* Tanpa aria-label: nama tautan dari isi ubinnya
+             (hitungan, label, rentang terlihat berurutan) plus
+             petunjuk sr-only tujuannya, pola KpiCard dan baris
+             Daftar OLT di halaman ini. aria-label lama
+             "View signal ..." mengacak urutan teks terlihat
+             sehingga perintah suara menyebut hitungan atau
+             label yang tidak membuka nama aksesibelnya
+             (putaran 359). */
+          <Link key={b.key} to={b.to}
             {...hoverProps(b.key)}
             /* Satu bahasa ubin klik dengan Aktivitas terbaru di
                halaman yang sama (border + bg-sunken + radius lg):
@@ -624,24 +752,12 @@ function SignalCard({ d, changed, hovered, onHover }: {
                ubin ini dan ubin Aktivitas di bawahnya satu-satunya
                permukaan klikabel Dashboard tanpa umpan tekan
                bentuk (putaran 194). */
-            className={`block rounded-lg border bg-sunken p-5 ${hoverTransition} motion-reduce:transition-none hover:border-line-strong focus-visible:border-line-strong active:bg-subtle active:scale-[0.99] ${b.key === "los" ? "col-span-2 lg:col-span-1" : ""} ${changed.has(b.changedKey) ? "border-brand" : "border-line/60"} ${dim(b.key, false)}`}>
-            <span className="block font-mono-num text-xl leading-none font-bold tracking-display">
-              <CountUp value={b.value} />
-            </span>
-            {/* Titik warna segmen di samping label: legenda terbaca sebagai
-                peta bar di atasnya, bukan hanya teks berwarna. */}
-            <span className={`mt-1.5 flex items-center gap-1.5 text-sm font-semibold ${b.text}`}>
-              <span aria-hidden className={`size-2 shrink-0 rounded-full ${b.color}`} />
-              {b.label}
-            </span>
-            {/* mt-0.5: rentang adalah subbaris labelnya, celah 2px
-                setoken tumpukan mikro Dashboard lain (why Perlu
-                perhatian mt-0.5, tumpukan Aktivitas gap-0.5);
-                rata 0px lama satu-satunya subbaris tanpa celah
-                di halaman ini (putaran 176). */}
-            <span className={cellSub}>{rangeNodes(b.range)}</span>
+            className={tileClass}>
+            {tileBody}
+            <span className="sr-only">View signal {b.label} in Configured</span>
           </Link>
-        ))}
+          );
+        })}
       </div>
     </Card>
   );
@@ -686,8 +802,8 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
   const sorted = [...olts].sort((a, b) => {
     /* Kelompok tidak diketahui mencakup OLT nonaktif: status
        online-nya membeku, bukan sambungan kini (putaran 272). */
-    const aOff = a.is_active && a.status === "online" ? 1 : 0;
-    const bOff = b.is_active && b.status === "online" ? 1 : 0;
+    const aOff = a.is_active && oltStatusIs(a.status, "online") ? 1 : 0;
+    const bOff = b.is_active && oltStatusIs(b.status, "online") ? 1 : 0;
     if (aOff !== bOff) return aOff - bOff;
     const ra = a.onu_count > 0 ? a.onu_online / a.onu_count : 1;
     const rb = b.onu_count > 0 ? b.onu_online / b.onu_count : 1;
@@ -704,7 +820,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
         <EmptyState icon={<Broadcast size={22} aria-hidden />} message="No OLTs registered yet."
                     action={isManager ? <Link to="/settings/olts" className={buttonClass("primary", "md")}>Add OLT</Link> : undefined} />
       ) : (
-        <div className={divideList}>
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
           {sorted.map((o) => {
             /* OLT tidak terhubung: hitungan online di basis data
                adalah bacaan terakhir sebelum putus, bukan keadaan
@@ -717,7 +833,7 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                kesehatannya bacaan terakhir sebelum penonaktifan,
                jadi diperlakukan tidak diketahui seperti OLT
                putus (putaran 272). */
-            const known = o.is_active && o.status === "online";
+            const known = o.is_active && oltStatusIs(o.status, "online");
             const pct = known && o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0;
             const fill = known ? "bg-signal-good" : "bg-signal-los";
             // Tanpa aria-label: nama tautan dari isi baris (nama,
@@ -728,21 +844,38 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                  tetap melebar 8px ke kedua sisi seperti baris
                  Perlu perhatian yang tanpa bantalan samping. */
               <Link key={o.id} to={`/olt/${o.id}`}
-                className={`-mx-2 block rounded-lg px-2 py-4 ${hoverTransition} hover:bg-sunken focus-visible:bg-sunken active:bg-subtle active:scale-[0.99] motion-reduce:transition-none`}>
+                className={`block rounded-xl border border-line/60 bg-sunken/40 p-4 ${hoverTransition} hover:bg-sunken focus-visible:bg-sunken active:bg-subtle active:scale-[0.99] motion-reduce:transition-none`}>
                 {/* Nama dan model membungkus penuh: baris ini tautan
                     sentuh di mobile, truncate + title tidak bisa
                     dipulihkan tanpa hover. */}
-                <span className="flex items-center gap-2.5">
-                  <span className={`min-w-0 break-words ${strongInk}`}>{o.name}</span>
-                  {/* Model kode mono seperti segmen model kartu OLT
-                      Management: sans di baris ini membuat C320/C300
-                      terbaca kata, padahal ia kode model device
-                      (putaran 148). */}
-                  {/* Model kosong tampil strip bersalinan sr-only, bukan
-                      ruang kosong sesudah vendor yang terbaca vendor
-                      tanpa model (putaran 214). */}
-                  <span className={`min-w-0 break-words ${mutedText}`}>{vendorLabel(o.vendor)} <span className="font-mono-num">{orDashSr(o.model, "model not read yet")}</span></span>
-                  <span className="ml-auto flex shrink-0 items-center gap-2">
+                {/* Nama dan model bertumpuk dalam satu blok teks:
+                    sebaris bertiga dengan kapsul status, nama
+                    berhost senama dan model sama-sama menyusut
+                    dan membungkus dua baris berdampingan seperti
+                    dua kolom sempit di kartu sepertiga desktop
+                    dan mobile, kapsul melayang di tengah blok
+                    teks (putaran 327). Pola pasangan identitas
+                    Configured: nama blok, model blok di bawahnya,
+                    kapsul tetap kanan sejajar baris nama. */}
+                <span className="flex items-start gap-2.5">
+                  <span className="min-w-0 flex-1">
+                    {/* Nama senama berhost seperti pemilih OLT lain
+                        (putaran 314): dua OLT senama berbaris di
+                        daftar ini lama hanya dibedakan statistiknya,
+                        bukan identitasnya. Daftar dashboard utuh
+                        dalam cakupan, jadi host hanya tampil saat
+                        nama memang ganda. */}
+                    <span className={`block break-words ${strongInk}`}>{oltOptionLabel(olts, o)}</span>
+                    {/* Model kode mono seperti segmen model kartu OLT
+                        Management: sans di baris ini membuat C320/C300
+                        terbaca kata, padahal ia kode model device
+                        (putaran 148). */}
+                    {/* Model kosong tampil strip bersalinan sr-only, bukan
+                        ruang kosong sesudah vendor yang terbaca vendor
+                        tanpa model (putaran 214). */}
+                    <span className={`mt-0.5 block break-words ${mutedText}`}>{vendorLabel(o.vendor)} <span className="font-mono-num">{orDashSr(o.model, "model not read yet")}</span></span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-2">
                     {!o.is_active && <ActivePill active={false} />}
                     <StatusBadge status={o.status} withLabel />
                   </span>
@@ -762,8 +895,8 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                       lama menempelkan baris segmen kedua 0px ke
                       baris pertamanya, satu-satunya bungkus meta
                       Dashboard tanpa celah vertikal (putaran
-                      188). Pitch tak terbungkus tidak berubah,
-                      jadi cermin skeleton 116px tetap sah. */}
+                      188). Pitch tak terbungkus tidak berubah
+                      oleh celah ini. */}
                   <span className="flex flex-wrap gap-x-4 gap-y-1">
                     {known ? (
                       <span className="whitespace-nowrap"><span className={`${monoStrong} text-ink`}>{nf.format(o.onu_online)}/{nf.format(o.onu_count)}</span> online</span>
@@ -790,6 +923,11 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
                     <span className="whitespace-nowrap">Sync <span className={`${monoStrong} text-ink`}>{readOrUnknown(fmtTimeDay(o.last_sync_at))}</span></span>
                   </span>
                 </span>
+                {/* Tujuan baris disebut sr-only di akhir nama tautan
+                    (putaran 349): isi baris saja tidak menyebut
+                    Detail OLT, beda tautan nama daftar OLT yang
+                    berlabel "<nama>: OLT details" (putaran 357). */}
+                <span className="sr-only">Open OLT details</span>
               </Link>
             );
           })}
@@ -804,13 +942,13 @@ function OltList({ olts, isManager }: { olts: OltRow[]; isManager: boolean }) {
  *  Unconfigured, termasuk tautan ke halaman Unconfigured. */
 function NetworkSummary({ d }: { d: Dash }) {
   const olts = d.olts;
-  const online = olts.filter((o) => o.is_active && o.status === "online").length;
+  const online = olts.filter((o) => o.is_active && oltStatusIs(o.status, "online")).length;
   /* OLT nonaktif tidak gagal terhubung: sinkronnya memang
      dimatikan, jadi ia tidak masuk hitungan merah "tidak
      terhubung" di ringkasan ini (putaran 268, pola banner
      putaran 266). */
-  const gagal = olts.filter((o) => o.status !== "online" && o.is_active);
-  const unknown = d.onu_by_status.unknown ?? 0;
+  const gagal = olts.filter((o) => !oltStatusIs(o.status, "online") && o.is_active);
+  const unknown = normalizedCounts(d.onu_by_status).unknown ?? 0;
   /* Temperature OLT yang tidak terhubung adalah bacaan terakhir sebelum
      putus: memasukkannya membuat "Temperature tertinggi" bisa menunjuk
      angka basi tanpa penanda umurnya di kartu ini (waktu sinkron
@@ -818,7 +956,7 @@ function NetworkSummary({ d }: { d: Dash }) {
      terhubung yang dihitung; tidak ada yang terhubung berarti
      temperature tertinggi belum diketahui (putaran 134). */
   const hottest = olts
-    .filter((o) => o.is_active && o.status === "online" && o.temperature_c != null)
+    .filter((o) => o.is_active && oltStatusIs(o.status, "online") && o.temperature_c != null)
     .sort((a, b) => (b.temperature_c ?? 0) - (a.temperature_c ?? 0))[0];
   const facts: { label: string; value: ReactNode }[] = [
     { label: "Registered OLTs", value: nf.format(olts.length) },
@@ -835,14 +973,21 @@ function NetworkSummary({ d }: { d: Dash }) {
       // Angka tetap mono dari dd, nama OLT sans seperti nama OLT di
       // permukaan lain (nama bukan kode).
       value: gagal.length === 0 ? "0" : (
-        <span className="text-down">{nf.format(gagal.length)} <span className="font-sans font-normal">({gagal.map((o) => o.name).join(", ")})</span></span>
+        /* Nama senama berhost seperti Daftar OLT (putaran 318):
+           daftar nama polos mengaku dua OLT senama sebagai satu
+           nama yang disebut dua kali tanpa pembeda. */
+        <span className="text-down">{nf.format(gagal.length)} <span className="font-sans font-normal">({gagal.map((o) => oltOptionLabel(olts, o)).join(", ")})</span></span>
       ),
     },
     { label: "ONUs with unknown status", value: nf.format(unknown) },
     {
-      label: "Highest temperature",
+      /* Label menyebut cakupannya (putaran 316): hitungan
+         hanya OLT aktif terhubung, jadi "Highest temperature"
+         polos mengaku tertinggi armada padahal bacaan
+         terakhir OLT putus sengaja tidak ikut. */
+      label: "Highest temperature (connected OLTs)",
       value: hottest && hottest.temperature_c != null ? (
-        <><TempValue value={hottest.temperature_c} /> <span className="font-sans font-normal">({hottest.name})</span></>
+        <><TempValue value={hottest.temperature_c} /> <span className="font-sans font-normal">({oltOptionLabel(olts, hottest)})</span></>
       ) : readOrUnknown("—"),
     },
   ];
@@ -874,8 +1019,12 @@ function NetworkSummary({ d }: { d: Dash }) {
         {/* Tautan ini hanya membuka halaman Unconfigured, pindainya
             sendiri berjalan dari tombol Pindai ulang di sana: label
             menyebut tujuannya, bukan menjanjikan pindai yang tidak
-            terjadi saat diklik. */}
-        <Link to="/unconfigured" aria-label="Open Unconfigured to scan for new ONUs" className={buttonClass("secondary", "sm")}>
+            terjadi saat diklik. Nama aksesibel memuat teks terlihat
+            "View Unconfigured" plus hitungan antrean di sebelahnya
+            (putaran 351): "Open Unconfigured to scan..." lama tidak
+            memuat teks terlihatnya dan menjanjikan pindai yang
+            komentar ini sendiri larang. */}
+        <Link to="/unconfigured" aria-label={d.unconfigured > 0 ? `View Unconfigured: ${nf.format(d.unconfigured)} unconfigured ${pluralUnit("ONU", d.unconfigured)} waiting for authorization` : "View Unconfigured: queue is empty"} className={buttonClass("secondary", "sm")}>
           <MagnifyingGlass size={14} aria-hidden /> View Unconfigured
         </Link>
       </div>
@@ -903,7 +1052,7 @@ const ACTIVITY_TILES: Record<string, { icon: Icon; tint: KpiTint }> = {
  *  halaman Log (actionTitle bersama), bukan label kategori: kategori
  *  "Layanan dan data" tidak memberi tahu aksi apa yang terjadi. Tile ikon
  *  tetap per kategori, dot tetap status sukses/gagal. */
-function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
+function ActivityFeed({ items, truncated, olts }: { items: Dash["recent_activity"]; truncated?: boolean; olts: OltRow[] }) {
   /* Ikon kosong mengikuti ikon kepala bagiannya (Clock), satu
      bahasa dengan kosong Perlu perhatian dan Daftar OLT di
      halaman yang sama: kosong tanpa ikon ini satu-satunya
@@ -918,21 +1067,47 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
     const prev = grouped[grouped.length - 1];
     if (prev && prev.item.action === l.action && prev.item.username === l.username
         && prev.item.success === l.success && prev.item.onu_serial === l.onu_serial
-        && prev.item.olt_name === l.olt_name) {
+        && prev.item.olt_id === l.olt_id && prev.item.olt_name === l.olt_name) {
       prev.count += 1;
     } else {
       grouped.push({ item: l, count: 1 });
     }
   }
   return (
-    <ul className="mt-4 grid gap-4 sm:grid-cols-2">
-      {grouped.map(({ item: l, count }) => {
-        const tile = ACTIVITY_TILES[l.category] ?? { icon: Info, tint: "idle" as KpiTint };
+    /* Satu kelompok aktivitas mengisi lebar penuh: grid dua
+       kolom lama menyisakan separuh kartu kosong yang terbaca
+       seperti daftar terpotong (putaran 284). */
+    <ul className={`mt-4 grid gap-4 ${grouped.length > 1 ? "sm:grid-cols-2" : ""}`}>
+      {grouped.map(({ item: l, count }, gi) => {
+        /* Identitas aktivitas dinilai hasil trim seperti Logs
+           (putaran 628, diterapkan di Dashboard putaran 631):
+           username kosong/spasi-saja adalah aktor tak tercatat
+           (unknown user), bukan system (itu hanya username null)
+           dan bukan segmen kosong; serial spasi-saja bukan
+           sasaran, jadi tidak membuka segmen kosong atau tautan
+           Logs tersaring spasi. Nama OLT kosong/spasi-saja dengan
+           olt_id dikenal tetap sasaran: labelnya jatuh ke host
+           atau "OLT #id" lewat oltLabelById, sama seperti Logs
+           putaran 644; tanpa id dan tanpa nama barulah segmen
+           OLT tidak dibuka (putaran 645). */
+        const username = l.username?.trim();
+        const serial = l.onu_serial?.trim();
+        const oltName = l.olt_name?.trim();
+        const oltLabel = l.olt_id != null || oltName
+          ? oltLabelById(olts, l.olt_id, oltName ?? "") : "";
+        const tile = ACTIVITY_TILES[l.category.trim().toLowerCase()] ?? { icon: Info, tint: "idle" as KpiTint };
         const TileIcon = tile.icon;
         return (
-          <li key={l.id}>
+          /* Kelompok ganjil di atas satu: ubin terakhir mengisi
+             dua kolom seperti ubin No reading Rx di halaman yang
+             sama, bukan separuh baris dengan separuh kanan kosong
+             yang terbaca daftar terpotong (tangkapan putaran 416:
+             lima kelompok, ubin terakhir separuh lebar kartu).
+             Satu kelompok tetap satu kolom penuh dari grid di
+             atas, jadi col-span hanya untuk ganjil di atas satu. */
+          <li key={l.id} className={grouped.length > 1 && grouped.length % 2 === 1 && gi === grouped.length - 1 ? "sm:col-span-2" : undefined}>
             <Link
-              to={l.onu_serial ? `/logs?q=${encodeURIComponent(l.onu_serial)}` : "/logs"}
+              to={serial ? `/logs?q=${encodeURIComponent(serial)}` : "/logs"}
               /* transition (semua properti) + umpan tekan ubin
                  klikabel setoken ubin signal di atasnya: latar
                  subtle saat ditekan (latar fokusnya sudah ada,
@@ -961,7 +1136,10 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                       panjang di ubin sempit dari sentuh dan keyboard. */}
                   <span className={`min-w-0 flex-1 ${strongBreak} text-ink`}>{actionTitle(l.action, l.success)}</span>
                   {count > 1 && (
-                    <InfoTag mono>×{nf.format(count)}<span className="sr-only"> times</span></InfoTag>
+                    /* Kelompok terakhir jendela terpotong bisa berlanjut
+                       di luar jendela: hitungannya batas bawah, ditandai
+                       + supaya tidak mengaku jumlah persis (putaran 323). */
+                    <InfoTag mono>×{nf.format(count)}{truncated && gi === grouped.length - 1 ? "+" : ""}<span className="sr-only">{truncated && gi === grouped.length - 1 ? " or more times" : " times"}</span></InfoTag>
                   )}
                 </span>
                 {/* Serial Number mono utuh, nama OLT sans, pemisah @
@@ -977,10 +1155,14 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                     menempel ke serial lewat nbsp, jadi @ tidak
                     membuka baris dari nama OLT-nya. */}
                 <span className={mutedTextXs}>
+                  {/* Nama OLT senama berhost dari olt_id baris log
+                      (putaran 318): nama polos payload tidak
+                      membedakan dua OLT senama, padahal daftar
+                      OLT dashboard yang sama memuat hostnya. */}
                   <MetaSegments segments={[
-                    l.username ? <span className={monoBreak}>{l.username}</span> : "system",
-                    ...(l.onu_serial ? [<><span className={monoNowrap}>{l.onu_serial}</span>{l.olt_name && <><span aria-hidden>{"\u00A0@ "}</span><span className="break-words">{l.olt_name}</span></>}</>] : []),
-                    ...(!l.onu_serial && l.olt_name ? [<span className="break-words">OLT {l.olt_name}</span>] : []),
+                    username ? <span className={monoBreak}>{username}</span> : l.username == null ? "system" : "unknown user",
+                    ...(serial ? [<><span className={monoBreak}>{serial}</span>{oltLabel && <><span aria-hidden>{"\u00A0@ "}</span><span className="break-words">{oltLabel}</span></>}</>] : []),
+                    ...(!serial && oltLabel ? [<span className="break-words">OLT {oltLabel}</span>] : []),
                   ]} />
                 </span>
               </span>
@@ -992,6 +1174,11 @@ function ActivityFeed({ items }: { items: Dash["recent_activity"] }) {
                 <span className="text-ink">{fmtTimeDay(l.created_at)}</span>
                 <span className="text-muted">{fmtAgo(l.created_at)}</span>
               </span>
+              {/* Tujuan ubin disebut sr-only (putaran 349): isi ubin
+                  saja tidak menyebut Logs, dan ubin berserial
+                  membuka Logs tersaring cari serial itu, bukan
+                  detail log ini. */}
+              <span className="sr-only">{serial ? `Open logs matching ${serial}` : "Open in Logs"}</span>
             </Link>
           </li>
         );
@@ -1033,6 +1220,19 @@ function DashboardSkeleton() {
             h-5 lama membuat seluruh isi kartu bergeser 4px saat
             data tiba (putaran 118). */}
         <div className="h-6 w-44 bg-sunken" />
+        {/* Meta hitungan SignalCard mengambil baris penuh di
+            bawah sm (rightClassName max-sm:basis-full), jadi
+            kepala aslinya 54px di mobile (judul 24 + celah
+            bungkus gap-y-3 12 + meta text-sm lh18) berbanding
+            bar judul skeleton 24px: kartu skeleton terukur
+            500px berbanding asli 530px di semua lebar
+            340-639px dan seluruh isi di bawahnya melompat
+            turun 30px saat data tiba, sedangkan mulai sm
+            meta sebaris judul dan kedua kartu sama persis
+            (386px di 640px, 264px di 1600px). Bar meta
+            khusus di bawah sm mencerminkan baris itu
+            (putaran 566). */}
+        <div className="mt-3 h-[18px] w-20 bg-sunken sm:hidden" />
         {/* mt-4 mencerminkan bar SignalCard asli (mt-4, judul ke
             isi 16px setoken dl Ringkasan network dan ubin di
             bawah bar ini; mt-5 lama satu-satunya judul ke isi
@@ -1078,119 +1278,42 @@ function DashboardSkeleton() {
           </div>
         ))}
       </div>
-      <div className="grid items-start gap-6 lg:grid-cols-3">
-        <div className={`${sectionStack} lg:col-span-2`}>
-          <div className={cardShellShadow} aria-hidden>
-            <div className={skeletonTitleLg} />
-            {/* Baris Perlu perhatian asli: py-4 32px + kolom teks
-                40px (judul lh20 + mt-0.5 + meta lh18) = pitch 72px
-                berdivide di desktop; di mobile kapsul dan tombol
-                turun ke baris kedua (celah 8px gap-y-2 + tombol
-                44px) sehingga pitch tipikal 124px (baris sesudah
-                yang pertama +1px garis divide). Bar 70/146px lama
-                mengasumsikan lh20 untuk meta text-sm (lh18 tema)
-                dan baris kedua mobile terpisah, membuat daftar
-                menyusut 2px desktop dan 24px mobile per baris
-                saat data tiba (putaran 150); celah mobile turun
-                10px menjadi 8px setoken baris bungkus banner
-                (putaran 180). */}
-            <div className={divideList}>
-              {/* Delapan baris: batas daftar perhatian backend
-                  delapan baris ONU dan produksi hampir selalu
-                  penuh (287 ONU bermasalah pada tangkapan
-                  sebelum putaran 160); tiga baris lama membuat
-                  kartu tumbuh lima baris saat data tiba
-                  (putaran 160). */}
-              {Array.from({ length: 8 }, (_, i) => (
-                <div key={i} className={`bg-sunken ${i === 0 ? "h-[72px] max-sm:h-[124px]" : "h-[73px] max-sm:h-[125px]"}`} />
-              ))}
-            </div>
-            {/* Catatan kaki "Menampilkan … dari … ONU" ikut
-                dicerminkan (mt-4 text-sm): tiga baris di
-                mobile, dua baris sampai xl, satu baris di
-                2xl mengikuti lebar kartu dua pertiga
-                (putaran 160). */}
-            <div className="mt-4 h-[54px] bg-sunken sm:h-9 2xl:h-[18px]" />
-          </div>
-        </div>
-        <div className={sectionStack}>
-          <div className={cardShellShadow} aria-hidden>
-            <div className="h-6 w-32 bg-sunken" />
-            {/* Baris Daftar OLT asli: py-4 32px + baris nama
-                22px (pill status py-0.5 + lh16 + border, di atas
-                nama lh20) + bar penggunaan 14px (mt-2 judul ke
-                meta 8px setoken ritme kartu mobile + h-1.5;
-                mt-2.5 lama satu-satunya judul ke meta 10px,
-                putaran 170)
-                + meta 48px (mt-2 + dua baris text-sm lh18
-                + celah 4px setoken meta berikutnya kartu mobile;
-                celah 6px lama satu-satunya meta antarbaris di
-                luar token itu, putaran 178; ukuran arbitrer
-                13px tanpa leading eksplisit mewarisi lh19,5 di
-                luar token teks tema, putaran 182) = pitch 116px
-                berdivide (baris kedua +1px garis divide). Bar
-                104px lama mengecilkan baris nama dan meta,
-                membuat kartu tumbuh 12px per baris saat data
-                tiba (putaran 150). */}
-            <div className={divideList}>
-              {/* Tiga baris: produksi tiga OLT (GBB, WNG, TGR
-                  pada tangkapan sebelum putaran 160); dua
-                  baris lama membuat kartu tumbuh satu baris
-                  saat data tiba (putaran 160). */}
-              {Array.from({ length: 3 }, (_, i) => (
-                <div key={i} className={`bg-sunken ${i === 0 ? "h-[116px]" : "h-[117px]"}`} />
-              ))}
-            </div>
-          </div>
-          <div className={cardShellShadow} aria-hidden>
-            <div className={skeletonTitleLg} />
-            {/* Baris Ringkasan network asli: py-3.5 28px + teks
-                text-sm lh18 = pitch 46px berdivide (baris sesudah
-                yang pertama +1px garis divide), enam fakta.
-                Bar h-11 lama (44px) mengasumsikan lh20, membuat
-                kartu menyusut 12px saat data tiba (putaran 150). */}
-            <div className={divideList}>
-              {Array.from({ length: 6 }, (_, i) => (
-                <div key={i} className={`bg-sunken ${i === 0 ? "h-[46px]" : "h-[47px]"}`} />
-              ))}
-            </div>
-            {/* Kaki kartu asli ikut dicerminkan (baris Unconfigured
-                berborder atas setinggi tombol sm, lalu paragraf
-                Detail per OLT): tanpa cermin ini kartu tumbuh
-                sekitar 85px saat data tiba dan mendorong kartu
-                Aktivitas terbaru di bawahnya turun (putaran 148).
-                Paragrafnya membungkus tiga baris di kartu sepertiga
-                lg, dua baris di mobile dan xl, satu baris di 2xl. */}
-            <div className="mt-4 border-t border-line/60 pt-4">
-              {/* Baris kaki asli membungkus: teks Unconfigured dan
-                  tombol Lihat Unconfigured sebaris hanya bila lebar
-                  dalam kartu sepertiga cukup (sekitar 392px: teks
-                  215 + celah 12 + tombol 165), jadi di ponsel
-                  sempit dan kolom sepertiga lg sampai xl tombolnya
-                  turun ke baris kedua (teks 18 + celah 12 + tombol
-                  44 sentuh / 40 desktop). Bar satu baris h-10/h-11
-                  lama membuat kartu tumbuh 30-34px saat data tiba
-                  di lebar-lebar itu (putaran 194). */}
-              <div className="h-[74px] bg-sunken min-[470px]:h-11 lg:h-[70px] 2xl:h-10" />
-            </div>
-            <div className="mt-4 h-10 bg-sunken lg:h-[60px] xl:h-10 2xl:h-5" />
-          </div>
+      {/* Cermin tata letak baru: daftar OLT satu baris selebar
+          halaman, lalu perhatian + ringkasan, lalu aktivitas. */}
+      <div className={cardShellShadow} aria-hidden>
+        <div className={skeletonTitleLg} />
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
+          {Array.from({ length: 6 }, (_, i) => (
+            <div key={i} className="h-[134px] rounded-xl bg-sunken" />
+          ))}
         </div>
       </div>
-      {/* Kartu Aktivitas terbaru asli (grid dua kolom, ubin
-          p-5 + border 42px + isi 36px: judul text-sm lh18 +
-          celah 2px + meta text-xs lh16 = 78px) belum punya
-          cermin skeleton: kartu itu muncul mendadak dan
-          mendorong kaki halaman saat data tiba (putaran 118).
-          Bar 76px lama 6px lebih tinggi dari ubin tipikalnya
-          (putaran 150). */}
+      <div className="grid items-start gap-6 lg:grid-cols-3">
+        <div className={`${cardShellShadow} lg:col-span-2`} aria-hidden>
+          <div className={skeletonTitleLg} />
+          <div className={divideList}>
+            {Array.from({ length: 8 }, (_, i) => (
+              <div key={i} className={`bg-sunken ${i === 0 ? "h-[72px] max-sm:h-[124px]" : "h-[73px] max-sm:h-[125px]"}`} />
+            ))}
+          </div>
+          <div className="mt-4 h-[54px] bg-sunken sm:h-9 2xl:h-[18px]" />
+        </div>
+        <div className={cardShellShadow} aria-hidden>
+          <div className={skeletonTitleLg} />
+          <div className={divideList}>
+            {Array.from({ length: 6 }, (_, i) => (
+              <div key={i} className={`bg-sunken ${i === 0 ? "h-[46px]" : "h-[47px]"}`} />
+            ))}
+          </div>
+          <div className="mt-4 border-t border-line/60 pt-4">
+            <div className="h-[74px] bg-sunken min-[470px]:h-11 lg:h-[70px] 2xl:h-10" />
+          </div>
+          <div className="mt-4 h-10 bg-sunken lg:h-[60px] xl:h-10 2xl:h-5" />
+        </div>
+      </div>
       <div className={cardShellShadow} aria-hidden>
         <div className={skeletonTitleLg} />
         <div className="mt-4 grid gap-4 sm:grid-cols-2">
-          {/* Enam ubin: sepuluh log terakhir terkelompok
-              duplikatnya tipikal enam ubin; empat ubin lama
-              membuat kartu tumbuh satu baris grid saat data
-              tiba (putaran 160). */}
           {Array.from({ length: 6 }, (_, i) => (
             <div key={i} className="h-[78px] rounded-lg bg-sunken" />
           ))}
@@ -1202,13 +1325,14 @@ function DashboardSkeleton() {
 
 /** Snapshot angka KPI + signal untuk mendeteksi sel yang berubah di auto-refresh. */
 function dashboardSnapshot(d: Dash): Record<string, number> {
+  const sig = normalizedCounts(d.onu_by_signal);
   return {
     ...dashboardTotals(d),
-    good: d.onu_by_signal.good ?? 0,
-    fair: d.onu_by_signal.fair ?? 0,
-    weak: d.onu_by_signal.weak ?? 0,
-    critical: d.onu_by_signal.critical ?? 0,
-    sigLos: d.onu_by_signal.los ?? 0,
+    good: sig.good ?? 0,
+    fair: sig.fair ?? 0,
+    weak: sig.weak ?? 0,
+    critical: sig.critical ?? 0,
+    sigLos: sig.los ?? 0,
   };
 }
 
@@ -1226,8 +1350,24 @@ export function Dashboard() {
   // OLT aktif yang status poll terakhirnya bukan online, untuk banner
   // "sebagian gagal": OLT nonaktif tidak gagal sinkron, sinkronnya
   // memang dimatikan (putaran 266).
-  const oltsGagal = (q.data?.olts ?? []).filter((o) => o.status !== "online" && o.is_active);
-  const losCount = q.data?.onu_by_status.los ?? 0;
+  const oltsGagal = (q.data?.olts ?? []).filter((o) => !oltStatusIs(o.status, "online") && o.is_active);
+  const losCount = normalizedCounts(q.data?.onu_by_status).los ?? 0;
+  /* Try Again yang berhasil melepas banner basi atau kartu galat
+     dari DOM bersama tombol yang sedang terfokus, jadi fokus
+     jatuh ke body dan pengguna keyboard kehilangan tempatnya
+     tepat saat datanya pulih (terbukti live desktop dan mobile
+     dengan respons dashboard digagalkan lalu dipulihkan di
+     browser uji: activeElement BODY di kedua jalur). Fokus
+     pindah ke tombol Update judul halaman, kontrol penyegaran
+     yang sama yang tersisa; Try Again yang gagal lagi tidak
+     disentuh, pemulihan fokus sibuk Button mengembalikannya ke
+     tombol Try Again yang masih tampil. Ditunda satu frame:
+     tombol Update masih sibuk (disabled) pada render yang sama
+     dengan hilangnya banner (putaran 494). */
+  const retryDashboard = async () => {
+    const r = await q.refetch();
+    if (!r.isError) requestAnimationFrame(() => document.getElementById("dashboard-update")?.focus());
+  };
   useEffect(() => {
     if (!q.data) return;
     const cur = dashboardSnapshot(q.data);
@@ -1271,7 +1411,14 @@ export function Dashboard() {
           {/* busy (spinner + aria-busy), bukan disabled diam: penyegaran
               berkala 60 detik juga melewati keadaan ini, jadi operator
               melihat tombolnya sedang bekerja, bukan mati tanpa sebab. */}
-          <Button variant="fiber" onClick={() => q.refetch()} busy={q.isFetching}>
+          {/* Aksi utama judul selebar baris di bawah lg, pola
+              Rescan Unconfigured dan View LOS banner di halaman
+              ini: tombol 98px lama menyisakan ruang kosong
+              selebar meta bertumpuk di atasnya pada mobile
+              (putaran 445). Batas lg mengikuti tumpukan
+              PageTitle, bukan md Rescan yang berbagi baris
+              dengan kapsul hitungan. */}
+          <Button id="dashboard-update" variant="fiber" className="max-lg:basis-full" onClick={() => q.refetch()} busy={q.isFetching} aria-label="Update Dashboard data">
             {/* Ikon 14px setoken ikon tombol md lain (Plus tombol
                 tambah, Copy Salin, ArrowClockwise tombol sinkron
                 Detail OLT) dan pemutar sibuk Button 14px: ikon
@@ -1285,40 +1432,47 @@ export function Dashboard() {
       {q.isPending ? (
         <DashboardSkeleton />
       ) : !q.data ? (
-        <ErrorState page message={`Failed to load Dashboard: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} retryBusy={q.isFetching} />
+        <ErrorState page message={`Failed to load Dashboard: ${q.error?.message ?? ""}`} onRetry={retryDashboard} retryBusy={q.isFetching} />
       ) : (
         <div className={sectionStack}>
           {/* mb-0: tumpukan flex gap-6 Dashboard sudah memberi jarak
               24px; mb-4 bawaan banner membuatnya 40px (putaran 111). */}
-          {q.isError && <StaleBanner className="mb-0" onRetry={() => q.refetch()} busy={q.isFetching} />}
+          {q.isError && <StaleBanner className="mb-0" onRetry={retryDashboard} busy={q.isFetching} />}
           {losCount > 0 && <LosBanner los={losCount} scope={scopeSuffix(q.data, "&")} />}
           {oltsGagal.length > 0 && (
-            <NoticeBanner tone="warn" flex className="entrance">
+            /* Keadaan persisten hasil muatan, bukan kegagalan aksi
+               operator: role status seperti banner batas ekspor
+               Configured, bukan alert bawaan yang menyela pembaca
+               layar tiap halaman dimuat (putaran 333). */
+            <NoticeBanner tone="warn" role="status" flex className="entrance">
               {/* Banner cukup jumlah dan akibatnya: nama OLT yang
                   gagal sudah disebut Perlu perhatian dan
                   Ringkasan network di halaman yang sama, jadi
                   daftar nama ketiga di sini hanya memakan ruang
                   napas (putaran 124). */}
               <p>
-                <span className="font-mono-num">{nf.format(oltsGagal.length)}</span> of <span className="font-mono-num">{nf.format(q.data.olts.length)}</span> {pluralUnit("OLT", q.data.olts.length)} failed to sync. The data below may be outdated.
+                <span className="font-mono-num">{nf.format(oltsGagal.length)}</span> of <span className="font-mono-num">{nf.format(q.data.olts.filter((o) => o.is_active).length)}</span> active {pluralUnit("OLT", q.data.olts.filter((o) => o.is_active).length)} failed to sync. The data below may be outdated.
               </p>
             </NoticeBanner>
           )}
           <SignalCard d={q.data} changed={changed} hovered={signalHover} onHover={setSignalHover} />
           <KpiGrid d={q.data} changed={changed} />
+          {/* Daftar OLT satu baris selebar halaman, kartunya
+              berjajar dan membungkus sendiri: kolom kanan-kiri
+              lama jadi jelek setiap jumlah OLT berubah, satu
+              sisi jauh lebih panjang dan sisi lain kosong
+              (perintah pemilik 2026-12-15). */}
+          <OltList olts={q.data.olts} isManager={isManager} />
           <div className="grid items-start gap-6 lg:grid-cols-3">
-            <div className={`${sectionStack} lg:col-span-2`}>
+            <div className="lg:col-span-2">
               <AttentionCard d={q.data} />
             </div>
-            <div className={sectionStack}>
-              <OltList olts={q.data.olts} isManager={isManager} />
-              <NetworkSummary d={q.data} />
-            </div>
+            <NetworkSummary d={q.data} />
           </div>
           <Card>
             <SectionHead icon={<Clock size={16} />} tint="fiber" title="Recent Activity"
               right={<Link to="/logs" aria-label="View all activity in Logs" className={headLink}>View all</Link>} />
-            <ActivityFeed items={q.data.recent_activity} />
+            <ActivityFeed items={q.data.recent_activity} truncated={q.data.recent_activity_truncated} olts={q.data.olts} />
           </Card>
         </div>
       )}

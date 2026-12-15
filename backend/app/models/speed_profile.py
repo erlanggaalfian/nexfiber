@@ -2,7 +2,6 @@ from sqlalchemy import (
     BigInteger,
     Boolean,
     CheckConstraint,
-    Enum,
     ForeignKey,
     Index,
     Integer,
@@ -11,10 +10,11 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, TolerantEnum
+from app.core.serial import ascii_lower_sql_text
 from app.models.mixins import TimestampMixin
 
-SpeedProfileDirection = Enum("download", "upload", name="speed_profile_direction")
+SpeedProfileDirection = TolerantEnum("download", "upload", name="speed_profile_direction")
 
 
 class SpeedProfile(TimestampMixin, Base):
@@ -35,15 +35,17 @@ class SpeedProfile(TimestampMixin, Base):
         ),
         # Nama tampilan unik per arah: cek aplikasi saja kalah balapan dua
         # create bersamaan. Nama tersimpan sudah clean_profile_name, jadi
-        # lower(name) selaras dengan cek duplikat aplikasi.
+        # ekspresi ascii_lower(name) selaras dengan cek duplikat aplikasi.
+        # lower() menyatukan K (U+212A) dengan k (putaran 676, migrasi
+        # e2130a000085): profil warisan/sinkron "Kantor" bukan "Kantor".
         Index(
             "uq_speed_profile_olt_direction_name", "olt_id", "direction",
-            text("lower(name)"), unique=True,
+            text(ascii_lower_sql_text("name")), unique=True,
             postgresql_where=text("olt_id IS NOT NULL"),
         ),
         Index(
             "uq_speed_profile_global_direction_name", "direction",
-            text("lower(name)"), unique=True,
+            text(ascii_lower_sql_text("name")), unique=True,
             postgresql_where=text("olt_id IS NULL"),
         ),
         # Rentang profil sah 64..10.000.000 kbps di semua penulis
@@ -51,6 +53,11 @@ class SpeedProfile(TimestampMixin, Base):
         # juga (putaran 184, migrasi e2130a000035).
         CheckConstraint("speed_kbps BETWEEN 64 AND 10000000",
                         name="ck_speed_profiles_speed_kbps"),
+        # Pencarian q daftar profil meng-ILIKE nama (putaran
+        # 302, migrasi e2130a000064).
+        Index("ix_speed_profiles_name_trgm", "name",
+              postgresql_using="gin",
+              postgresql_ops={"name": "gin_trgm_ops"}),
     )
 
     name: Mapped[str] = mapped_column(String(100), nullable=False)

@@ -20,13 +20,17 @@ import logging
 import math
 import re
 import time
+from types import SimpleNamespace
 
-from sqlalchemy import case, func, or_, select, text
+from sqlalchemy import (
+    Integer, case, cast, func, literal, null, or_, select, text, union_all)
 from sqlalchemy.exc import DBAPIError, IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
-from app.core.db import cli_read_session, device_key, olt_cli_lock, onu_write_lock, stamp_cli_write_zombie
+from app.core.db import cli_read_session, device_key, lock_in_use, olt_cli_lock, onu_write_lock, stamp_cli_write_zombie
 from app.core.exceptions import (
+    db_safe_text,
     short_names,
     short_repr,
     CommandRejectedError,
@@ -35,6 +39,7 @@ from app.core.exceptions import (
     ForbiddenError,
     NotFoundError,
     NotSupportedError,
+    OltDeletedDuringJob,
     TooManyRequestsError,
     format_validation_errors,
     is_session_refusal,
@@ -43,14 +48,22 @@ from app.core.exceptions import (
 )
 from app.core.exceptions import ValidationAppError as ValidationError
 from app.core.ipv4 import StaticIpv4Error, normalize_ipv4, normalize_static_ipv4
-from app.core.payload_int import clean_vlan_numbers, job_payload, payload_id, strict_int
+from app.core.payload_int import (
+    clean_vlan_numbers, job_payload, payload_id,
+    recorded_service_port_indices, strict_int)
 from app.core.pppoe import PPPOE_PASS_RE as _PPPOE_PASS_RE
 from app.core.pppoe import PPPOE_USER_RE as _PPPOE_USER_RE
-from app.core.pppoe import validate_pppoe_credentials
+from app.core.pppoe import resolve_pppoe_credentials
 from app.core.profile_name import clean_profile_name
-from app.core.rbac import MANAGERS, owner_scope_id, scope_olt_ids
-from app.core.security import encrypt_secret
-from app.core.serial import is_valid_serial, normalize_serial
+from app.core.rbac import (
+    MANAGERS,
+    load_actor,
+    owner_scope_id,
+    scope_olt_ids,
+)
+from app.core.security import decrypt_secret, encrypt_secret
+from app.core.serial import (
+    GPON_SERIAL_HINT, is_valid_gpon_serial, normalize_serial)
 from app.drivers import zte_onu_actions as za
 from app.drivers.errors import CommandValidationError
 from app.drivers.errors import redact_secrets as _redact_secrets
@@ -173,9 +186,13 @@ def stored_port_configs(onu) -> dict:
     belum ada konfigurasi tersimpan yang terbaca: dict() polos
     atasnya melempar ValueError/TypeError sesudah device
     berubah, sehingga job tercatat gagal padahal aksi berhasil
-    (putaran 145)."""
-    raw = getattr(onu, "port_configs", None)
-    return dict(raw) if isinstance(raw, dict) else {}
+    (putaran 145). Isi objeknya disanitasi ke bentuk sah
+    penulis yang sama dengan respons Detail ONU
+    (onu_service.clean_port_configs, putaran 471 E): tulis
+    balik tidak lagi mempertahankan section/port/field asing
+    dan kunci rahasia warisan tanpa batas ke baris yang sama."""
+    return onu_service.clean_port_configs(
+        getattr(onu, "port_configs", None)) or {}
 
 
 def port_config_section(stored: dict, section_name: str) -> dict:
@@ -306,6 +323,35 @@ def redact_commands(commands: list[str]) -> list[str]:
     return [_redact_secrets(c) for c in commands]
 
 
+def _reject_unsafe_action_text(body: dict) -> None:
+    """Tolak teks ber-NUL/surogat tunggal pada body aksi (putaran 288).
+
+    Body aksi adalah dict bebas dari JSON: escape \\u0000/\\ud800
+    lolos json.loads menjadi karakter NUL/surogat tunggal. Jalur
+    job sudah menolaknya di gerbang enqueue (putaran 287), tetapi
+    kind langsung (eth-port, wifi-port, attached-vlans, dan
+    sejenisnya) membangun perintah di pintu HTTP ini: surogat
+    tunggal meledak UnicodeEncodeError pada .encode("utf-8")
+    validator SSID/kunci WPA menjadi 500, dan NUL lolos validator
+    kontrol sebagian field sampai ditolak transport/DB sebagai
+    galat generik. Satu gerbang rekursif di pintu bersama memakai
+    definisi db_safe_text yang sama dengan jalur job: teks yang
+    akan diubah pembersih itu adalah teks yang tidak bisa
+    disimpan/dikodekan, jadi jawabannya 422 di sini."""
+    stack: list = [body]
+    while stack:
+        value = stack.pop()
+        if isinstance(value, str):
+            if db_safe_text(value) is not value:
+                raise ValidationError(
+                    "Action text contains characters that cannot be stored")
+        elif isinstance(value, dict):
+            stack.extend(value.keys())
+            stack.extend(value.values())
+        elif isinstance(value, list | tuple):
+            stack.extend(value)
+
+
 def ensure_confirmed(kind: str, body: dict) -> None:
     writes, _ = za.SUPPORTED_KINDS.get(kind, (False, None))
     if writes and body.get("confirm") is not True:
@@ -327,6 +373,17 @@ async def _onu_and_pon(db: AsyncSession, onu_id: int, user: User) -> tuple[Onu, 
     return found
 
 
+async def _require_scoped_onu(db: AsyncSession, onu_id: int,
+                              user: User) -> None:
+    """Gerbang keberadaan saja (putaran 581 E): id ketat dan 404
+    yang sama dengan _onu_and_pon, tanpa memuat baris ONU/PonPort
+    yang hasilnya dibuang pemanggil."""
+    onu_id = payload_id(onu_id, "onu_id")
+    if not await onu_repo.scoped_onu_exists(
+            db, onu_id, scope_olt_ids(user)):
+        raise NotFoundError(f"ONU {onu_id} not found")
+
+
 def _vlan_numbers(vlans: list[Vlan], ids: list[int]) -> list[int]:
     by_id = {v.id: v.vlan_id for v in vlans}
     missing = [i for i in ids if i not in by_id]
@@ -342,7 +399,7 @@ async def list_actions(db: AsyncSession, onu_id: int, user: User) -> dict:
     menandai kind manager supported bagi role user membuat
     modalnya tampak bisa dikirim padahal run_action pasti
     menolak 403 sesudah form diisi (putaran 271)."""
-    await _onu_and_pon(db, onu_id, user)
+    await _require_scoped_onu(db, onu_id, user)
     actions = []
     for kind, (writes, note) in za.SUPPORTED_KINDS.items():
         if kind in MANAGER_KINDS and user.role not in MANAGERS:
@@ -363,11 +420,121 @@ async def config_options(db: AsyncSession, onu_id: int, user: User) -> dict:
     """Isi dropdown semua modal dalam satu panggilan (frontend tidak perlu 7 request)."""
     onu, _ = await _onu_and_pon(db, onu_id, user)
     scope = scope_olt_ids(user)
+    # Plafon dropdown MASTER_LIST_MAX + penanda truncated
+    # (putaran 296, dituntaskan ke VLAN/profil putaran 322):
+    # daftar tanpa batas tumbuh linier tanpa tanda ke klien.
+    # Ambil baris ekstra untuk tahu terpotong atau tidak;
+    # plafon jauh di atas skala master produksi sehingga
+    # dropdown utuh tidak berubah.
+    from app.core.pagination import MASTER_LIST_MAX
+
+    cap = MASTER_LIST_MAX + 1
     # Proyeksi kolom: dropdown hanya membaca segelintir kolom per
     # master; entitas penuh menghidrasi identity map dan menarik
     # kolom tak terbaca per buka Detail ONU (putaran 159).
-    vlans = await onu_repo.list_vlan_options(db, onu.olt_id, scope)
-    profiles = await onu_repo.list_speed_profile_options(db, onu.olt_id, scope)
+    # VLAN diambil 2*cap baris mentah: dalam scope satu OLT tiap
+    # nomor paling banyak dua baris (global + baris OLT itu,
+    # unik per (olt_id, vlan_id) dan unik global), jadi 2*cap
+    # baris mentah selalu memuat cap nomor efektif utuh dan
+    # penanda truncated dinilai atas nomor efektif, bukan baris
+    # mentah. Urutan repo menaruh baris OLT sebelum global
+    # senomor supaya potongan tidak menyisakan global sebagai
+    # baris efektif.
+    vlans = await onu_repo.list_vlan_options(
+        db, onu.olt_id, scope, limit=2 * cap)
+    profiles = await onu_repo.list_speed_profile_options(
+        db, onu.olt_id, scope, limit=cap)
+    speed_profiles_truncated = len(profiles) > MASTER_LIST_MAX
+    profiles = profiles[:MASTER_LIST_MAX]
+    if speed_profiles_truncated:
+        # Profil terpasang aktif tidak boleh terpotong plafon
+        # (putaran 484, pola zone/splitter putaran 469): modal
+        # Profil Kecepatan mengaku nilai terpilih hilang padahal
+        # barisnya aktif dan sah dipilih ulang. Hanya baris yang
+        # memang masuk daftar tanpa plafon yang ditempel (aktif,
+        # global atau milik OLT ini); profil nonaktif/milik OLT
+        # lain tetap tidak ditawarkan.
+        installed_profile_ids = {
+            pid for pid in (getattr(onu, "download_speed_profile_id", None),
+                            getattr(onu, "upload_speed_profile_id", None))
+            if pid is not None}
+        missing_profile_ids = installed_profile_ids - {
+            row[0] for row in profiles}
+        if missing_profile_ids:
+            profiles = profiles + list(await db.execute(
+                select(SpeedProfile.id, SpeedProfile.name,
+                       SpeedProfile.direction, SpeedProfile.speed_kbps,
+                       SpeedProfile.device_profile_id)
+                .where(SpeedProfile.id.in_(missing_profile_ids),
+                       SpeedProfile.is_active.is_(True),
+                       or_(SpeedProfile.olt_id.is_(None),
+                           SpeedProfile.olt_id == onu.olt_id))
+                .order_by(SpeedProfile.name, SpeedProfile.id)))
+    # Baris efektif per nomor (baris OLT menang atas global bernomor
+    # sama, aturan effective_vlan_by_number gerbang aksi): daftar
+    # mentah bisa memuat dua baris senomor dan frontend terpaksa
+    # menebak mana yang dinilai backend (putaran 280). has_egress
+    # meniru putusan require_vlan_egress untuk penambahan ke ONU
+    # ini: global, uplink_ports terisi, atau terbukti dipakai ONU
+    # aktif lain di OLT yang sama.
+    effective_vlans: dict[int, tuple] = {}
+    for row in vlans:
+        _id, number, _name, _type, row_olt_id, _uplink = row
+        current = effective_vlans.get(number)
+        if current is None or (row_olt_id is not None
+                               and current[4] is None):
+            effective_vlans[number] = row
+    vlans_truncated = len(effective_vlans) > MASTER_LIST_MAX
+    if vlans_truncated:
+        effective_vlans = {
+            number: effective_vlans[number]
+            for number in sorted(effective_vlans)[:MASTER_LIST_MAX]}
+        # VLAN primer terpasang tidak boleh terpotong plafon
+        # (putaran 492, pola zone/splitter putaran 469 dan
+        # profil/tipe putaran 484): nomornya bisa di luar
+        # halaman pertama urutan nomor, dan modal VLAN mengaku
+        # nilai terpilih hilang padahal barisnya aktif dan sah
+        # dipilih ulang. Yang ditempel baris efektif nomor itu
+        # (baris OLT ini menang atas global senomor, dedup yang
+        # sama dengan daftar di atas); hanya baris aktif global
+        # atau milik OLT ini, jadi VLAN nonaktif/milik OLT lain
+        # tetap tidak ditawarkan. Nomor terpasang yang sudah di
+        # dalam plafon tidak membayar query ekor ini.
+        installed_vlan_id = getattr(onu, "vlan_id", None)
+        if installed_vlan_id is not None and installed_vlan_id not in {
+                row[0] for row in effective_vlans.values()}:
+            installed_number = select(Vlan.vlan_id).where(
+                Vlan.id == installed_vlan_id).scalar_subquery()
+            for row in await db.execute(
+                    select(Vlan.id, Vlan.vlan_id, Vlan.name, Vlan.type,
+                           Vlan.olt_id, Vlan.uplink_ports)
+                    .where(Vlan.vlan_id == installed_number,
+                           Vlan.is_active.is_(True),
+                           or_(Vlan.olt_id.is_(None),
+                               Vlan.olt_id == onu.olt_id))
+                    .order_by(Vlan.olt_id.is_(None), Vlan.id)):
+                # Nomornya sudah terwakili baris efektif di
+                # dalam plafon (FK global terbayang baris OLT
+                # senomor): jangan gandakan nomornya.
+                if row[1] not in effective_vlans:
+                    effective_vlans[row[1]] = row
+                break
+    # Bukti egress satu definisi dengan gerbang dan VlanOut
+    # (putaran 283): intrinsik dari baris efektifnya, sisanya
+    # bukti pemakaian ONU aktif lain lewat helper batch
+    # onu_service (dua statement, bukan pindai seluruh armada
+    # OLT di Python). ONU ini sendiri dikecualikan: pemakaian
+    # VLAN oleh ONU yang sedang dinilai tidak membuktikan
+    # egress untuk penambahan ke dirinya.
+    egress_numbers = {
+        number for number, row in effective_vlans.items()
+        if onu_service.vlan_egress_intrinsic(row[4], row[5])}
+    if len(egress_numbers) < len(effective_vlans):
+        candidates = {row[0]: number
+                      for number, row in effective_vlans.items()
+                      if number not in egress_numbers}
+        egress_numbers.update(await onu_service.egress_proven_numbers(
+            db, onu.olt_id, candidates, exclude_onu_id=onu.id))
     # Zone/Splitter sebelumnya dikembalikan TANPA filter pemilik (enumerasi lintas
     # tenant): siapa pun dalam scope satu OLT bisa mendaftar nama zone/splitter
     # tenant lain. Sekarang: zone dibatasi owner_id pemanggil (Superadmin = semua),
@@ -377,20 +544,60 @@ async def config_options(db: AsyncSession, onu_id: int, user: User) -> dict:
     # zone_ menautkannya ke ONU, dan menyembunyikannya membuat
     # splitter terpasang hilang dari dropdown. Splitter terpasang
     # ONU ini juga selalu ikut saringan pemilik, sesuai komentar
-    # saringan OLT/PON di bawah.
+    # saringan OLT/PON di bawah. Zone terpasang kini sama
+    # (putaran 469): penerima akses bersama OLT mengelola ONU
+    # pemilik utama, tetapi zone terpasangnya milik pemilik itu,
+    # jadi saringan pemilik-saja membuat modal Lokasi mengaku
+    # zone terpilih hilang dan mengunci Simpan. Nama zone itu
+    # sudah tampil di Detail ONU pemanggil yang sama, jadi ini
+    # bukan enumerasi baru.
     owner = owner_scope_id(user)
-    zone_stmt = select(Zone.id, Zone.name).order_by(Zone.name, Zone.id)
+    installed_zone_id = getattr(onu, "zone_id", None)
+
+    async def _with_installed(rows, truncated, installed_id, stmt):
+        # Plafon dropdown tidak boleh memotong master yang sedang
+        # terpasang (putaran 469): namanya bisa di luar halaman
+        # pertama urutan nama, dan frontend menahan Simpan sebagai
+        # "belum terverifikasi" padahal barisnya ada. Ambil baris
+        # terpasang itu eksplisit dan tempel di ekor; penanda
+        # truncated tetap jujur untuk sisa daftar.
+        if not truncated or installed_id is None \
+                or any(row[0] == installed_id for row in rows):
+            return rows
+        extra = list(await db.execute(stmt))
+        return rows + extra[:1]
+
+    # Zones, splitters, dan onu_types adalah tiga daftar master
+    # independen: saringan dan plafon tiap daftar final sebelum
+    # query-nya dan tidak ada yang membaca hasil daftar lain,
+    # jadi ketiganya satu UNION ALL berlabel (putaran 568 E),
+    # bukan tiga round trip berurutan per buka Detail ONU.
+    # LIMIT plafon tetap per cabang (subquery cabang), urutan
+    # nama/id tiap daftar ditegakkan urutan luar, dan penanda
+    # truncated dinilai per daftar dari baris cabangnya sendiri.
+    # Kolom zone_id/capacity hanya milik splitter; cabang lain
+    # mengisinya NULL bertipe integer supaya UNION Postgres sah.
+    zone_branch = select(
+        literal("zone").label("label"), Zone.id.label("id"),
+        Zone.name.label("name"),
+        cast(null(), Integer).label("zone_id"),
+        cast(null(), Integer).label("capacity"))
     if owner is not None:
-        zone_stmt = zone_stmt.where(Zone.owner_id == owner)
-    zones = list(await db.execute(zone_stmt))
-    splitter_stmt = select(
-        Splitter.id, Splitter.name, Splitter.zone_id, Splitter.capacity
-    ).order_by(Splitter.name, Splitter.id)
+        zone_branch = zone_branch.where(or_(
+            Zone.owner_id == owner, Zone.id == installed_zone_id))
+    splitter_branch = select(
+        literal("splitter").label("label"), Splitter.id.label("id"),
+        Splitter.name.label("name"), Splitter.zone_id.label("zone_id"),
+        Splitter.capacity.label("capacity"))
     if owner is not None:
         # owner terisi berarti bukan Superadmin, jadi scope
         # selalu subquery (kosong untuk user yatim), bukan None.
-        splitter_stmt = splitter_stmt.where(or_(
-            Splitter.zone_id.in_([z_id for z_id, _name in zones]),
+        # Subquery zone pemilik, bukan daftar zones terplafon
+        # di atas: plafon dropdown tidak boleh menyaring
+        # splitter zone di luar halaman pertama (putaran 296).
+        splitter_branch = splitter_branch.where(or_(
+            Splitter.zone_id.in_(
+                select(Zone.id).where(Zone.owner_id == owner)),
             Splitter.id == onu.splitter_id,
             Splitter.zone_id.is_(None) & Splitter.olt_id.in_(scope),
         ))
@@ -400,23 +607,69 @@ async def config_options(db: AsyncSession, onu_id: int, user: User) -> dict:
     # menghasilkan 422 saat disimpan. Splitter yang sedang terpasang
     # selalu ikut (baris lama bisa melanggar invariant itu, dan
     # menyaringnya keluar membuat select mengaku "tanpa splitter").
-    splitter_stmt = splitter_stmt.where(or_(
+    splitter_branch = splitter_branch.where(or_(
         Splitter.id == onu.splitter_id,
         (Splitter.olt_id.is_(None) | (Splitter.olt_id == onu.olt_id))
         & (Splitter.pon_port_id.is_(None)
            | (Splitter.pon_port_id == onu.pon_port_id)),
     ))
-    splitters = list(await db.execute(splitter_stmt))
-    # Tipe nonaktif tidak boleh ditawarkan/diterapkan lewat modal (konsisten dengan
-    # daftar VLAN dan speed profile yang sudah memfilter is_active).
-    onu_types = list(await db.execute(
-        select(OnuType.id, OnuType.name).where(OnuType.is_active.is_(True))
-        .order_by(OnuType.name, OnuType.id)
-    ))
+    # Tipe nonaktif tidak boleh ditawarkan/diterapkan lewat modal
+    # (konsisten dengan daftar VLAN dan speed profile yang sudah
+    # memfilter is_active).
+    type_branch = select(
+        literal("type").label("label"), OnuType.id.label("id"),
+        OnuType.name.label("name"),
+        cast(null(), Integer).label("zone_id"),
+        cast(null(), Integer).label("capacity")).where(
+            OnuType.is_active.is_(True))
+
+    def _capped(branch, name_col, id_col):
+        sub = branch.order_by(name_col, id_col).limit(cap).subquery()
+        return select(sub.c.label, sub.c.id, sub.c.name,
+                      sub.c.zone_id, sub.c.capacity)
+
+    master_union = union_all(
+        _capped(zone_branch, Zone.name, Zone.id),
+        _capped(splitter_branch, Splitter.name, Splitter.id),
+        _capped(type_branch, OnuType.name, OnuType.id),
+    ).subquery()
+    master_rows = list(await db.execute(
+        select(master_union.c.label, master_union.c.id,
+               master_union.c.name, master_union.c.zone_id,
+               master_union.c.capacity)
+        .order_by(master_union.c.label, master_union.c.name,
+                  master_union.c.id)))
+    zones = [(row_id, name) for label, row_id, name, _z, _c
+             in master_rows if label == "zone"]
+    splitters = [(row_id, name, zone_id, capacity)
+                 for label, row_id, name, zone_id, capacity
+                 in master_rows if label == "splitter"]
+    onu_types = [(row_id, name) for label, row_id, name, _z, _c
+                 in master_rows if label == "type"]
+    zones_truncated = len(zones) > MASTER_LIST_MAX
+    zones = await _with_installed(
+        zones[:MASTER_LIST_MAX], zones_truncated, installed_zone_id,
+        select(Zone.id, Zone.name).where(Zone.id == installed_zone_id))
+    splitters_truncated = len(splitters) > MASTER_LIST_MAX
+    splitters = await _with_installed(
+        splitters[:MASTER_LIST_MAX], splitters_truncated, onu.splitter_id,
+        select(Splitter.id, Splitter.name, Splitter.zone_id,
+               Splitter.capacity)
+        .where(Splitter.id == onu.splitter_id))
+    onu_types_truncated = len(onu_types) > MASTER_LIST_MAX
+    onu_types = await _with_installed(
+        onu_types[:MASTER_LIST_MAX], onu_types_truncated,
+        getattr(onu, "onu_type_id", None),
+        # Hanya tipe aktif: tipe terpasang yang sudah dinonaktifkan
+        # tetap tidak ditawarkan/diterapkan lewat modal di atas.
+        select(OnuType.id, OnuType.name).where(
+            OnuType.id == getattr(onu, "onu_type_id", None),
+            OnuType.is_active.is_(True)))
     return {
-        "vlans": [{"number": number, "name": name,
-                   "is_management": type_ == "management"}
-                  for number, name, type_ in vlans],
+        "vlans": [{"number": number, "name": row[2],
+                   "is_management": row[3] == "management",
+                   "has_egress": number in egress_numbers}
+                  for number, row in sorted(effective_vlans.items())],
         "zones": [{"id": z_id, "name": name} for z_id, name in zones],
         "splitters": [{"id": s_id, "name": name, "zone_id": zone_id,
                        "ports": capacity}
@@ -437,6 +690,11 @@ async def config_options(db: AsyncSession, onu_id: int, user: User) -> dict:
                             device_profile_id in profiles],
         "onu_types": [{"id": t_id, "name": name} for t_id, name in onu_types],
         "wan_modes": ["webpage", "dhcp", "static", "pppoe"],
+        "vlans_truncated": vlans_truncated,
+        "speed_profiles_truncated": speed_profiles_truncated,
+        "zones_truncated": zones_truncated,
+        "splitters_truncated": splitters_truncated,
+        "onu_types_truncated": onu_types_truncated,
     }
 
 
@@ -504,8 +762,11 @@ def _refresh_ip_lock(onu_id: int) -> asyncio.Lock:
     lock = _refresh_ip_locks.get(onu_id)
     if lock is None:
         if len(_refresh_ip_locks) >= _REFRESH_IP_MAX_TRACKED:
+            # lock_in_use, bukan locked() polos: penunggu yang
+            # baru dibangunkan belum memegang kunci tetapi seksi
+            # kritis berikutnya miliknya (putaran 375 C1).
             for stale_id in [k for k, v in _refresh_ip_locks.items()
-                             if not v.locked()][:64]:
+                             if not lock_in_use(v)][:64]:
                 del _refresh_ip_locks[stale_id]
         lock = _refresh_ip_locks[onu_id] = asyncio.Lock()
     return lock
@@ -560,8 +821,13 @@ async def refresh_ip(db: AsyncSession, onu_id: int, user: User) -> dict:
             refresh = getattr(db, "refresh", None)
             if refresh is not None:
                 await refresh(onu)
-            return {"ip_address": onu.ip_address,
-                    "wan_ip_address": onu.wan_ip_address}
+            # Kolom ip_address bertipe INET: sesudah refresh DB
+            # nilainya IPv4Address, bukan teks, dan model respons
+            # menolaknya sebagai "ip_address: must be text"
+            # (item 7 antrean test ONU). Kembalikan teks, pola
+            # serialisasi Detail ONU.
+            return {"ip_address": str(onu.ip_address) if onu.ip_address else None,
+                    "wan_ip_address": str(onu.wan_ip_address) if onu.wan_ip_address else None}
         if last_failure is not None and now - last_failure < REFRESH_IP_COOLDOWN_S:
             retry_after = max(1, math.ceil(
                 REFRESH_IP_COOLDOWN_S - (now - last_failure)))
@@ -655,7 +921,9 @@ async def _refresh_ip_from_device(db: AsyncSession, onu: Onu, pon: PonPort,
     if wan_ip and identity_unchanged:
         onu.wan_ip_address = wan_ip
     # Dibaca sebelum commit: atribut expire setelah commit.
-    saved, saved_wan = onu.ip_address, onu.wan_ip_address
+    # Teks, bukan IPv4Address kolom INET (lihat jalur cooldown).
+    saved = str(onu.ip_address) if onu.ip_address else None
+    saved_wan = str(onu.wan_ip_address) if onu.wan_ip_address else None
     await log_activity(
         db, action="onu.read_ip_host", entity_type="onu", entity_id=str(onu.id),
         success=True, user_id=user.id, olt_id=onu.olt_id, onu_id=onu.id,
@@ -734,6 +1002,19 @@ def _bool_field(body: dict, key: str, default: bool) -> bool:
     return v
 
 
+def _required_bool_field(body: dict, key: str) -> bool:
+    """Bool wajib disebut eksplisit (putaran 288).
+
+    enabled pada eth-port/wifi-port sebelumnya ber-bawaan True:
+    body yang bermaksud hanya mengubah VLAN port ikut menyalakan
+    port yang sengaja dikunci operator. Keadaan port adalah
+    keputusan operator, bukan nilai bawaan: absen dijawab 422
+    seperti mode yang sudah wajib lewat _str_field."""
+    if key not in body:
+        raise ValidationError(f"{key} is required")
+    return _bool_field(body, key, False)
+
+
 def _str_field(body: dict, key: str) -> str:
     v = body.get(key)
     if not isinstance(v, str) or v == "":
@@ -752,6 +1033,20 @@ def _opt_str_field(body: dict, key: str, default: str | None = None) -> str | No
     if not isinstance(v, str):
         raise ValidationError(f"{key} must be text, got {type(v).__name__}")
     return v
+
+
+def _required_str_field(body: dict, key: str) -> str:
+    """String wajib disebut eksplisit (putaran 290).
+
+    dhcp eth-port dan auth_mode wifi-port sebelumnya ber-bawaan
+    "none"/"wpa2": body yang bermaksud hanya mengubah VLAN port
+    ikut memasang dhcp-ip no-ctrl atau auth wpa2-psk ke
+    perangkat. Keadaan port adalah keputusan operator, bukan
+    nilai bawaan: absen/null dijawab 422 seperti enabled
+    (putaran 288). Nilai tak sah tetap ditolak builder."""
+    if body.get(key) is None:
+        raise ValidationError(f"{key} is required")
+    return _opt_str_field(body, key, "")
 
 
 def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
@@ -775,22 +1070,31 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
     if kind == "eth-port":
         return za.build_eth_port(
             slot, port, idx, eth_port=_int_field(body, "port", lo=1, hi=24),
-            enabled=_bool_field(body, "enabled", True),
+            enabled=_required_bool_field(body, "enabled"),
             mode=_str_field(body, "mode"),
             vlan_id=_opt_int_field(body, "vlan_id", lo=1, hi=4094),
             allowed_vlans=_vlan_list_field(body, "allowed_vlans"),
-            dhcp=_opt_str_field(body, "dhcp", "none"))
+            dhcp=_required_str_field(body, "dhcp"))
     if kind == "wifi-port":
+        # dhcp WiFi tidak punya sintaks perangkat terbukti dan
+        # builder hanya memvalidasinya tanpa mengirim: nilai
+        # selain "none" sebelumnya sukses seolah kontrol DHCP
+        # terpasang. Tolak jujur (putaran 290, pola putaran 121).
+        wifi_dhcp = _opt_str_field(body, "dhcp", "none")
+        if wifi_dhcp != "none":
+            raise ValidationError(
+                "WiFi DHCP control has no proven device syntax; "
+                "clear dhcp")
         return za.build_wifi_port(
             slot, port, idx, wifi_port=_int_field(body, "port", lo=1, hi=8),
-            enabled=_bool_field(body, "enabled", True),
+            enabled=_required_bool_field(body, "enabled"),
             mode=_str_field(body, "mode"),
             vlan_id=_opt_int_field(body, "vlan_id", lo=1, hi=4094),
             allowed_vlans=_vlan_list_field(body, "allowed_vlans"),
             ssid=_opt_str_field(body, "ssid"),
-            auth_mode=_opt_str_field(body, "auth_mode", "wpa2"),
+            auth_mode=_required_str_field(body, "auth_mode"),
             password=_opt_str_field(body, "password"),
-            dhcp=_opt_str_field(body, "dhcp", "none"))
+            dhcp=wifi_dhcp)
     if kind == "wifi-clear":
         return za.build_wifi_clear(slot, port, idx,
                                    wifi_port=_int_field(body, "port", lo=1, hi=8))
@@ -822,6 +1126,13 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
             dns=_opt_str_field(body, "dns"),
             wan_remote=body.get("wan_remote") is True)
     if kind in ("voip-enable", "voip-disable"):
+        # port tidak memilih port POTS (protokol berlaku se-ONU,
+        # dinyatakan modal), tetapi nilai sampahnya sebelumnya
+        # sukses diam-diam karena field ini tidak pernah
+        # divalidasi: port bukan int/bool/di luar rentang POTS
+        # katalog (voip_ports maks 32) adalah kesalahan bentuk
+        # permintaan, bukan perintah sah (putaran 292).
+        _opt_int_field(body, "port", lo=1, hi=32)
         # Nomor/sandi SIP TIDAK punya sintaks OLT-CLI yang terbukti (hanya
         # `voip protocol sip|none`). Modal lama mengirim keduanya dan backend
         # membuangnya diam-diam — sekarang ditolak eksplisit (422) supaya tidak
@@ -850,12 +1161,52 @@ def _build_commands(kind: str, onu: Onu, pon: PonPort, body: dict,
     raise ValidationError(f"kind {kind} has no command builder")
 
 
+async def _onu_type_conflict(db: AsyncSession, body: dict) -> str | None:
+    """Bentrok baris tipe untuk aksi onu-type, baris dikunci
+    FOR SHARE. Kunci bertahan sampai commit pemanggil:
+    titik pra-CLI di dalam kunci tulis menahannya selama
+    CLI dan tulis balik, titik sesudah CLI menahannya
+    sampai commit tulis balik (putaran 297)."""
+    type_id = body.get("onu_type_id")
+    if not isinstance(type_id, int) or isinstance(type_id, bool):
+        return None
+    locked_type = await db.scalar(
+        select(OnuType).where(OnuType.id == type_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True))
+    if locked_type is None:
+        return "The selected ONU type no longer exists"
+    if locked_type.is_active is False:
+        return "The selected ONU type has been disabled"
+    sent_name = str(body.get("onu_type_name") or "")
+    if sent_name and (locked_type.name or "").lower()\
+            != sent_name.lower():
+        return ("The selected ONU type was renamed to "
+                f"{locked_type.name}")
+    return None
+
+
 async def _identity_conflict(db: AsyncSession, kind: str, onu: Onu, body: dict,
                              target_pon_id: int | None, olt: Olt) -> str | None:
     """Bentrok identitas untuk replace-sn/move, dicek sesudah kunci baris
     diambil dan sekali lagi sesudah CLI sebelum commit (DRY: satu
     definisi bentrok untuk kedua titik). Mengembalikan pesan bentrok
     atau None."""
+    if kind == "onu-type":
+        # Tipe yang akan terikat dikunci FOR SHARE dan dinilai
+        # ulang di kedua titik (putaran 297, sisa B296-2):
+        # prepare membaca baris tipe lalu commit log niat
+        # melepas kunci apa pun sebelum CLI, jadi ganti nama/
+        # nonaktif/hapus tipe bisa mendarat di jendela itu.
+        # Tanpa penilaian ulang, tulis balik mengikat nama
+        # snapshot basi (atau menabrak FK baris terhapus
+        # menjadi 500) sesudah perangkat sudah berubah.
+        # Nama dibandingkan case-insensitive: ganti huruf
+        # besar/kecil saja adalah identitas yang sama bagi
+        # pencocokan sinkron (guard update tipe).
+        type_conflict = await _onu_type_conflict(db, body)
+        if type_conflict is not None:
+            return type_conflict
     if kind == "replace-sn":
         new_sn = normalize_serial(str(body.get("new_sn", "")))
         if new_sn and await onu_repo.exists_serial(
@@ -870,7 +1221,13 @@ async def _identity_conflict(db: AsyncSession, kind: str, onu: Onu, body: dict,
             db, onu, target_pon_id)
         if conflict is not None:
             return conflict
-        target = await db.get(PonPort, target_pon_id)
+        # Empat kolom (putaran 595): kapasitas dan label penuh
+        # saja yang dibaca; entitas penuh menarik
+        # description/ifindex/state yang dibuang.
+        target = (await db.execute(select(
+            PonPort.id, PonPort.slot, PonPort.port,
+            PonPort.max_onus).where(
+            PonPort.id == target_pon_id))).first()
         if target is None:
             return "The target PON no longer exists"
         capacity = target.max_onus or olt.max_onu_per_port
@@ -928,6 +1285,11 @@ async def _lock_onu_row(db, onu_id: int, *, attempts: int):
         try:
             row = await db.scalar(select(Onu).where(
                 Onu.id == onu_id, Onu.deleted_at.is_(None)).with_for_update())
+            # lock_timeout hanya untuk percobaan kunci ini
+            # (304 B4): pernyataan berikutnya dalam transaksi
+            # yang sama (insert log niat, tulis balik) tidak
+            # boleh ikut terbatasi 5 detik.
+            await db.execute(text("SET LOCAL lock_timeout = '0'"))
             return row
         except DBAPIError as exc:
             await db.rollback()
@@ -955,6 +1317,8 @@ async def _lock_onu_and_target_pon(db, onu_id: int, target_pon_id: int,
                 PonPort.id == target_pon_id).with_for_update())
             row = await db.scalar(select(Onu).where(
                 Onu.id == onu_id, Onu.deleted_at.is_(None)).with_for_update())
+            # Sama seperti _lock_onu_row (304 B4).
+            await db.execute(text("SET LOCAL lock_timeout = '0'"))
             return row
         except DBAPIError as exc:
             await db.rollback()
@@ -996,8 +1360,8 @@ async def _mgmt_tcont_profile_name(db: AsyncSession, olt_id: int) -> str | None:
         (SpeedProfile.name.ilike("%voipmng%"), 0),
         (SpeedProfile.name.ilike("%mgmt%"), 1),
         else_=2)
-    return await db.scalar(
-        select(SpeedProfile.name).where(
+    row = (await db.execute(
+        select(SpeedProfile.name, SpeedProfile.device_profile_id).where(
             or_(SpeedProfile.name.ilike("%voipmng%"),
                 SpeedProfile.name.ilike("%mgmt%"),
                 SpeedProfile.name.ilike("%mng%")),
@@ -1008,7 +1372,22 @@ async def _mgmt_tcont_profile_name(db: AsyncSession, olt_id: int) -> str | None:
             rank,
             case((SpeedProfile.direction == "upload", 0), else_=1),
             case((SpeedProfile.olt_id.is_(None), 1), else_=0),
-            SpeedProfile.id).limit(1))
+            SpeedProfile.id).limit(1))).first()
+    if row is None:
+        return None
+    # Nama tcont di perangkat bukan selalu nama katalog:
+    # baris warisan SmartOLT bernama VOIPMNG-10M menunjuk
+    # profil perangkat SMARTOLT-VOIPMNG-10M (terbukti GBB
+    # dan TGR 2026-12-11: tcont 2 profile VOIPMNG-10M
+    # ditolak perangkat). device_profile_id membawa nama
+    # perangkat dengan akhiran arah _UP/_DN dari push profil
+    # kecepatan; profil tcont manajemen adalah nama dasarnya.
+    device_name = row.device_profile_id or row.name
+    for suffix in ("_UP", "_DN"):
+        if device_name.endswith(suffix):
+            device_name = device_name[:-len(suffix)]
+            break
+    return device_name
 
 
 async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
@@ -1030,6 +1409,17 @@ async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
     mode = body.get("mode")
     if mode not in ("inactive", "dhcp", "static"):
         raise ValidationError("mode must be inactive, dhcp, or static")
+    # wan_remote wajib disebut eksplisit pada mode aktif
+    # (putaran 290): absen/null sebelumnya dinilai False oleh
+    # `is True` di builder sehingga panggilan yang hanya
+    # mengubah VLAN/IP manajemen ikut mematikan akses jarak
+    # jauh manajemen. Inactive tetap boleh absen (UI mengirim
+    # hanya {mode} dan wan_remote true di sana sudah ditolak).
+    if mode in ("dhcp", "static")\
+            and not isinstance(body.get("wan_remote"), bool):
+        raise ValidationError(
+            "wan_remote is required (true/false) for dhcp/static "
+            "management IP")
     # Field terisi yang tidak diterapkan mode ditolak jujur
     # (putaran 121): dhcp dengan ip/gateway terisi sebelumnya
     # sukses seolah trio statis ikut terpasang, dan inactive
@@ -1079,7 +1469,16 @@ async def _prepare_mgmt_ip(db: AsyncSession, onu, body: dict) -> dict:
                 str((mask_int >> s) & 0xFF) for s in (24, 16, 8, 0))}
     if mode != "inactive":
         vlan_master_id = _id_field(body, "vlan_id")
-        vlan_row = await db.get(Vlan, vlan_master_id) if vlan_master_id else None
+        # Gerbang empat kolom (putaran 594): yang dinilai hanya
+        # is_active/olt_id/type dan nomor vlan_id untuk payload;
+        # db.get entitas penuh ikut menarik JSONB uplink_ports
+        # dan nama/deskripsi tanpa pernah dibaca. Baris hilang
+        # tetap None, pesan penolakan tidak berubah.
+        vlan_row = (await db.execute(
+            select(Vlan.is_active, Vlan.olt_id, Vlan.type,
+                   Vlan.vlan_id)
+            .where(Vlan.id == vlan_master_id))).first() \
+            if vlan_master_id else None
         # VLAN nonaktif (dinonaktifkan operator atau push gagal)
         # ditolak seperti semua jalur pemakai VLAN lain: dropdown
         # hanya menawarkan yang aktif, panggilan API langsung tidak
@@ -1175,7 +1574,20 @@ def _parse_wan_remote(body: dict) -> bool:
             and not isinstance(body.get("wan_remote"), bool):
         raise ValidationError(
             f"wan_remote must be boolean, got {short_repr(body.get('wan_remote'))}")
-    remote = str(body.get("wan_remote_access")
+    access = body.get("wan_remote_access")
+    if access is not None and not isinstance(access, str):
+        raise ValidationError(
+            f"wan_remote_access must be text, got {type(access).__name__}")
+    # Pilihan akses jarak jauh wajib disebut eksplisit (putaran
+    # 290): keduanya absen/null sebelumnya dinilai "disabled"
+    # sehingga panggilan yang hanya mengubah WAN VLAN ikut
+    # mematikan akses jarak jauh yang sengaja dinyalakan
+    # operator. Payload job dari _prepare_onu_mode selalu
+    # membawa wan_remote bool, jadi jalur worker tidak pecah.
+    if not access and body.get("wan_remote") is None:
+        raise ValidationError(
+            "wan_remote_access is required: choose Off or From anywhere")
+    remote = str(access
                  or ("any" if body.get("wan_remote") is True else "disabled")
                  ).lower()
     if remote == "acl":
@@ -1198,11 +1610,27 @@ def _resolve_config_method(body: dict, onu) -> str:
     memilih cara kirim WAN (keputusan pemilik 2026-12-04).
     """
     raw = body.get("config_method")
+    explicit = raw is not None
     if raw is None:
         raw = onu.config_method
     if not isinstance(raw, str) or raw.lower() not in ("omci", "tr069"):
         raise ValidationError("config_method must be omci or tr069")
-    return raw.lower()
+    method = raw.lower()
+    if explicit and method == "tr069"\
+            and str(onu.config_method or "").lower() != "tr069":
+        # Pilihan kirim TR-069 eksplisit pada ONU yang belum
+        # terdaftar TR-069 sebelumnya jatuh diam-diam ke jalur
+        # OMCI (cabang TR-069 run_action mensyaratkan ONU tr069
+        # juga): operator mengira WAN diubah lewat ACS padahal
+        # CLI OLT yang menulis. Kirim lewat ACS mustahil tanpa
+        # profil/device TR-069, jadi tolak jujur (putaran 292).
+        # Arah sebaliknya tetap sah: omci eksplisit pada ONU
+        # tr069 hanya memilih cara kirim WAN (DECISIONS
+        # 2026-12-04).
+        raise ValidationError(
+            "ONU is not registered for TR-069; install a TR-069 "
+            "profile first or choose the OMCI method")
+    return method
 
 
 def _prepare_onu_mode(onu, body: dict) -> dict:
@@ -1226,20 +1654,35 @@ def _prepare_onu_mode(onu, body: dict) -> dict:
 
     _creds = ("pppoe_username", "pppoe_password")
     _trio = ("wan_ip", "subnet_mask", "gateway")
+    # NAT jalur OMCI (putaran 290): builder PPPoE selalu
+    # mengirim `pppoe 1 nat enable` dan ip-host tidak punya
+    # saklar NAT terbukti, jadi nat false tidak bisa diterapkan
+    # dan nat pada mode lain tidak dipakai. Bentuk lama
+    # menerima nat apa pun (termasuk bukan bool) lalu
+    # mengabaikannya sambil menjawab sukses.
+    if body.get("nat") is not None\
+            and not isinstance(body.get("nat"), bool):
+        raise ValidationError(
+            f"nat must be boolean, got {short_repr(body.get('nat'))}")
     _wan_mode_raw = str(body.get("wan_mode") or "").lower()
     if onu_mode == "bridging":
         if _wan_mode_raw not in ("", "webpage", "bridging"):
             raise ValidationError(
                 "Bridging mode does not use a service WAN mode")
-        _unused = _creds + _trio + ("dns",)
+        _unused = _creds + _trio + ("dns", "nat")
     elif _wan_mode_raw == "webpage":
-        _unused = _creds + _trio + ("dns",)
+        _unused = _creds + _trio + ("dns", "nat")
     elif _wan_mode_raw == "dhcp":
-        _unused = _creds + _trio + ("dns",)
+        _unused = _creds + _trio + ("dns", "nat")
     elif _wan_mode_raw == "pppoe":
         _unused = _trio + ("dns",)
+        if body.get("nat") is False:
+            raise ValidationError(
+                "NAT cannot be disabled via OMCI ONU Mode: the "
+                "proven PPPoE syntax always enables NAT; use the "
+                "TR-069 WAN settings to disable NAT")
     elif _wan_mode_raw == "static":
-        _unused = _creds
+        _unused = _creds + ("nat",)
     else:
         _unused = ()
     for _key in _unused:
@@ -1274,10 +1717,32 @@ def _prepare_onu_mode(onu, body: dict) -> dict:
             "wan_mode must be webpage, dhcp, static, or pppoe")
     payload["wan_mode"] = wan_mode
     if wan_mode == "pppoe":
-        user = body.get("pppoe_username")
-        password = body.get("pppoe_password")
+        # Pertahankan-kredensial (putaran 282): password null
+        # memakai password tersimpan, username null memakai
+        # username tersimpan. Role User tidak melihat password
+        # tersimpan di Detail ONU, jadi mengubah WAN VLAN saja
+        # tidak boleh menuntutnya mengarang password baru.
+        # Password dipertahankan tetap dinilai pola token CLI:
+        # perintah pppoe OMCI memang tidak bisa mengirim token
+        # lain, jadi password warisan di luar pola ditolak 422
+        # di sini dengan sebab yang sama seperti password
+        # ketikan. Payload job membawa pasangan teresolusi
+        # (tersensor redact_job seperti password ketikan).
+        stored_password = None
+        if body.get("pppoe_password") is None:
+            enc = getattr(onu, "pppoe_password_enc", None)
+            if enc:
+                try:
+                    stored_password = decrypt_secret(enc)
+                except Exception:
+                    raise ValidationError(
+                        "Stored PPPoE password cannot be read; "
+                        "type the password again") from None
         try:
-            validate_pppoe_credentials(user, password)
+            user, password, _kept = resolve_pppoe_credentials(
+                body.get("pppoe_username"), body.get("pppoe_password"),
+                getattr(onu, "pppoe_username", None), stored_password,
+                enforce_password_pattern=True)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
         payload["pppoe_username"] = user
@@ -1341,29 +1806,118 @@ def _raise_for_failed_result(result: dict, fallback: str) -> None:
     di drivers/errors.py untuk DriverResult (putaran 44 C-P1).
     """
     detail = result.get("detail") or fallback
-    if result.get("transient"):
-        err = DriverError(detail)
-        err.session_poisoned = bool(result.get("session_poisoned"))
-        # Finalisasi zombie (putaran 245): kunci hilang pada
-        # payload lama berarti belum terbukti disconnect tuntas.
-        err.disconnect_incomplete = bool(
-            result.get("disconnect_incomplete", True))
-        raise err
-    raise CommandRejectedError(detail)
+    err = (DriverError(detail) if result.get("transient")
+           else CommandRejectedError(detail))
+    # Sinyal sesi teracuni diteruskan pada kedua cabang (putaran
+    # 461, pasangan result_error): penolakan deterministik bisa
+    # tetap ber-sesi teracuni bila exit penutup sesudahnya timeout,
+    # dan cap zombie worker dinilai dari sinyal galat ini.
+    err.session_poisoned = bool(result.get("session_poisoned"))
+    # Finalisasi zombie (putaran 245): kunci hilang pada
+    # payload lama berarti belum terbukti disconnect tuntas.
+    err.disconnect_incomplete = bool(
+        result.get("disconnect_incomplete", True))
+    raise err
 
 
 async def run_onu_mode_job(db: AsyncSession, job, driver) -> dict:
-    """Handler worker job onu_mode: eksekusi run_action yang sama."""
-    user = await db.get(User, job.created_by) if job.created_by else None
-    if user is None:
-        raise DriverError("ONU Mode job actor not found")
-    payload = dict(job_payload(job))
-    payload["confirm"] = True
-    result = await run_action(db, job.onu_id, "onu-mode", payload, user,
-                              via_job=True, job=job)
-    if not result.get("ok"):
-        _raise_for_failed_result(result, "ONU Mode failed")
-    return {"ok": True, "detail": result.get("detail", "")}
+    """Handler worker job onu_mode: eksekusi run_action yang sama.
+
+    Job ini adalah rantai WAN authorize/resync/replace/move
+    (TR-069 mati: OMCI langsung; TR-069 aktif: delegasi
+    wan_mode) sekaligus aksi Mode ONU manual. Kegagalan
+    terminalnya menandai config_state failed (item 16, definisi
+    bersama item 14 di onu_service): bentuk lama membiarkan
+    authorize PPPoE TR-069 mati yang rantai OMCI-nya ditolak
+    ONT tampil success penuh padahal WAN belum terpasang.
+    Keberhasilan eksekusi OMCI menyembuhkan tanda itu; sukses
+    delegasi tidak, penyembuhan milik anak wan_mode-nya.
+    """
+    onu_id = job.onu_id
+    job_id_plain = getattr(job, "id", None)
+    started_at_plain = getattr(job, "started_at", None)
+    attempts_plain = getattr(job, "attempts", None)
+    max_attempts_plain = getattr(job, "max_attempts", None)
+    try:
+        # Aktor lima kolom (putaran 593): run_action kind onu-mode
+        # hanya membaca id/role/admin_id aktor (scope, gerbang
+        # peran, log/created_by); entitas penuh ikut menarik
+        # password_hash tanpa pernah dibaca.
+        user = await load_actor(db, job.created_by) \
+            if job.created_by else None
+        if user is None:
+            raise DriverError("ONU Mode job actor not found")
+        payload = dict(job_payload(job))
+        payload["confirm"] = True
+        result = await run_action(
+            db, onu_id, "onu-mode", payload, user,
+            via_job=True, job=job)
+        if not result.get("ok"):
+            _raise_for_failed_result(result, "ONU Mode failed")
+    except (asyncio.CancelledError, OltDeletedDuringJob):
+        # Pembatalan worker (timeout/shutdown) dan OLT terhapus
+        # di tengah job bukan kegagalan terminal rantai WAN:
+        # worker yang menentukan retry/penutupannya.
+        raise
+    except Exception as exc:
+        # Rollback dulu: sesi bisa teracuni kegagalan aslinya dan
+        # baris ONU wajib dibaca segar sebelum penanda menilai
+        # config_state-nya. Galat penanda sendiri (DB tidak
+        # terjangkau) naik apa adanya: worker me-retry job
+        # idempoten ini dan penanda dicoba lagi, bukan ditelan
+        # di balik sukses palsu.
+        if job_id_plain is not None:
+            await db.rollback()
+            # Penanda terminal hanya membaca id/deleted_at/
+            # config_state (putaran 594): db.get entitas penuh
+            # ikut menarik auth/pppoe password_enc dan JSONB
+            # port_configs sesudah rollback, padahal penanda
+            # menulisnya lewat UPDATE bersyarat dan hanya
+            # menyinkronkan config_state pada objek ini.
+            onu = None
+            if onu_id:
+                row = (await db.execute(
+                    select(Onu.id, Onu.deleted_at, Onu.config_state)
+                    .where(Onu.id == onu_id))).first()
+                if row is not None:
+                    onu = SimpleNamespace(
+                        id=row.id, deleted_at=row.deleted_at,
+                        config_state=row.config_state)
+            await onu_service.mark_wan_chain_failed_if_terminal(
+                db, job_id=job_id_plain, started_at=started_at_plain,
+                attempts=attempts_plain,
+                max_attempts=max_attempts_plain, onu=onu, exc=exc)
+        raise
+    if result.get("executed") is not False:
+        # Penyembuhan tanda failed hanya membaca deleted_at/
+        # config_state dan memutasi config_state (putaran 594):
+        # load_only tiga kolom menjaga mutasi ORM dan commit
+        # mark_success worker apa adanya, tanpa menarik
+        # kredensial terenkripsi/JSONB entitas penuh. Entitas
+        # yang sudah ada di identity map dari run_action tetap
+        # dipakai apa adanya, sama seperti db.get lama.
+        onu = await db.scalar(
+            select(Onu).options(load_only(
+                Onu.id, Onu.deleted_at, Onu.config_state))
+            .where(Onu.id == onu_id)) if onu_id else None
+        if onu is not None and getattr(onu, "deleted_at", None) is None \
+                and getattr(onu, "config_state", None) == "failed":
+            # WAN terbukti terpasang OMCI: tanda failed dari
+            # kegagalan rantai sebelumnya sembuh. Commit ikut
+            # mark_success worker yang ter-fencing token klaim.
+            onu.config_state = "success"
+    out = {"ok": True, "detail": result.get("detail", "")}
+    if result.get("executed") is False:
+        # Delegasi TR-069 (putaran 299 C5): job ini hanya
+        # mengantrekan tr069_set_params dan tidak membuka sesi
+        # CLI, jadi suksesnya bukan bukti sesi/kredensial CLI.
+        # Penanda ini dibaca saringan bukti sesi worker dan
+        # exists_cli_job_finished_since; tanpa penanda, sukses
+        # delegasi menunda pengakuan kegagalan kredensial/CLI
+        # berikutnya seolah login baru saja diterima.
+        out["delegated"] = True
+        out["delegated_job_id"] = result.get("job_id")
+    return out
 
 
 async def run_mgmt_ip_job(db: AsyncSession, job, driver) -> dict:
@@ -1373,7 +1927,9 @@ async def run_mgmt_ip_job(db: AsyncSession, job, driver) -> dict:
     log aktivitas dan cek cakupan tetap atas nama operator itu.
     Kegagalan aksi menjadi kegagalan job dengan sebab yang sama.
     """
-    user = await db.get(User, job.created_by) if job.created_by else None
+    # Aktor lima kolom, alasan sama dengan run_onu_mode_job
+    # (putaran 593): kind mgmt-ip hanya membaca id/role/admin_id.
+    user = await load_actor(db, job.created_by) if job.created_by else None
     if user is None:
         raise DriverError("Management IP job actor not found")
     payload = dict(job_payload(job))
@@ -1386,19 +1942,36 @@ async def run_mgmt_ip_job(db: AsyncSession, job, driver) -> dict:
         # tengah) adalah kegagalan sesaat yang layak di-retry worker;
         # _raise_for_failed_result membedakan keduanya (C-P1).
         _raise_for_failed_result(result, "Management IP failed")
-    return {"ok": True, "detail": result.get("detail", "")}
+    out = {"ok": True, "detail": result.get("detail", "")}
+    if result.get("chained_job_id") is not None:
+        # Rantai pemulihan TR-069 sesudah DHCP/static (item 12):
+        # id job push ikut hasil supaya pemantauan job mgmt-ip
+        # bisa mengikuti pemulihannya, bukan mengira selesai.
+        out["chained_job_id"] = result["chained_job_id"]
+    if result.get("executed") is False:
+        # Cermin penanda delegasi onu_mode (299 C5): hasil tanpa
+        # eksekusi perangkat tidak membuka sesi CLI dan tidak
+        # boleh terhitung bukti sesi/kredensial.
+        out["delegated"] = True
+        out["delegated_job_id"] = result.get("job_id")
+    return out
 
 
 def _apply_mgmt_ip_writeback(onu, body: dict, mgmt_numbers: set) -> None:
     """Tulis balik hasil mgmt-ip sukses ke baris ONU.
 
-    Inactive adalah deregristrasi TR-069 yang sama seperti lepas
-    profil (tr069_remove): config_method kembali omci, profil
-    dikosongkan, dan genieacs_device_id ikut dikosongkan
-    (putaran 119, sisa D1 putaran 106). Tanpa pengosongan itu
-    push berikutnya membaca was_registered=True dan melewati
-    pembukaan akses WAN bawaan FiberHome pendaftaran pertama,
-    padahal infrastruktur manajemennya baru dibangun ulang.
+    Inactive mengunci TR-069 di perangkat (builder mengirim
+    tr069-mgmt lock + no acs karena TR-069 menumpang ip-host 2),
+    jadi config_method kembali omci dan genieacs_device_id
+    dikosongkan supaya push berikutnya membaca pendaftaran
+    pertama dan membuka akses WAN bawaan FiberHome (putaran 119,
+    sisa D1 putaran 106). Tetapi tr069_profile_id adalah niat
+    operator dan TIDAK ikut dihapus (item 12 antrean test ONU):
+    bentuk lama mengosongkannya diam-diam, sehingga aktif lagi
+    DHCP tidak tahu profil apa yang harus dipasang ulang,
+    config_method tetap omci, derive ACS Detail tidak berjalan,
+    dan IP lease DHCP tidak pernah terbaca padahal inform jalan.
+    Lepas profil yang sesungguhnya tetap jalur tr069_remove.
     mgmt_numbers hanya dipakai mode inactive (nomor VLAN
     management yang dicabut dari service_vlan_ids)."""
     mode = body.get("mode")
@@ -1412,23 +1985,101 @@ def _apply_mgmt_ip_writeback(onu, body: dict, mgmt_numbers: set) -> None:
         onu.mgmt_ip_mode = "static"
         if body.get("ip"):
             onu.ip_address = str(body["ip"]).strip()
+        # Trio statis ikut disimpan (putaran 282): body sudah
+        # terkanonisasi _prepare_mgmt_ip sebagai kesatuan, jadi
+        # modal berikutnya bisa prefill mask/gateway yang sama.
+        onu.mgmt_subnet_mask = body.get("netmask")
+        onu.mgmt_gateway = body.get("gateway")
         if body.get("_mgmt_vlan_number") not in svc_vlans:
             svc_vlans.append(body["_mgmt_vlan_number"])
     elif mode == "inactive":
         onu.mgmt_ip_mode = "inactive"
         onu.ip_address = None
+        onu.mgmt_subnet_mask = None
+        onu.mgmt_gateway = None
         svc_vlans = [n for n in svc_vlans if n not in mgmt_numbers]
         if onu.config_method == "tr069":
             onu.config_method = "omci"
-            onu.tr069_profile_id = None
             onu.genieacs_device_id = None
+            # tr069_profile_id dipertahankan: niat operator untuk
+            # dipasang ulang saat management aktif lagi (item 12).
     elif mode == "dhcp":
         onu.mgmt_ip_mode = "dhcp"
+        # Mask/gateway sewa DHCP tidak terbaca CLI: trio statis
+        # lama bukan lagi konfigurasi perangkat.
+        onu.mgmt_subnet_mask = None
+        onu.mgmt_gateway = None
         if body.get("_mgmt_vlan_number") not in svc_vlans:
             svc_vlans.append(body["_mgmt_vlan_number"])
     if mode in ("dhcp", "static"):
         onu.wan_remote_access = body.get("wan_remote") is True
     onu.service_vlan_ids = svc_vlans
+
+
+def _tr069_restore_profile_id(onu, body: dict) -> int | None:
+    """Profil TR-069 yang wajib dipasang ulang sesudah mgmt-ip aktif.
+
+    Hanya mode dhcp/static sukses pada baris yang menyimpan niat
+    profil (tr069_profile_id terisi, dipertahankan inactive) tetapi
+    config_method-nya bukan tr069 lagi. ONU OMCI murni tanpa profil
+    tidak dikarang niatnya, dan ONU yang sudah tr069 aktif tidak
+    di-push ulang. Id bool/bukan int dari baris korup bukan niat.
+    """
+    if body.get("mode") not in ("dhcp", "static"):
+        return None
+    if getattr(onu, "config_method", None) == "tr069":
+        return None
+    profile_id = getattr(onu, "tr069_profile_id", None)
+    if not isinstance(profile_id, int) or isinstance(profile_id, bool) \
+            or profile_id <= 0:
+        return None
+    return profile_id
+
+
+async def _enqueue_tr069_restore(db: AsyncSession, *, onu_id: int,
+                                 olt_id: int, profile_id: int,
+                                 user_id: int, job=None) -> int:
+    """Antrekan rantai tr069_push profil tersimpan (item 12).
+
+    Builder DHCP/static hanya membangun ulang ip-host 2; tanpa
+    push ini tr069-mgmt tetap terkunci/tanpa acs di perangkat dan
+    config_method tetap omci sehingga derive ACS tidak membaca
+    IP lease. Push yang sukses mengembalikan config_method tr069
+    dan ikatan device (run_tr069_push), sesudah itu derive Detail
+    mengisi ip_address dari pohon ACS. Commit di sini: tulis balik
+    mgmt-ip pemanggil sudah commit, transaksi ini hanya job rantai.
+    Push aktif yang sudah ada untuk ONU ini adalah pemulihan yang
+    sama, id-nya dikembalikan alih-alih gagal konflik. Kegagalan
+    enqueue lain naik apa adanya: job mgmt-ip di-retry worker dan
+    upsert-nya idempoten, jadi rantai dicoba lagi, bukan ditelan.
+    """
+    if job is not None and not await job_repo.claim_owned(
+            db, job.id, getattr(job, "started_at", None)):
+        # Enqueue rantai ter-fencing token klaim (pola rantai
+        # authorize putaran 327): zombie tidak mengantrekan push
+        # di atas keadaan yang ditutup klaim pengganti.
+        await db.rollback()
+        raise DriverError(
+            "The job was superseded by a newer claim; the TR-069 "
+            "profile restore was not queued")
+    from app.services.job_service import enqueue
+    try:
+        chained = await enqueue(
+            db, "tr069_push", olt_id=olt_id, onu_id=onu_id,
+            payload={"profile_id": profile_id, "vlan_mode": None},
+            created_by=user_id)
+    except ConflictError as exc:
+        active_id = (getattr(exc, "extra", None) or {}).get(
+            "active_job_id")
+        await db.rollback()
+        if isinstance(active_id, int) and not isinstance(active_id, bool):
+            return active_id
+        raise
+    except BaseException:
+        await db.rollback()
+        raise
+    await db.commit()
+    return chained.id
 
 
 def _apply_onu_mode_writeback(onu, body: dict) -> None:
@@ -1456,11 +2107,30 @@ def _apply_onu_mode_writeback(onu, body: dict) -> None:
                 body.get("pppoe_password"))
         if body.get("wan_mode") == "static":
             onu.wan_ip_address = body.get("wan_ip")
+            # Trio + DNS ikut disimpan (putaran 282): body sudah
+            # terkanonisasi _prepare_onu_mode sebagai kesatuan.
+            # DNS absen berarti builder tidak mengirim
+            # primary-dns, jadi DNS perangkat memang kosong.
+            onu.wan_subnet_mask = body.get("subnet_mask")
+            onu.wan_gateway = body.get("gateway")
+            onu.wan_dns = body.get("dns")
+            # OMCI hanya mengirim primary-dns: DNS sekunder
+            # TR-069 lama tidak lagi ada di perangkat sesudah
+            # simpan ini (putaran 284).
+            onu.wan_dns_secondary = None
     if onu.wan_mode != "pppoe":
         onu.pppoe_username = None
         onu.pppoe_password_enc = None
     if onu.wan_mode in ("bridging", "webpage", "pppoe"):
         onu.wan_ip_address = None
+    if onu.wan_mode != "static":
+        # Trio statis lama bukan lagi konfigurasi perangkat
+        # (DHCP mempertahankan wan_ip sampai sewa terbaca,
+        # tetapi mask/gateway/DNS-nya kini milik sewa DHCP).
+        onu.wan_subnet_mask = None
+        onu.wan_gateway = None
+        onu.wan_dns = None
+        onu.wan_dns_secondary = None
 
 
 async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
@@ -1480,6 +2150,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         # kind list unhashable/body bukan objek/kunci bukan teks
         # sebelumnya meledak TypeError 500 (putaran 139).
         raise ValidationError("ONU action body must be an object")
+    _reject_unsafe_action_text(body)
 
     def _conflict(message: str) -> Exception:
         # Bentrok sesaat (kunci baris sibuk, identitas berpindah di
@@ -1538,10 +2209,66 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         # penerapan mode walau modal tidak pernah menanyakannya.
         if "nat" in body:
             fields["nat"] = body.get("nat")
-        job_id = await tr069_service.enqueue_action(
-            db, onu.id, "set-params",
-            {"section": "wan_mode", "fields": fields}, user,
-            allow_user_wan_mode=True)
+        try:
+            job_id = await tr069_service.enqueue_action(
+                db, onu.id, "set-params",
+                {"section": "wan_mode", "fields": fields}, user,
+                allow_user_wan_mode=True)
+        except ConflictError as exc:
+            # Delegasi idempoten terhadap retry induknya
+            # (putaran 301 C6): enqueue_action commit di dalam
+            # handler, jadi worker yang restart di antara
+            # commit delegasi dan mark_success induk membuat
+            # induk di-requeue dan mendelegasi ulang. Anak
+            # aktif yang isinya sama adalah delegasi percobaan
+            # sebelumnya — induk sukses sebagai delegasi ke
+            # anak itu, bukan gagal terminal ConflictError
+            # padahal perubahan sedang diterapkan. Anak aktif
+            # ber-isi berbeda tetap konflik jujur.
+            active_id = (exc.extra or {}).get("active_job_id")
+            if not via_job or not active_id:
+                raise
+            from app.models.job import Job as _Job
+
+            active = await db.get(_Job, active_id)
+            active_fields = ((active.payload or {}).get("fields")
+                             if active is not None else None)
+            core = ("onu_mode", "wan_mode", "wan_vlan",
+                    "pppoe_username", "wan_ip", "subnet_mask",
+                    "gateway", "dns")
+            # Password PPPoE dan NAT ikut dinilai (putaran 309
+            # C1): perbandingan inti lama mengecualikan
+            # keduanya, jadi simpan kedua yang hanya mengubah
+            # password/NAT selagi anak pertama masih aktif
+            # mengadopsi anak lama dan perubahan operator
+            # hilang diam-diam di balik sukses delegasi.
+            # Password kosong di induk berarti "pakai password
+            # tersimpan": anak yang sama menandai resolusinya
+            # dengan _pppoe_password_kept, jadi bentuk itu
+            # setara; password eksplisit wajib sama persis.
+            parent_pw = fields.get("pppoe_password")
+            child_pw = (active_fields.get("pppoe_password")
+                        if isinstance(active_fields, dict) else None)
+            child_kept = isinstance(active_fields, dict)\
+                and active_fields.get("_pppoe_password_kept") is True
+            password_same = (parent_pw == child_pw) or (
+                parent_pw is None and child_kept)
+            # NAT dinilai sesudah kanonisasi yang sama dengan
+            # validasi enqueue anak (fields anak sudah
+            # terkanonisasi _strict_bool; induk membawa nilai
+            # mentah modal).
+            nat_same = isinstance(active_fields, dict)\
+                and tr069_service._strict_bool(
+                    active_fields.get("nat"))\
+                == tr069_service._strict_bool(fields.get("nat"))
+            if active is None or active.job_type != "tr069_set_params"\
+                    or (active.payload or {}).get("section") != "wan_mode"\
+                    or not isinstance(active_fields, dict)\
+                    or not password_same or not nat_same\
+                    or any(active_fields.get(k) != fields.get(k)
+                           for k in core):
+                raise
+            job_id = active_id
         return {"ok": True, "executed": False, "job_id": job_id,
                 "detail": f"job tr069_set_params #{job_id} created",
                 "commands": []}
@@ -1556,6 +2283,13 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
 
     # external-id: kolom DB saja, tidak menyentuh perangkat.
     if kind == "external-id":
+        # Kunci wajib disebut (putaran 288): body {} sebelumnya
+        # mengosongkan external_id diam-diam karena body.get
+        # menjawab None dan field itu boleh dikosongkan. Null
+        # eksplisit tetap perintah kosongkan yang sah.
+        if "external_id" not in body:
+            raise ValidationError(
+                "external_id is required (send null to clear it)")
         from pydantic import ValidationError as PydanticValidationError
 
         from app.schemas.onu import OnuInfoBody
@@ -1592,13 +2326,14 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         elif kind == "move":
             board = _int_field(body, "board", lo=1, hi=64)
             port = _int_field(body, "port", lo=1, hi=64)
-            target = (await db.execute(select(PonPort).where(
+            # id saja (putaran 595): payload hanya membawa id PON.
+            target_id = (await db.execute(select(PonPort.id).where(
                 PonPort.olt_id == onu.olt_id, PonPort.slot == board,
                 PonPort.port == port))).scalar_one_or_none()
-            if target is None:
+            if target_id is None:
                 raise NotFoundError(
                     f"Target PON {board}/{port} not found on this OLT")
-            payload = {"pon_port_id": target.id}
+            payload = {"pon_port_id": target_id}
         elif kind == "delete":
             # Alasan hapus dari popup (prototipe 2026-12-02); divalidasi di
             # _validate_job_payload (other wajib rincian). Tipe dicek di
@@ -1618,6 +2353,16 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         elif kind == "onu-mode":
             payload = _prepare_onu_mode(onu, body)
             await _reject_duplicate_static_wan_ip(db, onu, payload)
+        # Konfirmasi sudah dinilai ensure_confirmed di atas:
+        # teruskan ke gerbang destruktif satuan _enqueue_for_onu
+        # (putaran 294) untuk kind yang mewajibkannya. delete dan
+        # restore-factory ikut wajib confirm sejak putaran 300,
+        # tetapi penerusannya tertinggal: payload delete tanpa
+        # confirm ditolak gerbang enqueue walau operator sudah
+        # mengetik serial di dialog (2026-12-11).
+        if kind in ("reboot", "disable", "delete", "restore-factory",
+                    "replace-sn"):
+            payload = {**(payload or {}), "confirm": True}
         # Berkunci id: serial kembar antar-OLT dalam satu scope
         # tidak boleh membuntukan aksi per-id ini (putaran 157).
         job_id = await onu_service.enqueue_onu_job_by_id(
@@ -1660,10 +2405,18 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         # Body bebas: vlans wajib daftar nomor. vlans=5 meledak TypeError
         # saat diiterasi dan anggota [["x"]] meledak TypeError unhashable
         # pada cek `in known` — keduanya 500, harus 422.
+        # Field vlans wajib disebut (putaran 288): absen/null
+        # sebelumnya diperlakukan persis daftar kosong eksplisit,
+        # sehingga body cacat {"confirm": true} tanpa vlans
+        # melepas SELURUH VLAN layanan pelanggan dari perangkat
+        # alih-alih menjawab 422. Daftar kosong eksplisit []
+        # tetap perintah lepas-semua yang sah.
+        if "vlans" not in body or body.get("vlans") is None:
+            raise ValidationError(
+                "vlans is required: send the full list of VLAN numbers "
+                "(an empty list detaches every service VLAN)")
         raw_vlans = body.get("vlans")
-        if raw_vlans is None:
-            wanted: list[int] = []
-        elif not isinstance(raw_vlans, list):
+        if not isinstance(raw_vlans, list):
             raise ValidationError("vlans must be a list of VLAN numbers")
         else:
             if len(raw_vlans) > 512:
@@ -1725,32 +2478,36 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             vlans, onu.olt_id)
         management = {n for n, v in master_by_number.items()
                       if v.type == "management"}
+        # Himpunan manajemen diteruskan ke eksekusi driver
+        # (putaran 295): indeks service-port ber-VLAN manajemen
+        # tidak boleh disentuh attached-VLAN.
+        body["_attached_management_vlans"] = sorted(management)
         new_management = [n for n in vlan_numbers if n in management and n not in existing]
         if new_management:
             raise ValidationError(
                 f"Management VLAN cannot be added to an ONU: {new_management}")
         # VLAN BARU yang ditambahkan wajib punya jalan keluar uplink
         # (gerbang yang sama dengan authorize): VLAN yang sudah
-        # terpasang dipertahankan tanpa gerbang.
+        # terpasang dipertahankan tanpa gerbang. Putusan egress
+        # dibaca sekali untuk seluruh kandidat (putaran 290),
+        # kegagalan pertama menurut urutan vlan_numbers.
+        new_masters = []
         for n in vlan_numbers:
             if n in existing:
                 continue
             master = master_by_number.get(n)
             if master is not None:
                 bound_vlan_master_ids.append(master.id)
-                await onu_service.require_vlan_egress(
-                    db, master, onu.olt_id, exclude_onu_id=onu.id)
+                new_masters.append(master)
+        await onu_service.require_vlans_egress(
+            db, new_masters, onu.olt_id, exclude_onu_id=onu.id)
         previous_vlan_count = len(existing)
         # Indeks service-port nyata dari sinkron inventaris. Pengurangan
         # tanpa indeks nyata bisa meninggalkan service-port tidak
         # kontigu meneruskan VLAN lama: tolak jujur sampai sinkron
         # berikutnya mencatat indeksnya.
-        raw_indices = onu.service_port_indices
-        previous_indices = None
-        if isinstance(raw_indices, list) and all(
-                isinstance(n, int) and not isinstance(n, bool)
-                and 1 <= n <= 512 for n in raw_indices):
-            previous_indices = list(raw_indices)
+        previous_indices = recorded_service_port_indices(
+            onu.service_port_indices)
         # Daftar tersimpan yang memuat entri di luar domain builder
         # (1..512) adalah daftar tidak terbaca, bukan daftar parsial
         # hasil saringan diam-diam: menyaringnya membuat pengurangan
@@ -1808,19 +2565,38 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 allowed_numbers = za.validate_vlans(allowed)
             except (ValueError, TypeError) as exc:
                 raise ValidationError(str(exc)) from exc
+            # Baris dinilai dalam urutan daftar: galat keberadaan/
+            # management dan galat egress sama-sama dilaporkan
+            # pada nomor pertama yang gagal (urutan loop lama),
+            # tetapi bukti egress dibaca sekali untuk seluruh
+            # kandidat (putaran 290).
+            allowed_rows = []
+            allowed_error: ValidationError | None = None
             for n in allowed_numbers:
                 row = by_number.get(n)
                 if row is None:
-                    raise ValidationError(f"VLAN {n} is not registered on this OLT")
+                    allowed_error = ValidationError(
+                        f"VLAN {n} is not registered on this OLT")
+                    break
                 if row.type == "management":
-                    raise ValidationError(f"VLAN {n} is a management VLAN")
+                    allowed_error = ValidationError(
+                        f"VLAN {n} is a management VLAN")
+                    break
                 bound_vlan_master_ids.append(row.id)
-                await onu_service.require_vlan_egress(db, row, onu.olt_id)
+                allowed_rows.append(row)
+            await onu_service.require_vlans_egress(
+                db, allowed_rows, onu.olt_id)
+            if allowed_error is not None:
+                raise allowed_error
     if kind == "onu-type":
         # onu_type_id "abc"/true diteruskan ke db.get meledak DataError
         # 22P02 / memilih tipe 1 diam-diam; wajib int di sini.
         type_id = _id_field(body, "onu_type_id")
-        onu_type = await db.get(OnuType, type_id) if type_id else None
+        # name/is_active saja (putaran 596): gerbang aktif dan
+        # nama yang dikirim ke perangkat, bukan layout katalog.
+        onu_type = (await db.execute(select(
+            OnuType.name, OnuType.is_active).where(
+            OnuType.id == type_id))).first() if type_id else None
         if onu_type is None:
             raise ValidationError("unknown onu_type_id")
         # config_options sudah memfilter tipe nonaktif, tapi API langsung bisa
@@ -1838,9 +2614,8 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # perangkat sudah berubah tapi commit DB gagal (unique index) dan keduanya menyimpang.
     if kind == "replace-sn":
         raw_sn = body.get("new_sn")
-        if not isinstance(raw_sn, str) or not is_valid_serial(raw_sn):
-            raise ValidationError(
-                "New serial number is invalid (alphanumeric, 8-20 characters)")
+        if not isinstance(raw_sn, str) or not is_valid_gpon_serial(raw_sn):
+            raise ValidationError(GPON_SERIAL_HINT)
         new_sn = normalize_serial(raw_sn)
         if new_sn == normalize_serial(onu.serial_number):
             raise ValidationError("New serial number is the same as the current one")
@@ -1852,9 +2627,12 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         if not isinstance(board, int) or isinstance(board, bool)\
                 or not isinstance(port, int) or isinstance(port, bool):
             raise ValidationError("move requires board and port (target PON numbers)")
-        target = (await db.execute(select(PonPort).where(
+        # Kolom gerbang saja (putaran 595): down/kapasitas/label.
+        target = (await db.execute(select(
+            PonPort.id, PonPort.slot, PonPort.port,
+            PonPort.oper_state, PonPort.max_onus).where(
             PonPort.olt_id == onu.olt_id, PonPort.slot == board, PonPort.port == port
-        ))).scalars().first()
+        ))).first()
         if target is None:
             raise ValidationError("The target PON is not synced in this OLT database yet")
         # PON tujuan yang tidak aktif atau penuh tidak bisa menerima ONU
@@ -2036,6 +2814,22 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         except ConflictError as exc:
             raise _conflict(str(exc)) from exc
         onu = fresh
+        if kind == "onu-type":
+            # Tipe dinilai ulang dan dikunci FOR SHARE di
+            # dalam kunci tulis, tepat sebelum perintah
+            # dikirim (putaran 297): penilaian pra-commit
+            # log niat kehilangan kuncinya pada commit itu,
+            # jadi ganti nama/nonaktif/hapus tipe selagi
+            # menunggu kunci tulis atau selama CLI tidak
+            # boleh lagi mengirim nama snapshot lama ke
+            # perangkat. Kunci ini bertahan sampai commit
+            # tulis balik sesudah CLI, menahan FOR UPDATE
+            # ganti nama/hapus yang penjaga pemakaiannya
+            # lalu melihat ikatan ini.
+            type_conflict = await _onu_type_conflict(db, body)
+            if type_conflict is not None:
+                await db.rollback()
+                raise _conflict(type_conflict)
         if kind == "onu-mode":
             # Cek ulang IP statis di dalam kunci tulis, sesudah commit
             # log niat: kunci advisory per (olt, vlan, ip) diambil di
@@ -2080,7 +2874,17 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
             # security-mgmt (Akses Remote WAN) tidak didukung sebagian ONT:
             # kegagalannya dilewati dengan catatan, inti IP Manajemen tetap
             # dinilai dari perintah ip-host/infrastruktur.
-            if kind == "mgmt-ip":
+            if kind == "attached-vlans":
+                # Upsert terhadap keadaan perangkat (putaran
+                # 295): driver membaca peta service-port dan
+                # melindungi indeks manajemen; commands di atas
+                # tetap catatan niat di log intent.
+                result = await driver.set_attached_vlans(
+                    pon.slot, pon.port, onu.onu_index,
+                    vlans=vlan_numbers or [],
+                    management_vlans=set(
+                        body.get("_attached_management_vlans") or []))
+            elif kind == "mgmt-ip":
                 # Upsert terhadap keadaan perangkat: driver membaca
                 # running-config ONU dan mengirim selisihnya saja.
                 # commands di atas tetap jadi catatan niat (keadaan
@@ -2238,10 +3042,30 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # Perintah "Update attached VLANs" SUKSES = daftar service-port ONU sekarang persis
     # `vlan_numbers` (build_attached_vlans menulis satu service-port per VLAN). Simpan
     # langsung supaya modal dibuka ulang sudah tercentang benar tanpa menunggu siklus
-    # sync 15 menit. Hanya saat sukses — kalau OLT menolak, DB tidak boleh mengklaim.
-    if kind == "attached-vlans" and result.success and vlan_numbers is not None:
-        onu.service_vlan_ids = list(vlan_numbers)
-        onu.service_port_indices = list(range(1, len(vlan_numbers) + 1))
+    # sync 15 menit. Sukses menulis peta tujuan; gagal yang driver
+    # laporkan petanya (terpulihkan utuh atau sebagian aktual,
+    # item 9) menulis peta itu juga, supaya DB tidak tetap
+    # mengklaim daftar lama success sesudah service-port hilang.
+    if kind == "attached-vlans" and vlan_numbers is not None and (
+            result.success
+            or getattr(result, "attached_service_ports", None) is not None):
+        # Peta akhir driver adalah kebenaran tulis balik
+        # (putaran 295): indeks manajemen yang dipertahankan
+        # dan indeks tambahan di atas maksimum tidak berbentuk
+        # rentang 1..N, dan VLAN manajemen yang tidak masuk
+        # daftar tujuan tetap terpasang di perangkat.
+        final_map = getattr(result, "attached_service_ports", None)
+        if final_map is not None:
+            onu.service_vlan_ids = sorted(set(final_map.values()))
+            onu.service_port_indices = sorted(final_map)
+        else:
+            onu.service_vlan_ids = list(vlan_numbers)
+            onu.service_port_indices = list(range(1, len(vlan_numbers) + 1))
+        effective_numbers = list(onu.service_vlan_ids)
+        if getattr(result, "attached_partial", False):
+            # Pemulihan tidak terbukti: keadaan konfigurasi
+            # memang gagal, banner Detail menawarkan resync.
+            onu.config_state = "failed"
         # Konsistensi dua jalur, arah kebalikan dari set_onu_vlan: bila VLAN
         # primer dihapus dari daftar attached, primer tidak boleh lagi menunjuk
         # VLAN yang sudah tidak terpasang. Penggantinya dari
@@ -2252,10 +3076,17 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
         # Bila primer masih ada di daftar, tidak diubah. Daftar kosong tidak
         # mungkin lolos validasi (validate_vlans menolaknya), jadi cabang
         # kosong hanya pertahanan.
-        old_primary = await db.get(Vlan, onu.vlan_id) if onu.vlan_id else None
-        if old_primary is not None and old_primary.vlan_id not in vlan_numbers:
+        # Hanya nomor VLAN primer lama yang dinilai (putaran
+        # 594): skalar vlan_id, bukan entitas penuh ber-JSONB
+        # uplink_ports. Nomor NOT NULL, jadi None persis berarti
+        # baris master hilang, sama seperti db.get lama.
+        old_primary_number = await db.scalar(
+            select(Vlan.vlan_id).where(Vlan.id == onu.vlan_id)) \
+            if onu.vlan_id else None
+        if old_primary_number is not None \
+                and old_primary_number not in effective_numbers:
             onu.vlan_id = await _replacement_primary_vlan_id(
-                db, onu, vlan_numbers)
+                db, onu, effective_numbers)
     # Aksi langsung yang mengubah identitas di perangkat wajib ditulis balik ke DB
     # saat sukses — kalau tidak, tampilan (yang membaca DB) dan sync (yang
     # mempertahankan nilai DB lama) akan selamanya menampilkan nilai lama.
@@ -2285,13 +3116,16 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
     # Mgmt-IP sukses wajib ditulis balik: tanpa ini modal dibuka ulang menampilkan
     # mode/IP lama sampai sync berikutnya. DHCP tidak menimpa IP lama karena IP
     # barunya belum diketahui sampai sync berikutnya. Inactive membongkar
-    # infrastruktur iphost 2, jadi TR-069 yang menumpang di sana ikut lepas.
+    # infrastruktur iphost 2 dan mengunci TR-069 yang menumpang di sana,
+    # tetapi niat profil operator dipertahankan (item 12).
+    tr069_restore_profile_id = None
     if result.success and kind == "mgmt-ip":
         mgmt_numbers: set = set()
         if body.get("mode") == "inactive":
             mgmt_numbers = await onu_repo.management_vlan_numbers(
                 db, onu.olt_id)
         _apply_mgmt_ip_writeback(onu, body, mgmt_numbers)
+        tr069_restore_profile_id = _tr069_restore_profile_id(onu, body)
     if result.success and kind == "onu-mode":
         _apply_onu_mode_writeback(onu, body)
     await log_activity(
@@ -2333,10 +3167,26 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 "Sync the OLT, then check this ONU") from exc
         raise _conflict(
             "The data conflicts with existing data") from exc
+    # Aktif lagi DHCP/static dengan niat TR-069 tersimpan wajib
+    # memasang ulang profilnya sebagai job rantai (item 12):
+    # tulis balik mgmt-ip sudah commit di atas, jadi kegagalan
+    # enqueue tidak membatalkan management yang terbukti, tetapi
+    # naik sebagai galat supaya job mgmt-ip di-retry (upsert
+    # idempoten) dan rantainya dicoba lagi, bukan sukses diam
+    # dengan TR-069 tetap terkunci.
+    chained_job_id = None
+    if tr069_restore_profile_id is not None:
+        chained_job_id = await _enqueue_tr069_restore(
+            db, onu_id=onu.id, olt_id=onu.olt_id,
+            profile_id=tr069_restore_profile_id,
+            user_id=user.id, job=job)
     # Hanya perintah yang benar-benar terkirim (D23): daftar builder
     # memuat perintah sesudah titik gagal yang tidak pernah jalan.
     sent = [c for c in result.raw_command.split(" ; ") if c]
     detail = result.message or ("OK" if result.success else "The OLT rejected the command")
+    if chained_job_id is not None:
+        detail = (f"{detail}; TR-069 profile restore queued "
+                  f"(job {chained_job_id})")
     if result.success and kind == "wifi-clear" and not result.message:
         # Sukses parsial wajib mengaku parsial (putaran 233 D6):
         # firmware tidak bisa menghapus auth/key WPA lama (bukti
@@ -2357,10 +3207,7 @@ async def run_action(db: AsyncSession, onu_id: int, kind: str, body: dict,
                 getattr(result, "session_poisoned", False)),
             "disconnect_incomplete": bool(
                 getattr(result, "disconnect_incomplete", True)),
+            "chained_job_id": chained_job_id,
             "commands": sent}
 
 
-async def speed_profile_names(db: AsyncSession, ids: list[int]) -> list[str]:
-    """Nama device profile dari id baris speed_profiles (dipakai uji live)."""
-    rows = (await db.execute(select(SpeedProfile).where(SpeedProfile.id.in_(ids)))).scalars()
-    return [r.device_profile_id or r.name for r in rows]

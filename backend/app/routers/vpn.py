@@ -17,7 +17,7 @@ from app.core.deps import get_optional_user, require_roles
 from app.core.exceptions import ForbiddenError
 from app.core.rbac import MANAGERS, SUPERADMIN
 from app.models.user import User
-from app.schemas.base import PathId
+from app.schemas.base import DigitInt, PathId
 from app.schemas.vpn import (
     VpnListOut,
     VpnSettingsUpdate,
@@ -36,12 +36,20 @@ superadmin = require_roles({SUPERADMIN})
 
 @router.get("", response_model=VpnListOut)
 async def list_tunnels(response: Response,
+                       limit: DigitInt | None = Query(None, ge=1, le=5000),
+                       offset: DigitInt = Query(0, ge=0, le=1_000_000),
                        db: AsyncSession = Depends(get_db),
                        user: User = Depends(manager)):
     # Daftar membawa username tunnel, IP klien, dan route:
-    # no-store pola A253-1 (putaran 256).
+    # no-store pola A253-1 (putaran 256). Plafon daftar master
+    # putaran 286 berlaku juga di sini (putaran 288): tanpa
+    # limit halaman tunnels berplafon 5000, total global tetap
+    # di field total dan header X-Total-Count.
     response.headers["Cache-Control"] = "no-store"
-    return await svc.list_tunnels(db, user)
+    result = await svc.list_tunnels(db, user, limit=limit, offset=offset)
+    total = result["total"] if isinstance(result, dict) else result.total
+    response.headers["X-Total-Count"] = str(total)
+    return result
 
 
 @router.post("", response_model=VpnTunnelOut, status_code=status.HTTP_201_CREATED)
@@ -53,6 +61,27 @@ async def create_tunnel(body: VpnTunnelCreate, response: Response,
     # (putaran 271).
     response.headers["Cache-Control"] = "no-store"
     return await svc.create_tunnel(db, body.model_dump(), user)
+
+
+# Rute /settings wajib terdaftar sebelum /{tunnel_id}:
+# Starlette mencocokkan berurutan, dan PATCH
+# /settings tertelan rute tunnel_id bila didaftarkan
+# sesudahnya (putaran 304 A3).
+# PATCH metode jujur pembaruan sebagian (putaran 296);
+# PUT alias kompatibilitas semantik sama.
+@router.patch("/settings", response_model=VpnListOut)
+@router.put("/settings", response_model=VpnListOut)
+async def put_settings(body: VpnSettingsUpdate, response: Response,
+                       db: AsyncSession = Depends(get_db),
+                       user: User = Depends(superadmin)):
+    # Mengembalikan VpnListOut yang sama persis dengan GET
+    # daftar: no-store yang sama (putaran 271).
+    response.headers["Cache-Control"] = "no-store"
+    await svc.update_settings(
+        db, body.model_dump(exclude_unset=True), user.id)
+    await db.commit()
+    return await svc.list_tunnels(db, user)
+
 
 
 @router.patch("/{tunnel_id}", response_model=VpnTunnelOut)
@@ -78,19 +107,6 @@ async def sync_tunnels(response: Response,
                        user: User = Depends(superadmin)):
     response.headers["Cache-Control"] = "no-store"
     return VpnSyncOut.model_validate(await svc.sync_status(db))
-
-
-@router.put("/settings", response_model=VpnListOut)
-async def put_settings(body: VpnSettingsUpdate, response: Response,
-                       db: AsyncSession = Depends(get_db),
-                       user: User = Depends(superadmin)):
-    # Mengembalikan VpnListOut yang sama persis dengan GET
-    # daftar: no-store yang sama (putaran 271).
-    response.headers["Cache-Control"] = "no-store"
-    await svc.update_settings(
-        db, body.model_dump(exclude_unset=True), user.id)
-    await db.commit()
-    return await svc.list_tunnels(db, user)
 
 
 @router.get("/{tunnel_id}/mikrotik-script")

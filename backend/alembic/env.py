@@ -12,7 +12,17 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-config.set_main_option("sqlalchemy.url", settings.database_url)
+# URL diteruskan ke opsi config Alembic yang di belakangnya
+# configparser berinterpolasi (putaran 645): password database
+# berkarakter khusus tersimpan percent-encoded di URL config.ini
+# install.sh (mis. sandi%40kuat%21), dan % tunggal meledak
+# ValueError "invalid interpolation syntax" yang pesannya memuat
+# URL utuh termasuk password itu, sehingga alembic upgrade head
+# install/update selalu gagal. Escape % menjadi %% adalah bentuk
+# literal configparser; get_main_option di mode offline
+# mengembalikannya ke URL asli satu %.
+config.set_main_option(
+    "sqlalchemy.url", settings.database_url.replace("%", "%%"))
 target_metadata = Base.metadata
 
 

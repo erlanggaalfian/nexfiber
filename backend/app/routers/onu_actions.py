@@ -48,6 +48,12 @@ class LocationBody(RequestModel):
     zone_id: IdInt | None
     splitter_id: IdInt | None
     splitter_port: SplitterPort | None
+    # Opsional (putaran 379): Detail ONU mengedit Customer ID lewat
+    # endpoint ini, tetapi klien lama yang tidak mengirimnya harus
+    # tetap jalan. Tanpa validator teks di sini: service memvalidasi
+    # ulang lewat OnuInfoBody (clean_name menolak kosong/kontrol,
+    # null eksplisit ditolak, duplikat 409), satu tempat saja.
+    customer_id: str | None = Field(None, max_length=50)
     customer_name: str | None = Field(max_length=255)
     address: str | None = Field(max_length=500)
     contact: str | None = Field(max_length=100)
@@ -91,6 +97,11 @@ class VlanOption(BaseModel):
     number: int
     name: str
     is_management: bool
+    # Baris efektif per nomor untuk OLT ONU ini; has_egress
+    # meniru gerbang require_vlan_egress penambahan VLAN
+    # (putaran 280) supaya modal bisa menandai pilihan yang
+    # pasti ditolak backend.
+    has_egress: bool
 
 
 class NamedOption(BaseModel):
@@ -126,6 +137,15 @@ class ConfigOptionsOut(BaseModel):
     speed_profiles: list[SpeedProfileOption]
     onu_types: list[NamedOption]
     wan_modes: list[str]
+    # Penanda plafon MASTER_LIST_MAX per daftar dropdown
+    # (putaran 296, VLAN/profil putaran 322): True berarti
+    # daftar terpotong plafon dan tidak utuh; aditif, klien
+    # lama mengabaikannya.
+    vlans_truncated: bool = False
+    speed_profiles_truncated: bool = False
+    zones_truncated: bool = False
+    splitters_truncated: bool = False
+    onu_types_truncated: bool = False
 
 
 class RefreshIpOut(BaseModel):
@@ -179,8 +199,11 @@ async def update_location(onu_id: PathId, body: LocationBody, response: Response
                           db: AsyncSession = Depends(get_db),
                           user: User = Depends(get_current_user)) -> OnuDetail:
     response.headers["Cache-Control"] = "no-store"
+    # exclude_unset: customer_id opsional yang tidak dikirim tidak
+    # boleh menjadi null eksplisit (ditolak update_info); field
+    # wajib lain selalu terkirim karena required.
     return await onu_action_service.update_location(
-        db, onu_id, body.model_dump(), user)
+        db, onu_id, body.model_dump(exclude_unset=True), user)
 
 
 ActionKind = Literal[

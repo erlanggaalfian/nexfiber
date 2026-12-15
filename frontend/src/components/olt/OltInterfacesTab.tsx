@@ -2,10 +2,11 @@ import { ArrowClockwise } from "@phosphor-icons/react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { Drawer, Field, JobTrace, input, mutedTextXs } from "../crud";
-import { NoticeBanner, fmtTimeDay } from "../data";
+import { NoticeBanner, fmtTimeDay, mbpsParts } from "../data";
 import { Button } from "../ui/button";
 import { api, ApiError, type OltInterface, type OltInterfacesResponse } from "../../lib/api";
-import { DONE, useJob } from "../../lib/jobs";
+import { isJobActive, useJob, jobIsDone, jobStatusIs } from "../../lib/jobs";
+import { snapshotConflict } from "../../lib/formSchemas";
 import { TabHead } from "./TabHead";
 import { OltUplinkTable } from "./OltUplinkTable";
 
@@ -16,8 +17,8 @@ const isTenGig = (port: string) => port.toLowerCase().startsWith("xgei");
 
 /** Edit auto-nego/speed/duplex satu port uplink. Simpan = job push, jejak CLI-nya
  *  ditampilkan di tempat (JobTrace) supaya tidak perlu buka Logs untuk lihat perintahnya. */
-function PortConfigDrawer({ oltId, port, onClose, onJobDone }: {
-  oltId: number; port: OltInterface; onClose: () => void;
+function PortConfigDrawer({ oltId, port, livePort, onClose, onJobDone }: {
+  oltId: number; port: OltInterface; livePort?: OltInterface | null; onClose: () => void;
   /** Job tulis selesai: induk membaca ulang dengan force supaya
       cache stanza backend dilewati. */
   onJobDone: () => void;
@@ -25,18 +26,27 @@ function PortConfigDrawer({ oltId, port, onClose, onJobDone }: {
   // Nilai live null/tidak dikenal TIDAK dipaksa jadi disable/1000/full: itu akan
   // mengirim perubahan yang tidak pernah dipilih operator saat Simpan ditekan.
   // "unknown" memblokir Simpan sampai operator memilih nilai yang sebenarnya.
-  const [autoNego, setAutoNego] = useState(
-    port.auto_nego === "enable" ? "enable" : port.auto_nego === "disable" ? "disable" : "unknown",
-  );
-  const [speed, setSpeed] = useState(
-    PORT_SPEEDS.includes(port.speed as (typeof PORT_SPEEDS)[number]) ? port.speed! : "",
-  );
-  const [duplex, setDuplex] = useState(
-    port.duplex === "half" ? "half" : port.duplex === "full" ? "full" : "",
-  );
+  const valuesOf = (p: OltInterface) => ({
+    autoNego: p.auto_nego === "enable" ? "enable" : p.auto_nego === "disable" ? "disable" : "unknown",
+    speed: PORT_SPEEDS.includes(p.speed as (typeof PORT_SPEEDS)[number]) ? p.speed! : "",
+    duplex: p.duplex === "half" ? "half" : p.duplex === "full" ? "full" : "",
+  });
+  const [autoNego, setAutoNego] = useState(valuesOf(port).autoNego);
+  const [speed, setSpeed] = useState(valuesOf(port).speed);
+  const [duplex, setDuplex] = useState(valuesOf(port).duplex);
   const [jobId, setJobId] = useState<number | null>(null);
   const [initial, setInitial] = useState({ autoNego, speed, duplex });
-  const dirty = autoNego !== initial.autoNego || speed !== initial.speed || duplex !== initial.duplex;
+  /* Dirty dari payload efektif (putaran 285): mode enable
+     hanya mengirim auto_nego, jadi beralih ke disable,
+     mengubah speed, lalu kembali ke enable lama mengaktifkan
+     Save untuk job push no-op ke port produksi. Satu
+     pembangun payload untuk dirty dan kirim. */
+  const payloadOf = (v: { autoNego: string; speed: string; duplex: string }) =>
+    v.autoNego === "enable" ? { auto_nego: "enable" }
+      : v.autoNego === "disable" ? { auto_nego: "disable", speed: v.speed, duplex: v.duplex }
+        : null;
+  const payload = payloadOf({ autoNego, speed, duplex });
+  const dirty = JSON.stringify(payload) !== JSON.stringify(payloadOf(initial));
   const speeds = PORT_SPEEDS.filter((s) => s !== "10000" || isTenGig(port.name));
   /* Speed terbaca device di luar daftar yang bisa dipilih
      (mis. "auto" atau Mbps lain apa adanya dari parser) tidak
@@ -46,7 +56,10 @@ function PortConfigDrawer({ oltId, port, onClose, onJobDone }: {
      cadangan menampilkannya sebagai nilai device dan Save
      menuntut speed dari daftar (kelas cacat opsi cadangan
      putaran 259). */
-  const speedLabel = (s: string) => (Number(s) >= 1000 ? `${Number(s) / 1000} Gbps` : `${s} Mbps`);
+  const speedLabel = (s: string) => {
+    const n = Number(s);
+    return Number.isFinite(n) ? `${mbpsParts(n).label} ${mbpsParts(n).unit}` : s;
+  };
   const speedFallback = speed !== "" && !(speeds as readonly string[]).includes(speed)
     ? { value: speed, label: `${speedLabel(speed)} (device)` }
     : speed === "" && port.speed
@@ -54,26 +67,64 @@ function PortConfigDrawer({ oltId, port, onClose, onJobDone }: {
       : null;
   const canSave = autoNego !== "unknown"
     && (autoNego === "enable" || ((speeds as readonly string[]).includes(speed) && duplex !== ""));
+  /* Konflik snapshot melawan baris hidup (putaran 287):
+     drawer lama hanya memegang objek saat klik, jadi
+     perubahan port yang sama dari tab/pengelola lain
+     tertimpa diam-diam. Field speed/duplex ikut dinilai
+     saat beralih ke disable karena payload mengirimnya. */
+  const formValues = { autoNego, speed, duplex };
+  const liveValues = valuesOf(livePort ?? port);
+  /* Port hilang dari bacaan hidup selagi drawer terbuka
+     (putaran 297): induk mengirim livePort null hanya
+     bila bacaan terbaru tidak lagi memuat port ini, dan
+     job konfigurasi ke port yang sudah tidak terbaca
+     tidak boleh terkirim dari snapshot klik. */
+  const portGone = livePort === null;
+  const fieldChanged = (k: keyof typeof formValues) =>
+    k === "autoNego" ? formValues.autoNego !== initial.autoNego
+      : formValues.autoNego === "disable" && (initial.autoNego !== "disable" || formValues[k] !== initial[k]);
+  const conflict = snapshotConflict(initial, formValues, liveValues, fieldChanged);
+  const [adoptedJob, setAdoptedJob] = useState(false);
 
   const save = useMutation({
     mutationFn: () =>
       api<{ job_id: number }>(
         `/api/olts/${oltId}/interfaces/${encodeURIComponent(port.name)}/config`,
-        { method: "POST", json: autoNego === "enable"
-            ? { auto_nego: "enable" }
-            : { auto_nego: "disable", speed, duplex } },
+        { method: "POST", json: payload },
       ),
     // Drawer tetap terbuka: jejak CLI job baru berguna setelah job jalan.
     // Interfaces baru di-refresh saat job SELESAI, bukan saat queue dibuat.
     onSuccess: (r) => setJobId(r.job_id),
+    /* 409 ber-active_job_id: tonton job konfigurasi port
+       yang berjalan (putaran 287). Job adopsi bisa membawa
+       payload lain, jadi suksesnya tidak langsung mengaku
+       payload drawer ini yang diterapkan. */
+    onError: (e) => {
+      if (e instanceof ApiError && e.activeJobId !== undefined) {
+        setAdoptedJob(true);
+        setJobId(e.activeJobId);
+        save.reset();
+      }
+    },
   });
   const job = useJob(jobId);
   useEffect(() => {
-    if (jobId !== null && job.data && DONE.has(job.data.status)) {
+    if (jobId !== null && job.data && jobIsDone(job.data.status)) {
       onJobDone();
-      if (job.data.status === "success") setInitial({ autoNego, speed, duplex });
+      if (jobStatusIs(job.data.status, "success") && !adoptedJob) setInitial({ autoNego, speed, duplex });
     }
   }, [job.data?.status]); // eslint-disable-line react-hooks/exhaustive-deps
+  /* Job adopsi yang hasilnya persis payload drawer ini
+     membasiskan ulang dirty sesudah bacaan hidup tiba;
+     hasil berbeda tetap kotor untuk ditinjau operator. */
+  const livePayloadKey = JSON.stringify(payloadOf(liveValues));
+  const formPayloadKey = JSON.stringify(payload);
+  useEffect(() => {
+    if (adoptedJob && jobStatusIs(job.data?.status, "success") && livePayloadKey === formPayloadKey) {
+      setInitial(liveValues);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [adoptedJob, job.data?.status, livePayloadKey, formPayloadKey]);
   // Pola VlanDrawer: mutasi selesai begitu job_id diterima, jadi busy
   // harus mengikuti job-nya, bukan mutasinya. Selagi job berjalan drawer
   // tidak bisa ditutup dan Simpan tidak bisa mengirim job kedua; sesudah
@@ -82,20 +133,22 @@ function PortConfigDrawer({ oltId, port, onClose, onJobDone }: {
   // tidak boleh mengunci drawer sibuk selamanya: JobTrace
   // menampilkan galatnya dan busy lepas supaya drawer bisa ditutup
   // atau Simpan dicoba lagi (pola diagRunning Detail ONU).
-  const jobRunning = jobId !== null && !job.isError && !(job.data && DONE.has(job.data.status));
+  const jobRunning = isJobActive(jobId, job);
 
   return (
     <Drawer
       title={`Configure ${port.name}`}
       onClose={onClose}
-      onSubmit={() => { if (canSave && dirty && !jobRunning) save.mutate(); }}
+      onSubmit={() => { if (canSave && dirty && !jobRunning && !portGone) save.mutate(); }}
       busy={save.isPending || jobRunning}
       dirty={dirty && !jobRunning}
-      disabled={!canSave || !dirty || jobRunning}
+      disabled={portGone || !canSave || !dirty || jobRunning}
       disabledReason={!canSave ? "The live status of this port is unknown; select the actual auto-negotiation, speed, and duplex values before saving." : undefined}
       submitDescribedBy={autoNego !== "enable" ? "iface-save-consequence" : undefined}
       error={save.error?.message}
     >
+      {portGone && <NoticeBanner tone="warn" role="status" className="mb-4">This port no longer appears in the latest device reading, so its settings cannot be saved from here. Close this drawer and read the ports again.</NoticeBanner>}
+      {conflict && <NoticeBanner tone="warn" role="status" className="mb-4">This port changed on the server while you were editing. Saving overwrites the same settings with your values; review before saving.</NoticeBanner>}
       {/* Penjelasan negosiasi aktif lewat prop hint Field yang
           terhubung aria-describedby (putaran 201): paragraf lepas
           lama tidak terbaca saat select difokuskan, padahal ia
@@ -143,7 +196,7 @@ function PortConfigDrawer({ oltId, port, onClose, onJobDone }: {
 export function OltInterfacesTab({ oltId, inactive = false }: { oltId: number; inactive?: boolean }) {
   const qc = useQueryClient();
   const [edit, setEdit] = useState<OltInterface | null>(null);
-  // Baca ulang eksplisit mengirim force=1 supaya backend membaca
+  // Baca ulang eksplisit mengirim force=true supaya backend membaca
   // device sungguhan saat itu juga; buka tab biasa menerima
   // potret bacaan terakhir seketika dan backend menyegarkannya
   // di latar belakang (bacaan CLI penuh 7-60 detik).
@@ -160,15 +213,21 @@ export function OltInterfacesTab({ oltId, inactive = false }: { oltId: number; i
     queryFn: () => {
       const force = forceRef.current;
       forceRef.current = false;
-      return api<OltInterfacesResponse>(`/api/olts/${oltId}/interfaces${force ? "?force=1" : ""}`);
+      return api<OltInterfacesResponse>(`/api/olts/${oltId}/interfaces${force ? "?force=true" : ""}`);
     },
     staleTime: 30_000,
     // Selama penyegaran latar belakang berjalan, ambil ulang
     // berkala sampai potret berganti; sesudahnya berhenti.
-    refetchInterval: (query) => query.state.data?.refreshing ? 4_000 : false,
+    /* Drawer konfigurasi terbuka: potret cache backend dibaca
+       ulang berkala tanpa force supaya konflik suntingan
+       bersamaan terdeteksi; sesi CLI hanya dari Baca ulang
+       eksplisit (putaran 289). */
+    refetchInterval: (query) => query.state.data?.refreshing ? 4_000 : edit ? 15_000 : false,
     // Tabel tidak kosong selama Baca ulang berjalan: data lama
-    // tetap tampil sampai bacaan baru tiba.
-    placeholderData: (prev) => prev,
+    // tetap tampil sampai bacaan baru tiba. Hanya dari OLT
+    // yang sama: potret port OLT sebelumnya tidak tampil di
+    // tab OLT baru (putaran 285).
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] === oltId ? prev : undefined),
     // Baca live memakai sesi CLI: refocus jendela tidak boleh memicu
     // baca ulang sendiri (global true di main.tsx). Tombol Baca ulang
     // tetap bekerja lewat q.refetch() eksplisit.
@@ -214,9 +273,9 @@ export function OltInterfacesTab({ oltId, inactive = false }: { oltId: number; i
       {/* Coba lagi keadaan galat TableCard ikut membaca
           device sungguhan lewat force, sama semantiknya
           dengan Baca ulang kepala (putaran 163). */}
-      <OltUplinkTable query={{ ...q, data: items, refetch: () => { forceRef.current = true; q.refetch(); } }} onEdit={setEdit} rereading={q.isFetching}
+      <OltUplinkTable query={{ ...q, data: items, refetch: () => { forceRef.current = true; q.refetch(); } }} onEdit={setEdit} editingName={edit?.name ?? null} rereading={q.isFetching}
                       onReread={() => { forceRef.current = true; q.refetch(); }} />
-      {edit && <PortConfigDrawer oltId={oltId} port={edit} onClose={() => setEdit(null)}
+      {edit && <PortConfigDrawer oltId={oltId} port={edit} livePort={items ? (items.find((p) => p.name === edit.name) ?? null) : edit} onClose={() => setEdit(null)}
         onJobDone={() => { forceRef.current = true; qc.invalidateQueries({ queryKey: ["olts", oltId, "interfaces"] }); }} />}
     </>
   );

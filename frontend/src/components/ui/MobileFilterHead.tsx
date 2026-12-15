@@ -82,8 +82,12 @@ export function MobileFilterHead({ activeCount, children, className = "" }: {
            kepala panel Filter lainnya Configured mb-4); mt-3
            lama menyamakan kepala ke panel dengan ritme antar
            kontrol di dalam panel padahal kepala adalah blok
-           judulnya (putaran 172). */
-        <div id={panelId} className="mt-4 flex animate-[entrance-rise_var(--motion-fade)_ease-out] flex-wrap items-end gap-x-3 gap-y-4 motion-reduce:animate-none">{children}</div>
+           judulnya (putaran 172). Panelnya grup bernama seperti
+           panel Filter lainnya Configured: div generik lama tidak
+           bernama bagi pembaca layar yang melompat antar grup,
+           padahal toggle-nya sudah menunjuk panel ini lewat
+           aria-controls (putaran 333). */
+        <div id={panelId} role="group" aria-label="Filter options" className="mt-4 flex animate-[entrance-rise_var(--motion-fade)_ease-out] flex-wrap items-end gap-x-3 gap-y-4 motion-reduce:animate-none">{children}</div>
       )}
     </div>
   );

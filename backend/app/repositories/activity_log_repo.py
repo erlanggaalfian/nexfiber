@@ -6,10 +6,11 @@ place that enforces that at the code level.
 import ipaddress
 from datetime import UTC, datetime
 
-from sqlalchemy import and_, any_, func, literal, or_, select, true
+from sqlalchemy import and_, any_, false, func, literal, or_, select, true, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
+from app.core.exceptions import db_safe_text
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
 from app.models.activity_log import ActivityLog
@@ -91,8 +92,15 @@ async def log_activity(
             job_id=job_id,
             olt_id=olt_id,
             onu_id=onu_id,
-            raw_command=redact_secrets(raw_command) if raw_command else raw_command,
-            raw_output=redact_secrets(raw_output) if raw_output else raw_output,
+            # db_safe_text bersama redaksi: raw ber-NUL/surogat
+            # tunggal ditolak kolom text dan insert log-nya
+            # gagal, membuang jejak audit aksi itu (putaran
+            # 287 D1). before/after JSONB dibersihkan lewat
+            # _scrub_value -> _json_safe_value.
+            raw_command=db_safe_text(redact_secrets(raw_command))
+            if raw_command else raw_command,
+            raw_output=db_safe_text(redact_secrets(raw_output))
+            if raw_output else raw_output,
             before=before,
             after=after,
             ip_address=_valid_ip(ip_address),
@@ -153,7 +161,10 @@ def _bounded_entity_id(entity_id: str | None) -> str | None:
     Username utuh tetap tercatat pemanggil di after.username."""
     if entity_id is None:
         return None
-    return str(entity_id)[:50]
+    # NUL/surogat tunggal (username percobaan login dari JSON
+    # ber-escape \\u0000) ditolak kolom text sama seperti
+    # kelebihan panjang: bersihkan sebelum potong (287 D1).
+    return db_safe_text(str(entity_id))[:50]
 
 
 def _valid_ip(ip_address: str | None) -> str | None:
@@ -256,6 +267,24 @@ RAW_LIST_LIMIT = 4000
 RAW_DETAIL_LIMIT = 100_000
 
 
+def has_raw_expr():
+    """Penanda raw terisi untuk baris daftar log (satu definisi
+    untuk daftar Logs, log per ONU, dan mode ramping dashboard).
+
+    substr(col, 1, 1) mengambil irisan TOAST satu karakter,
+    sedangkan length(text) mendetoast datum penuh untuk
+    menghitung karakternya: bentuk lama membayar detoast utuh
+    kedua kolom raw (transkrip running-config bisa ter-TOAST
+    besar) pada tiap baris halaman hanya untuk boolean ini,
+    mengalahkan batas substr kepala raw di sampingnya
+    (putaran 318 E). Semantik sama persis: NULL dan string
+    kosong bukan raw, teks apa pun selain itu raw."""
+    return func.coalesce(or_(
+        func.substr(ActivityLog.raw_command, 1, 1) != "",
+        func.substr(ActivityLog.raw_output, 1, 1) != "",
+    ), false()).label("has_raw")
+
+
 def _display_columns(raw_limit: int):
     # raw_limit <= 0 = mode ramping (dashboard): kolom raw tidak
     # disentuh sama sekali selain penanda has_raw, karena ActivityFeed
@@ -270,12 +299,8 @@ def _display_columns(raw_limit: int):
     else:
         cmd_head = literal(None).label("raw_command_head")
         out_head = literal(None).label("raw_output_head")
-    has_raw = or_(
-        func.coalesce(func.length(ActivityLog.raw_command), 0) > 0,
-        func.coalesce(func.length(ActivityLog.raw_output), 0) > 0,
-    ).label("has_raw")
     return (ActivityLog, User.username, Olt.name, Onu.serial_number,
-            cmd_head, out_head, has_raw)
+            cmd_head, out_head, has_raw_expr())
 
 
 def _display_options():
@@ -332,6 +357,103 @@ def _scoped_logs(stmt, scope: Scope, viewer_id: int | None):
     return stmt.where(in_scope)
 
 
+# Plafon kedalaman probe lateral halaman log ter-scope
+# (putaran 431 E): batas per cabang adalah offset+size,
+# jadi halaman dalam (page sampai 10.000, size sampai 200)
+# mengembalikan sampai 2.000.000 kandidat PER OLT cakupan
+# plus cabang viewer untuk digabung dan diurutkan top-N.
+# Manfaat lateral adalah cakupan jarang di dekat ujung
+# indeks pada halaman dangkal (dashboard 11 baris, halaman
+# awal Logs); di atas plafon ini bentuk sapuan indeks
+# global _filtered melayani, yang kerjanya sebatas entri
+# yang disapu sampai offset+size kecocokan dan tidak pernah
+# berkelipatan jumlah OLT. Semantik kedua bentuk identik:
+# cabang lateral diturunkan dari definisi _scoped_logs
+# yang sama (putaran 324).
+_SCOPED_LOG_PROBE_MAX = 5_000
+
+
+def _selective_log_filter(filters: dict) -> bool:
+    """Filter selektif bukan-OLT tanpa olt_id eksplisit
+    (putaran 474 E): category/actions/user_id/success membuat
+    probe lateral per OLT memindai jauh melampaui batas
+    cabangnya dan mengulang sapuan itu per OLT cakupan,
+    sedangkan since/until terikat rentang created_at indeks
+    OLT dan olt_id eksplisit menyisakan satu cabang nyata."""
+    if filters.get("olt_id") is not None:
+        return False
+    return (filters.get("category") is not None
+            or bool(filters.get("actions"))
+            or filters.get("user_id") is not None
+            or filters.get("success") is not None)
+
+
+async def _scoped_page_cte(db: AsyncSession, scope: Scope,
+                           viewer_id: int | None, filters: dict,
+                           page: int, size: int):
+    """CTE halaman log ter-scope tanpa q: probe lateral per OLT.
+
+    Scope menjadi array di dalam statement yang sama
+    (unnest atas subquery scope), jadi halaman tetap satu
+    statement seperti bentuk sebelumnya; tiap OLT diprobe
+    terurut menurun sebatas offset+size baris cocok
+    saringan yang sama, cabang viewer diprobe dengan batas
+    yang sama, lalu gabungannya diurutkan dan dipotong
+    menjadi halaman. Baris yang disentuh terbatas (jumlah
+    OLT cakupan + 1) x (offset+size) entri indeks, bukan
+    sapuan (created_at, id) sampai kecocokan jarang
+    ditemukan. Scope kosong tanpa viewer menghasilkan
+    halaman kosong jujur (unnest array kosong); scope
+    kosong dengan viewer tetap melayani cabang viewernya,
+    sama seperti _scoped_logs.
+    """
+    offset = (page - 1) * size
+    probe_limit = offset + size
+    branches = []
+    # Scope produksi adalah Select id OLT; pemanggil repo
+    # lama boleh meneruskan daftar id polos (scoped()
+    # menerima keduanya), jadi bentuk array-nya mengikuti.
+    if hasattr(scope, "scalar_subquery"):
+        scope_array = func.array(scope.scalar_subquery())
+    else:
+        from sqlalchemy.dialects.postgresql import array as pg_array
+
+        scope_array = pg_array([int(i) for i in scope])
+    id_rows = select(
+        func.unnest(scope_array).label("olt_id")).subquery()
+    probe = (_apply_filters(
+                select(ActivityLog.id, ActivityLog.created_at)
+                .where(ActivityLog.olt_id == id_rows.c.olt_id),
+                **filters)
+             .order_by(ActivityLog.created_at.desc(),
+                       ActivityLog.id.desc())
+             .limit(probe_limit).lateral("log_probe"))
+    branches.append(
+        select(probe.c.id, probe.c.created_at)
+        .select_from(id_rows.join(probe, true())))
+    if viewer_id is not None:
+        branches.append(
+            _apply_filters(
+                select(ActivityLog.id, ActivityLog.created_at)
+                .where(ActivityLog.olt_id.is_(None),
+                       ActivityLog.user_id == viewer_id),
+                **filters)
+            .order_by(ActivityLog.created_at.desc(),
+                      ActivityLog.id.desc())
+            .limit(probe_limit))
+    if not branches:
+        candidates = (select(ActivityLog.id, ActivityLog.created_at)
+                      .where(false()).subquery())
+    elif len(branches) == 1:
+        candidates = branches[0].subquery()
+    else:
+        candidates = union_all(*branches).subquery()
+    return (select(candidates.c.id, candidates.c.created_at)
+            .order_by(candidates.c.created_at.desc(),
+                      candidates.c.id.desc())
+            .offset(offset).limit(size).cte("page"))
+
+
 async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int | None,
                  user_id: int | None, actions: list[str] | None = None,
                  category: str | None = None, since: datetime | None = None,
@@ -369,12 +491,76 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
     # LIMIT. Total yang dikembalikan 0 berarti "tidak dihitung" —
     # pemanggil yang menampilkan total wajib membiarkan
     # count_total=True.
-    page_cte = (_filtered(
-        select(ActivityLog.id, ActivityLog.created_at)
-        .select_from(ActivityLog))
-        .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
-        .offset((page - 1) * size).limit(size)
-        .cte("page"))
+    # Jalur ber-q: himpunan terfilter dimaterialisasi sekali
+    # (putaran 312 E, pola _search_ctes Configured putaran 243).
+    # Saringan q adalah OR empat ILIKE trigram + dua subquery
+    # ARRAY username/serial; CTE halaman dan CTE total yang
+    # masing-masing menilainya membayar BitmapOr + InitPlan dua
+    # kali per pencarian, padahal halaman ber-q memang tidak
+    # bisa berhenti dini di LIMIT lewat urutan indeks (hasil
+    # bitmap tetap diurutkan), jadi tidak ada keuntungan
+    # berhenti-dini yang hilang. Jalur tanpa q mempertahankan
+    # CTE halaman berhenti-di-LIMIT di bawah.
+    filtered_cte = None
+    if q:
+        filtered_cte = _filtered(
+            select(ActivityLog.id, ActivityLog.created_at)
+            .select_from(ActivityLog)).cte(
+                "filtered").prefix_with(
+                    "MATERIALIZED", dialect="postgresql")
+        page_cte = (select(filtered_cte.c.id,
+                           filtered_cte.c.created_at)
+                    .order_by(filtered_cte.c.created_at.desc(),
+                              filtered_cte.c.id.desc())
+                    .offset((page - 1) * size).limit(size)
+                    .cte("page"))
+    elif scope is not None and page * size <= _SCOPED_LOG_PROBE_MAX \
+            and not _selective_log_filter(filters):
+        # Filter selektif bukan-OLT (category/actions/user_id/
+        # success) tanpa olt_id eksplisit tidak ikut probe
+        # lateral (putaran 474 E): tiap cabang OLT harus
+        # memindai jauh melampaui offset+size baris untuk
+        # menemukan kecocokan sebanyak itu, dan sapuan itu
+        # diulang per OLT cakupan (indeks kategori/user/action
+        # disapu awalannya sekali per cabang, atau indeks OLT
+        # membayar heap fetch kolom saringan di luar INCLUDE
+        # per kandidat). Bentuk _filtered di bawah menilai
+        # saringan yang sama sekali lewat indeks selektifnya
+        # dan berhenti di LIMIT; semantiknya identik karena
+        # cabang lateral diturunkan dari definisi yang sama.
+        # Dengan olt_id eksplisit cabang nyata tinggal satu
+        # OLT, jadi probe lateral tetap dipakai.
+        # Halaman ter-scope tanpa q sebagai probe lateral per
+        # OLT (putaran 324 E): bentuk _filtered berhenti di
+        # LIMIT hanya bila log cakupan padat di dekat ujung
+        # indeks (created_at, id); viewer ber-cakupan jarang
+        # (OLT nonaktif/baru/terhapus, Admin baru) menyapu
+        # indeks lintas partisi sampai size baris cocok
+        # ditemukan, atau sampai ujung seluruh retensi bila
+        # tidak ada. Probe per OLT lewat indeks
+        # (olt_id, created_at) membatasi baris yang disentuh
+        # ke (OLT cakupan + cabang viewer) x (offset+size)
+        # entri; cabang viewer (olt_id NULL, aktor viewer)
+        # diprobe lewat (user_id, created_at). Saringan
+        # _apply_filters yang sama menilai tiap cabang, jadi
+        # himpunan kandidat identik dengan _scoped_logs:
+        # cabang OLT = filter + olt_id OLT itu, cabang viewer
+        # = filter + olt_id NULL + user_id viewer. CTE total
+        # di bawah tidak berubah. Kedalaman di atas
+        # _SCOPED_LOG_PROBE_MAX jatuh ke bentuk _filtered di
+        # bawah (putaran 431 E): kandidat lateral per cabang
+        # sebanding kedalaman halaman, jadi halaman dalam
+        # membayar kelipatan jumlah OLT atas baris yang
+        # sebenarnya hanya perlu disapu sekali.
+        page_cte = await _scoped_page_cte(
+            db, scope, viewer_id, filters, page, size)
+    else:
+        page_cte = (_filtered(
+            select(ActivityLog.id, ActivityLog.created_at)
+            .select_from(ActivityLog))
+            .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
+            .offset((page - 1) * size).limit(size)
+            .cte("page"))
     raw_limit = RAW_LIST_LIMIT if include_raw else 0
     if not count_total:
         stmt = (_join_display(
@@ -396,9 +582,16 @@ async def search(db: AsyncSession, scope: Scope, *, q: str | None, olt_id: int |
     from app.core.db import set_parallel_scan_tuning
 
     await set_parallel_scan_tuning(db)
-    total_cte = (_filtered(
-        select(func.count().label("n")).select_from(ActivityLog))
-        .cte("total"))
+    if filtered_cte is not None:
+        # Total menghitung himpunan materialisasi yang sama
+        # dengan CTE halaman: saringan q dinilai sekali dan
+        # total tidak bisa menyimpang dari halamannya.
+        total_cte = (select(func.count().label("n"))
+                     .select_from(filtered_cte).cte("total"))
+    else:
+        total_cte = (_filtered(
+            select(func.count().label("n")).select_from(ActivityLog))
+            .cte("total"))
     stmt = (_join_display(
                 select(*_display_columns(raw_limit), total_cte.c.n)
                 .options(_display_options())

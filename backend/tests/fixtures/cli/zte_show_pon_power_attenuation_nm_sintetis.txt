@@ -1,0 +1,5 @@
+show pon power attenuation gpon-onu_1/4/1:11
+Wavelength  OLT                   ONU                  Attenuation
+1310nm      Rx :-18.240(dbm)      Tx:2.250(dbm)        20.490(dB)
+1490nm      Tx :7.236(dbm)        Rx:-26.576(dbm)      33.812(dB)
+OLT#

@@ -71,6 +71,15 @@ _HOSTNAME_RE = re.compile(
     r"([a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)"
     r"(\.[a-zA-Z0-9]([a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*$")
 _IPV4_SHAPED_RE = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$")
+# Label numerik inet_aton: desimal (termasuk oktal berawalan 0)
+# atau heksadesimal 0x... Host yang SEMUA labelnya begini bukan
+# nama host: resolver menafsirkannya sebagai alamat IP
+# (127.1, 2130706433, 0x7f000001 semuanya 127.0.0.1; 1.2.3
+# adalah 1.2.0.3), jadi ia menembus cek loopback di bawah dan
+# menunjuk alamat lain dari yang dibaca operator (putaran 341,
+# sisa tercatat putaran 332). TLD nama host tidak pernah
+# semua-angka, jadi penolakan ini tidak membuang nama sah.
+_INET_ATON_LABEL_RE = re.compile(r"^(0[xX][0-9a-fA-F]+|[0-9]+)$")
 
 
 def normalize_host_token(value: object, label: str, *,
@@ -83,7 +92,11 @@ def normalize_host_token(value: object, label: str, *,
     angka) wajib IPv4 unicast sah: 999.999.999.999, 224.0.0.5,
     dan 0.0.0.0 sebelumnya lolos sebagai "nama host" di server
     SIP/NTP dan host URL ACS, lalu tersimpan sebagai master yang
-    tidak pernah menjawab. Nama host dinilai per label (huruf/
+    tidak pernah menjawab. Bentuk inet_aton semua-label-numerik
+    bukan empat kelompok (127.1, 2130706433, 0x7f000001) juga
+    ditolak: resolver menafsirkannya sebagai alamat IP
+    (ketiganya 127.0.0.1), menembus cek loopback di bawah.
+    Nama host dinilai per label (huruf/
     angka, tanda hubung tidak di tepi label): a;b, -bad-, dan
     a..b bukan nama yang bisa diresolusi resolver mana pun.
     allow_loopback=False untuk host yang dijangkau device
@@ -91,9 +104,26 @@ def normalize_host_token(value: object, label: str, *,
     if not isinstance(value, str) or not value.strip():
         raise StaticIpv4Error(f"{label} must be a valid hostname or IPv4 address")
     host = value.strip()
-    if _IPV4_SHAPED_RE.match(host):
+    # Titik akar FQDN (sip.example.id.) adalah bentuk nama host
+    # sah dari salin-tempel DNS; bentuk kanonisnya tanpa titik
+    # akar (putaran 332). Kanonisasi mendahului penilaian IPv4
+    # dan loopback di bawah: localhost. dan 127.0.0.1. dinilai
+    # sebagai loopback yang sama, bukan celah allow_loopback.
+    # Titik ganda tetap ditolak regex label sesudah satu titik
+    # akar dilepas.
+    if host.endswith("."):
+        host = host[:-1]
+    if _IPV4_SHAPED_RE.fullmatch(host):
         return normalize_ipv4(host, label, allow_loopback=allow_loopback)
-    if not _HOSTNAME_RE.match(host):
+    if all(_INET_ATON_LABEL_RE.fullmatch(part)
+           for part in host.split(".")):
+        # Bentuk inet_aton bukan empat kelompok (127.1, 1.2.3,
+        # 2130706433, 0x7f000001): wajib ditulis IPv4 kanonis,
+        # bukan disimpan sebagai "nama host" yang resolver
+        # device tafsirkan ke alamat lain/loopback.
+        raise StaticIpv4Error(
+            f"{label} must be a valid hostname or IPv4 address")
+    if not _HOSTNAME_RE.fullmatch(host):
         raise StaticIpv4Error(f"{label} must be a valid hostname or IPv4 address")
     if not allow_loopback and (
             host.lower() == "localhost"
@@ -103,6 +133,93 @@ def normalize_host_token(value: object, label: str, *,
         # MikroTik/ONU/OLT ia tidak pernah menjangkau server.
         raise StaticIpv4Error(f"{label} must not be a loopback address")
     return host
+
+
+def validate_url_host(host: str, label: str, *,
+                      allow_loopback: bool = True) -> None:
+    """Host URL layanan sah, atau StaticIpv4Error.
+
+    Satu definisi untuk validator simpan URL TR-069 dan builder
+    CLI TR-069 (putaran 372): host IPv6 dinilai ipaddress
+    (unspecified/multicast ditolak, bentuk v4-mapped dinilai
+    dari IPv4 tertanamnya putaran 350), host lain lewat
+    normalize_host_token, dan link-local IPv4 ikut ditolak
+    saat loopback tidak diizinkan karena URL yang dikirim ke
+    ONU tidak boleh menunjuk segmen ONU itu sendiri.
+
+    Host IPv6 reserved ikut ditolak (putaran 612), paritas
+    penolakan reserved pada host IPv4 dan IPv4 tertanam
+    mapped: 100::1 discard-only, ::127.0.0.1 IPv4-compatible
+    usang, 64:ff9b::/96 NAT64, dan 5f00::/16 SRv6 SID tidak
+    pernah menjawab sebagai server, jadi URL ACS berhost itu
+    terkirim ke ONU dan job sukses tanpa ONU pernah inform.
+    Satu-satunya reserved yang sah adalah ::1 saat loopback
+    diizinkan (NBI server-side). Bentuk 6to4 dinilai dari
+    IPv4 tertanamnya seperti mapped: 2002:7f00:1::1 menanam
+    127.0.0.1 dan menembus cek loopback yang sama.
+    """
+    if ":" in host:
+        try:
+            addr = ipaddress.ip_address(host)
+        except ValueError:
+            raise StaticIpv4Error(
+                f"URL {label} is invalid: invalid IPv6 host") from None
+        embedded = getattr(addr, "ipv4_mapped", None) \
+            or getattr(addr, "sixtofour", None)
+        if embedded is not None:
+            if embedded.is_unspecified or embedded.is_multicast \
+                    or embedded.is_reserved or (
+                        not allow_loopback and (
+                            embedded.is_loopback
+                            or embedded.is_link_local)):
+                raise StaticIpv4Error(
+                    f"URL {label} is invalid: host must be a "
+                    "valid unicast address")
+        elif addr.is_unspecified or addr.is_multicast or (
+                addr.is_reserved
+                and not (allow_loopback and addr.is_loopback)) or (
+                not allow_loopback
+                and (addr.is_loopback or addr.is_link_local)):
+            raise StaticIpv4Error(
+                f"URL {label} is invalid: host must be a "
+                "valid unicast address")
+        return
+    canonical = normalize_host_token(
+        host, f"Host URL {label}", allow_loopback=allow_loopback)
+    if not allow_loopback:
+        try:
+            addr4 = ipaddress.IPv4Address(canonical)
+        except ValueError:
+            addr4 = None
+        if addr4 is not None and addr4.is_link_local:
+            raise StaticIpv4Error(
+                f"URL {label} is invalid: host must be a "
+                "valid unicast address")
+
+
+# Path URI RFC 3986 (path-abempty): segmen pchar saja, yaitu
+# unreserved, sub-delims, ":", "@", dan percent-encoding utuh.
+_URL_PATH_RE = re.compile(
+    r"(?:/(?:[A-Za-z0-9\-._~!$&'()*+,;=:@]|%[0-9A-Fa-f]{2})*)*")
+
+
+def validate_url_path(path: str, label: str) -> None:
+    """Path URL layanan sah, atau StaticIpv4Error (putaran 656).
+
+    Satu definisi untuk validator simpan URL TR-069, builder CLI
+    TR-069, dan jalur baca acs_url: ketiganya sebelumnya hanya
+    menilai skema/host/port/kredensial/query/fragment/spasi/
+    kontrol, jadi path berbackslash, pipa, kurung, non-ASCII,
+    atau percent-encoding rusak (%zz) tersimpan lalu terkirim
+    apa adanya ke ONU. Karakter itu bukan URI sah: klien HTTP
+    ONU membacanya berbeda (backslash sebagai pemisah) atau
+    menolaknya, sementara job push mengaku sukses dan ONU
+    tidak pernah inform. Path kosong dan "/" tetap sah.
+    """
+    if not _URL_PATH_RE.fullmatch(path):
+        raise StaticIpv4Error(
+            f"URL {label} is invalid: path contains characters "
+            "that are not valid in a URL")
 
 
 def normalize_ipv4_network(value: object, label: str, *,
@@ -179,6 +296,25 @@ def normalize_netmask(value: object) -> str:
         raise StaticIpv4Error(
             "Invalid subnet mask: 0.0.0.0 is not an interface mask")
     return str(network.netmask)
+
+
+def parse_netmask(value: object) -> str | None:
+    """Mask titik yang dilaporkan device -> kanonis, atau None.
+
+    Pasangan parse_host_ipv4 untuk mask: render perangkat
+    (CLI ip-host, pohon ACS SubnetMask) selalu mask titik,
+    jadi token prefix polos "24" adalah keluaran
+    bergeser/rusak, bukan mask /24. ip_network(
+    f"0.0.0.0/{token}") menafsirkan token itu sebagai prefix
+    dan mengarang 255.255.255.0 (putaran 497 D1); penilaian
+    lewat normalize_netmask yang sama dengan jalur tulis
+    menolaknya sebagai tidak terbaca. Mask 0.0.0.0 dan tidak
+    kontigu juga None, sama seperti parser mask sebelumnya.
+    """
+    try:
+        return normalize_netmask(value)
+    except StaticIpv4Error:
+        return None
 
 
 def normalize_static_ipv4(

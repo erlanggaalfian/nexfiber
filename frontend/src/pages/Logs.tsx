@@ -8,14 +8,15 @@ import { memo, useCallback, useDeferredValue, useEffect, useId, useState } from 
 import { useSearchParams } from "react-router";
 import { DEFAULT_PAGE_SIZE, FilterStateNote, FooterPager, MetaSegments, MobileCard, MobileCardHead, PAGE_SIZES, SearchField, TableCard, cardMetaFirst, cardMetaNext, cellSub, filterInput, filterLabel, focusFirstVisible, metaLabel, orDashSr, wrapCenterRow, wrapRow, monoNowrap, monoBreak, mutedText, strongBreak, blockBreak, errorText, hoverTransition } from "../components/crud";
 import { ModalShell } from "../components/onu/modals/ModalShell";
-import { NoticeBanner, PageTitle, PairedTime, fmtAgo, fmtDateTime, fmtDateTimeSec, jakartaDayKey } from "../components/data";
+import { NoticeBanner, PageTitle, PairedTime, fmtAgo, fmtDateTime, fmtDateTimeSec, jakartaDayKey, oltLabelById, oltOptionLabel, retryRestoringFocus, usernameOf, isManagerRole } from "../components/data";
 import { Button } from "../components/ui/button";
 import { CountPill, InfoTag, TonePill } from "../components/ui/StatusBadge";
 import { PageFooter } from "../components/ui/Pagination";
 import { MobileFilterHead } from "../components/ui/MobileFilterHead";
 import { actionTitle } from "../lib/actionTitles";
 import { canonicalIdParam } from "../lib/pagination";
-import { ApiError, api, qs, type LogPage, type LogRow, type Olt, type User } from "../lib/api";
+import { ApiError, api, apiList, listTruncation, qs, type LogPage, type LogRow, type Olt, type User } from "../lib/api";
+import { useAuth } from "../lib/auth";
 
 export const LOG_CATEGORIES: { value: string; label: string }[] = [
   { value: "", label: "All categories" },
@@ -28,6 +29,37 @@ export const LOG_CATEGORIES: { value: string; label: string }[] = [
   { value: "login", label: "Login" },
 ];
 const CATEGORIES = LOG_CATEGORIES;
+
+/* Label kategori satu sumber untuk kolom tabel, segmen kartu
+   mobile, dan baris dialog detail (putaran 602): kategori lama
+   hanya tampil sebagai pill di tabel desktop, kartu mobile dan
+   dialog detail tidak menyebutnya sama sekali sehingga hasil
+   saringan kategori di ponsel tidak bisa dibedakan kategorinya
+   tanpa menebak dari kode aksi. Nilai tak dikenal tampil apa
+   adanya, bukan hilang. */
+/* Kategori spasi-saja bukan kategori: pill dan segmen kosong
+   lama tidak menyatakan apa pun, padahal kategori tak dikenal
+   lain tampil apa adanya. Dinilai hasil trim seperti nilai
+   kosong lain (putaran 628), tanpa peka huruf supaya kategori
+   warisan berhuruf besar tetap berlabel kanoniknya, bukan
+   tampil mentah seperti "SERVICE" melewati "Service and data"
+   (putaran 663). */
+const categoryLabel = (category: string): string =>
+  CATEGORIES.find((c) => c.value === category.trim().toLowerCase())?.label ?? (category.trim() || "No category");
+
+/* Aktor log satu penilaian untuk tabel, kartu, dialog, dan nama
+   aksesibel (putaran 628): username null memang aktor sistem,
+   tetapi username kosong atau spasi-saja adalah aktor yang
+   tidak tercatat, bukan bukti sistem dan bukan sel kosong.
+   Username nyata tampil ter-trim sebagai ID mono. */
+const actorOf = (l: LogRow): { label: string; mono: boolean } =>
+  l.username?.trim()
+    ? { label: l.username.trim(), mono: true }
+    : { label: l.username == null ? "system" : "unknown user", mono: false };
+
+/* Kode aksi spasi-saja dinyatakan, bukan subbaris dan segmen
+   kosong (putaran 628); judulnya lewat actionTitle bersama. */
+const actionCodeOf = (l: LogRow): string => l.action.trim() || "no action code";
 
 /** Sanitasi parameter URL: nilai tak sah jatuh ke kosong, bukan dikirim
  *  ke backend menjadi 422 atau filter kosong yang menyesatkan. Tanggal
@@ -60,7 +92,11 @@ function RawTextBlock({ label, text }: { label: string; text: string }) {
   return (
     <>
       <p className={`${metaLabel} mb-1.5`}>{label}</p>
-      <pre tabIndex={0} aria-label={label} className="mb-4 max-h-48 overflow-auto overscroll-x-contain rounded-md bg-sunken p-3.5 font-mono-num text-xs whitespace-pre-wrap break-words">{text}</pre>
+      {/* role=region: pre tanpa peran adalah generik dan
+          aria-label-nya tidak terekspos sebagian pembaca layar,
+          padahal daerah gulir fokusabel ini harus bernama
+          (putaran 331, disapu ke semua blok pre). */}
+      <pre tabIndex={0} role="region" aria-label={label} className="mb-4 max-h-48 overflow-auto overscroll-x-contain rounded-md bg-sunken p-3.5 font-mono-num text-xs whitespace-pre-wrap break-words">{text}</pre>
     </>
   );
 }
@@ -68,7 +104,7 @@ function RawTextBlock({ label, text }: { label: string; text: string }) {
 /** Judul dialog detail: `action` mentah backend dipetakan ke label Indonesia
  *  yang sama dengan judul modal asalnya, lewat modul bersama
  *  `lib/actionTitles.ts` (dipakai juga dialog status job OnuActionModals). */
-function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
+function Detail({ log, oltLabel, onClose }: { log: LogRow; oltLabel: string | null; onClose: () => void }) {
   /* Daftar hanya membawa kepala raw 4.000 karakter (putaran 39): teks
      utuh diambil dari GET /api/logs/{id} saat dialog dibuka. Selama
      memuat, kepala daftar tampil dengan penanda potong yang jujur;
@@ -81,6 +117,18 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
   });
   const shown = full.data ?? log;
   const headOnly = log.has_raw && !full.data;
+  /* Teks raw spasi-saja (mis. respons perangkat hanya baris kosong)
+     bukan isi: gerbang truthy lama menampilkannya sebagai blok
+     "Command sent"/"Device response" kosong dan menekan pernyataan
+     jujur tidak ada respons/kosong di bawahnya. Dinilai hasil trim
+     seperti nilai kosong lain, kecuali teksnya masih terpotong
+     (kepala daftar menunggu teks utuh, atau teks utuh melewati
+     batas tampil server): di luar potongan masih mungkin ada isi,
+     jadi keadaan belum diketahui dan bloknya tetap tampil bersama
+     penanda potongnya (putaran 623). */
+  const rawUnknown = (headOnly && log.raw_truncated) || !!full.data?.raw_truncated;
+  const commandText = shown.raw_command && (shown.raw_command.trim() || rawUnknown) ? shown.raw_command : null;
+  const outputText = shown.raw_output && (shown.raw_output.trim() || rawUnknown) ? shown.raw_output : null;
   return (
     <ModalShell title={actionTitle(log.action, log.success)} onClose={onClose} closeLabel="Close">
       {/* Kolom label seukuran isi + nilai 1fr (pola dl status sistem
@@ -97,20 +145,24 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
           lama satu-satunya dl beritme baris 10px (putaran 176). */}
       <dl className="mb-4 grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 text-sm [&>dd]:min-w-0 [&>dd]:break-words">
         <dt className="text-muted">Time</dt><dd className="font-mono-num">{fmtDateTimeSec(log.created_at)}</dd>
-        <dt className="text-muted">User</dt><dd>{log.username ? <span className="font-mono-num">{log.username}</span> : "system"}</dd>
-        <dt className="text-muted">OLT</dt><dd>{orDashSr(log.olt_name, "no OLT target")}</dd>
+        <dt className="text-muted">User</dt><dd>{actorOf(log).mono ? <span className="font-mono-num">{actorOf(log).label}</span> : actorOf(log).label}</dd>
+        <dt className="text-muted">OLT</dt><dd>{orDashSr(oltLabel, "no OLT target")}</dd>
         <dt className="text-muted">ONU</dt><dd className="break-words font-mono-num">{orDashSr(log.onu_serial, "no ONU target")}</dd>
+        {/* Kategori setoken pill kolom Category tabel (putaran
+            602): dialog lama melompat dari sasaran ke hasil tanpa
+            menyebut kategori yang jadi dasar saringan daftar. */}
+        <dt className="text-muted">Category</dt><dd><InfoTag>{categoryLabel(log.category)}</InfoTag></dd>
         <dt className="text-muted">Result</dt><dd><ResultPill success={log.success} /></dd>
         {/* Kode aksi mentah untuk penelusuran: judul dialog adalah
             label manusianya, kartu mobile dan subbaris tabel
             menampilkannya, tetapi dialog ini sebelumnya tidak
             memuatnya sama sekali (putaran 210). */}
-        <dt className="text-muted">Action code</dt><dd className="font-mono-num">{log.action}</dd>
+        <dt className="text-muted">Action code</dt><dd className="font-mono-num">{actionCodeOf(log)}</dd>
       </dl>
-      {shown.raw_command && <RawTextBlock label="Command sent" text={shown.raw_command} />}
-      {shown.raw_output ? (
-        <RawTextBlock label="Device response" text={shown.raw_output} />
-      ) : shown.raw_command ? (
+      {commandText && <RawTextBlock label="Command sent" text={commandText} />}
+      {outputText ? (
+        <RawTextBlock label="Device response" text={outputText} />
+      ) : commandText ? (
         <p className={`mb-4 ${mutedText}`}>No device response recorded for this command.</p>
       ) : log.has_raw && !headOnly ? (
         <p className={`mb-4 ${mutedText}`}>The command and device response are empty in this log.</p>
@@ -121,7 +173,13 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
       {headOnly && log.raw_truncated && full.isError && (
         <p className={`${wrapCenterRow} ${errorText}`} role="alert">
           The full text failed to load, only the initial excerpt is shown.
-          <Button size="sm" variant="quiet" aria-label={`Try Again to load the full text of log ${actionTitle(log.action, log.success)} ${fmtDateTimeSec(log.created_at)}`} onClick={() => full.refetch()} busy={full.isFetching}>Try Again</Button>
+          {/* Try Again yang berhasil melepas baris galat ini
+              bersama tombol yang terfokus, jadi fokus jatuh ke
+              body tepat saat teks penuh pulih di dialog yang
+              masih terbuka; helper bersama memindahkannya ke
+              kontrol aktif pertama dialog hanya bila fokus
+              sungguh sudah di body (putaran 522). */}
+          <Button size="sm" variant="quiet" aria-label={`Try Again to load the full text of log ${actionTitle(log.action, log.success)} ${fmtDateTimeSec(log.created_at)}`} onClick={(e) => void retryRestoringFocus(() => full.refetch(), e.currentTarget.closest('[role="dialog"]'))} busy={full.isFetching}>Try Again</Button>
         </p>
       )}
       {full.data?.raw_truncated && (
@@ -134,8 +192,41 @@ function Detail({ log, onClose }: { log: LogRow; onClose: () => void }) {
 
 type LogRowProps = {
   l: LogRow;
+  /* Label OLT baris ini dari daftar OLT halaman (putaran 318):
+     nama payload polos tidak membedakan OLT senama. */
+  oltLabel: string | null;
+  /* Dialog detail baris ini sedang terbuka (putaran 375): boolean
+     per baris, bukan id bersama, supaya memo hanya me-render ulang
+     baris yang keadaan expanded-nya berubah. */
+  detailOpen: boolean;
   onOpen: (l: LogRow) => void;
 };
+
+/* Kartu mobile saja: apakah ada baris lain di halaman ini yang
+   bersasaran OLT/ONU. Kolom desktop Target OLT/ONU selalu ada
+   dengan strip no OLT/ONU target per baris kosong dan dialog
+   detail menyatakannya, tetapi segmen kartu lama dilewatkan
+   diam-diam sehingga log tanpa sasaran terbaca belum diketahui,
+   bukan memang tidak bersasaran, di daftar campuran. Kosongnya
+   dinyatakan hanya bila sasaran itu ada di baris lain halaman
+   ini, supaya halaman yang semuanya tanpa sasaran (mis. deretan
+   User login) tidak ikut menyatakan ketiadaan yang tidak
+   membedakan apa pun (putaran 617, pola Parent Admin Users
+   putaran 614). */
+type LogCardProps = LogRowProps & {
+  hasOltTarget: boolean;
+  hasOnuTarget: boolean;
+};
+
+/** Nama aksesibel pembuka detail satu sumber untuk kartu mobile dan
+ *  baris tabel: aksi yang sama berulang dalam menit yang sama (tiga
+ *  "User login" 06:58 pada tangkapan putaran 329) membuat label
+ *  judul+menit kembar persis, jadi detik, aktor, dan sasaran ikut
+ *  disebut seperti segmen terlihat kartu mobile halaman ini. */
+function logDetailLabel(l: LogRow, oltLabel: string | null): string {
+  const target = l.onu_serial?.trim() ? `, ONU ${l.onu_serial.trim()}` : oltLabel ? `, OLT ${oltLabel}` : "";
+  return `${actionTitle(l.action, l.success)}: log detail ${fmtDateTimeSec(l.created_at)}, ${l.success ? "succeeded" : "failed"}, by ${actorOf(l).label}${target}`;
+}
 
 /** Pill hasil satu sumber untuk kartu mobile, baris tabel, dan dialog
  *  detail: TonePill bersama, bukan salinan markup. */
@@ -148,9 +239,9 @@ function ResultPill({ success }: { success: boolean }) {
  *  elemen baris dihitung ulang tiap ketikan. Props stabil: `l` dari cache
  *  query, `onOpen` useCallback. Baris hanya me-render ulang bila datanya
  *  berubah atau dialog detail dibuka. */
-const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
+const LogCardView = memo(function LogCardView({ l, oltLabel, detailOpen, onOpen, hasOltTarget, hasOnuTarget }: LogCardProps) {
   return (
-    <MobileCard onClick={() => onOpen(l)} ariaLabel={`Log detail ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}, ${l.success ? "succeeded" : "failed"}`}>
+    <MobileCard onClick={() => onOpen(l)}>
       {/* gap-3: jarak judul ke kapsul Hasil 12px, satu bahasa
           dengan kepala kartu Configured; gap-2 lama menempelkan
           kapsul 4px lebih rapat ke judul dua baris (putaran 136,
@@ -160,15 +251,33 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
           terjangkau sentuhan dan kode mentah sudah tampil di baris
           bawah; 15px semibold satu keluarga judul kartu mobile
           (putaran 108-110). */}
-      <MobileCardHead title={actionTitle(l.action, l.success)}>
+      {/* Judul adalah pembuka asli kartu (putaran 335), pola tombol
+          judul baris tabel Logs di bawahnya; bantalan vertikal
+          diimbangi margin negatif supaya tinggi kartu tidak berubah. */}
+      {/* Dialog detail dibuka manual tanpa Dialog.Trigger Radix:
+          pemicu judul menyatakan haspopup dialog dan expanded
+          mengikuti barisnya sendiri, pola pemicu bulk Configured
+          putaran 373 (putaran 375). */}
+      <MobileCardHead title={(
+        <button type="button" aria-label={logDetailLabel(l, oltLabel)}
+                aria-haspopup="dialog" aria-expanded={detailOpen}
+                onClick={(e) => { e.stopPropagation(); onOpen(l); }}
+                className={`-my-3 block origin-left py-3 text-left ${hoverTransition} hover:text-brand-text hover:underline motion-reduce:transition-none active:scale-[0.99]`}>
+          {actionTitle(l.action, l.success)}
+        </button>
+      )}>
         <ResultPill success={l.success} />
       </MobileCardHead>
       <p className={`${cardMetaFirst} break-words`}>
         <MetaSegments segments={[
-          l.username ? <span className={monoNowrap}>{l.username}</span> : "system",
-          ...(l.olt_name ? [l.olt_name] : []),
-          ...(l.onu_serial ? [<span className={monoNowrap}>{l.onu_serial}</span>] : []),
-          <span className={monoNowrap}>{l.action}</span>,
+          actorOf(l).mono ? <span className={monoNowrap}>{actorOf(l).label}</span> : actorOf(l).label,
+          ...(hasOltTarget ? [oltLabel ?? "no OLT target"] : []),
+          ...(hasOnuTarget ? [l.onu_serial?.trim() ? <span className={monoNowrap}>{l.onu_serial.trim()}</span> : "no ONU target"] : []),
+          /* Kategori terlihat di kartu seperti kolom Category
+             tabel desktop (putaran 602), sebelum kode aksi mentah
+             yang jadi rincian teknisnya. */
+          categoryLabel(l.category),
+          <span className={monoNowrap}>{actionCodeOf(l)}</span>,
         ]} />
       </p>
       <p className={`${cardMetaNext} font-mono-num`}>
@@ -181,7 +290,7 @@ const LogCardView = memo(function LogCardView({ l, onOpen }: LogRowProps) {
   );
 });
 
-const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
+const LogRowView = memo(function LogRowView({ l, oltLabel, detailOpen, onOpen }: LogRowProps) {
   return (
     <tr
       /* content-visibility: baris di luar viewport dilewati rendernya.
@@ -208,21 +317,21 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
           Pengguna putaran 88); "sistem" adalah kata peran aktor,
           tetap sans. break-words: ID panjang membungkus hanya
           bila melebihi sel, bukan patah di sembarang titik. */}
-      <td className={l.username ? monoBreak : "break-words"}>{l.username ?? "system"}</td>
+      <td className={actorOf(l).mono ? monoBreak : "break-words"}>{actorOf(l).label}</td>
       {/* Nama OLT membungkus penuh seperti kolom OLT Configured
           dan kapsul Unconfigured: truncate + title menyembunyikan
           nama panjang dari pengguna keyboard dan sentuh pada
           lebar tablet yang masih memakai tabel (putaran 134). */}
       <td className="hidden xl:table-cell">
         <span className={blockBreak}>
-          {orDashSr(l.olt_name, "no OLT target")}
+          {orDashSr(oltLabel, "no OLT target")}
         </span>
       </td>
       {/* break-words seperti kolom Pengguna: serial panjang tanpa
           spasi tidak boleh meluber keluar sel pada layout tetap. */}
       <td className={monoBreak}>{orDashSr(l.onu_serial, "no ONU target")}</td>
       <td className="text-center">
-        <InfoTag>{CATEGORIES.find((c) => c.value === l.category)?.label ?? l.category}</InfoTag>
+        <InfoTag>{categoryLabel(l.category)}</InfoTag>
       </td>
       <td>
         {/* Keterangan bahasa operator di atas, kode aksi mentah kecil di
@@ -244,11 +353,12 @@ const LogRowView = memo(function LogRowView({ l, onOpen }: LogRowProps) {
             tanpa mengubah tinggi baris; data-kb-open membuat Enter
             shortcut baris mengklik tombol ini. */}
         <button type="button" data-kb-open onClick={() => onOpen(l)}
-                aria-label={`Log detail ${actionTitle(l.action, l.success)} ${fmtDateTime(l.created_at)}, ${l.success ? "succeeded" : "failed"}`}
+                aria-label={logDetailLabel(l, oltLabel)}
+                aria-haspopup="dialog" aria-expanded={detailOpen}
                 className={`-my-3 block origin-left py-3 text-left ${strongBreak} text-ink ${hoverTransition} hover:text-brand-text hover:underline motion-reduce:transition-none active:scale-[0.99] lg:-my-2.5 lg:py-2.5`}>
           {actionTitle(l.action, l.success)}
         </button>
-        <span className={`${cellSub} ${monoBreak}`}>{l.action}</span>
+        <span className={`${cellSub} ${monoBreak}`}>{actionCodeOf(l)}</span>
       </td>
       <td className="text-center">
         <ResultPill success={l.success} />
@@ -300,11 +410,24 @@ export function Logs() {
   // (422), ?page=0/-1 juga tidak masuk akal. NaN/negatif/nol -> 1.
   const rawPage = Number(params.get("page") ?? 1);
   const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(10000, Math.floor(rawPage)) : 1;
+  /* Sub-halaman kartu mobile ikut alamat {cpage}
+     (putaran 286): halaman server bertahan di URL tetapi
+     potongan kartu 12 reset ke 1 sesudah refresh/kembali.
+     Filter dan halaman server berubah meresetnya ke 1
+     lewat patch. */
+  const rawCpage = Number(params.get("cpage"));
+  const cardPage = Number.isFinite(rawCpage) && rawCpage >= 1 ? Math.min(10000, Math.floor(rawCpage)) : 1;
 
   function patch(next: Record<string, string | number | undefined>) {
     const p = new URLSearchParams(params);
     for (const [k, v] of Object.entries(next)) v === undefined || v === "" ? p.delete(k) : p.set(k, String(v));
-    if (!("page" in next)) p.delete("page");
+    /* Patch halaman kartu saja tidak mereset halaman
+       server: potongan kartu hidup di dalam halaman
+       server yang sedang dibuka (putaran 286). */
+    if (!("page" in next) && !("cpage" in next)) p.delete("page");
+    /* Halaman kartu hanya bertahan bila patch ini memang
+       menulisnya (putaran 286). */
+    if (!("cpage" in next)) p.delete("cpage");
     setParams(p, { replace: true });
   }
 
@@ -314,30 +437,57 @@ export function Logs() {
      padahal daftar tampil tanpa filter itu, dan alamat yang
      dibagikan ulang menyesatkan penerima berikutnya (putaran 132).
      Nilai sah yang tersanitasi sama persis tidak disentuh. */
+  /* Alamat dibangun ulang dari whitelist kunci yang halaman ini
+     kenal dengan nilai tersanitasi satu kemunculan: kunci asing
+     dan duplikat ikut dibuang supaya alamat tidak mengaku
+     saringan yang tidak diterapkan halaman (putaran 276, pola
+     Configured putaran 272 dan Graph Data putaran 275).
+     size/page hanya ditulis bila memang ada di alamat supaya
+     alamat polos tetap polos. */
   useEffect(() => {
-    const raw: Record<string, string | null> = {
-      q: params.get("q"),
-      olt_id: params.get("olt_id"), category: params.get("category"), result: params.get("result"),
-      user_id: params.get("user_id"), since: params.get("since"), until: params.get("until"),
-      size: params.get("size"), page: params.get("page"),
-    };
-    const clean: Record<string, string> = {
-      q, olt_id: oltId, category, result, user_id: userId, since, until,
-      size: raw.size === null ? "" : String(size), page: raw.page === null ? "" : String(page),
-    };
-    const dirty = Object.keys(raw).some((k) => raw[k] !== null && raw[k] !== clean[k]);
-    if (!dirty) return;
-    const p = new URLSearchParams(params);
-    for (const k of Object.keys(raw)) {
-      if (raw[k] === null || raw[k] === clean[k]) continue;
-      if (clean[k] === "") p.delete(k); else p.set(k, clean[k]);
-    }
-    setParams(p, { replace: true });
+    const clean = new URLSearchParams();
+    if (q !== "") clean.set("q", q);
+    if (oltId !== "") clean.set("olt_id", oltId);
+    if (category !== "") clean.set("category", category);
+    if (result !== "") clean.set("result", result);
+    if (userId !== "") clean.set("user_id", userId);
+    if (since !== "") clean.set("since", since);
+    if (until !== "") clean.set("until", until);
+    if (params.get("size") !== null) clean.set("size", String(size));
+    if (params.get("page") !== null) clean.set("page", String(page));
+    if (params.get("cpage") !== null) clean.set("cpage", String(cardPage));
+    if (clean.toString() !== params.toString()) setParams(clean, { replace: true });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [params]);
 
-  const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts"), staleTime: 300_000 });
-  const users = useQuery({ queryKey: ["users"], queryFn: () => api<User[]>("/api/users"), staleTime: 300_000 });
+  /* Daftar pilihan filter menyegar semenit (putaran 298):
+     nama OLT/pengguna yang berubah lama tetap mengaku nama
+     beku di pemilihnya. */
+  const olts = useQuery({ queryKey: ["olts"], queryFn: () => apiList<Olt>("/api/olts"), staleTime: 300_000, refetchInterval: 60_000 });
+  /* Label OLT baris log dari daftar yang sama dengan pemilihnya
+     (putaran 318): nama senama berhost, id di luar baris termuat
+     jatuh ke nama payload. */
+  /* Nama OLT spasi-saja bukan sasaran OLT (putaran 628), dan
+     label berhost dari nama kosong tidak membuka segmen dengan
+     pemisah yatim: hostnya saja yang tampil. Nama kosong
+     padahal olt_id dikenal tetap sasaran: labelnya jatuh ke
+     host atau "OLT #id" lewat oltLabelById (putaran 644, pola
+     fallback #id putaran 632), bukan dinyatakan no OLT target
+     seolah lognya memang tidak bersasaran. */
+  const oltLabelOf = (l: LogRow) => {
+    if (l.olt_id == null && !l.olt_name?.trim()) return null;
+    const label = oltLabelById(olts.data?.items ?? [], l.olt_id, l.olt_name?.trim() ?? "", !!olts.data?.truncated);
+    return label.replace(/^\s*·\s*/, "").trim() || null;
+  };
+  /* Daftar pengguna hanya untuk manager (GET /api/users
+     manager-only): peran User lama selalu menerima 403 dan nota
+     Try Again yang tidak akan pernah berhasil di halaman yang sah
+     untuknya (putaran 282). Filter per-pengguna disembunyikan
+     untuk User; user_id dari alamat tetap menyaring lewat query
+     Logs yang menerima parameter itu untuk semua peran. */
+  const { me } = useAuth();
+  const isManager = isManagerRole(me?.role);
+  const users = useQuery({ queryKey: ["users"], queryFn: () => apiList<User>("/api/users"), staleTime: 300_000, refetchInterval: 60_000, enabled: isManager });
   /* Rentang terbalik pasti ditolak backend 422: query-nya
      ditahan dan keadaan kosong khusus rentang terbalik yang
      tampil, bukan ErrorState Try Again yang tidak akan pernah
@@ -357,10 +507,35 @@ export function Logs() {
       until: until ? `${until}T23:59:59.999+07:00` : "",
     })}`),
     placeholderData: keepPreviousData,
+    /* Daftar menyegar semenit di halaman pertama selagi
+       dialog detail tertutup (putaran 300): halaman dalam
+       tidak digeser penyegaran, dan pemantauan hasil job
+       tidak membeku tanpa penanda basi. */
+    refetchInterval: page === 1 && detail === null ? 60_000 : false,
   });
+
+  /* Try Again TableCard (keadaan galat dan banner basi) yang
+     berhasil melepas tombol terfokus dari DOM bersama permukaan
+     galatnya sehingga fokus jatuh ke body tepat saat daftar
+     pulih (terbukti live desktop dan mobile putaran 502 dengan
+     respons daftar digagalkan lalu dipulihkan di browser uji,
+     tidak mengubah data server: activeElement BODY di
+     keduanya). Fokus pindah ke isian cari, kontrol pertama
+     halaman yang sama dengan tujuan Reset filters, ditunda
+     satu frame; Try Again yang gagal lagi tetap dipulihkan
+     Button ke tombolnya sendiri (pola Detail OLT putaran 501). */
+  const retryLogs = async () => {
+    const r = await logs.refetch();
+    if (!r.isError) requestAnimationFrame(() => focusFirstVisible('main input[type="search"]'));
+  };
 
   const total = dateReversed ? 0 : logs.data?.total ?? 0;
   const pages = Math.max(1, Math.ceil(total / size));
+  /* Sasaran yang ada di halaman ini, untuk segmen kartu mobile
+     (putaran 617): dinilai dari baris termuat yang sama dengan
+     yang dirender kartu dan tabel. */
+  const hasOltTarget = (logs.data?.items ?? []).some((l) => l.olt_id != null || l.olt_name?.trim());
+  const hasOnuTarget = (logs.data?.items ?? []).some((l) => l.onu_serial?.trim());
   // Bila page di URL melebihi total (mis. total menyusut setelah URL disimpan),
   // kembalikan ke halaman terakhir, bukan menampilkan footer "451–20 dari 20"
   // dengan tabel kosong.
@@ -373,8 +548,12 @@ export function Logs() {
   // penentu tombol "Reset filter" di empty state. Reset lewat setParams
   // kosong juga mengembalikan page ke 1.
   /* q hanya-spasi bukan filter aktif: backend memperlakukannya
-     tanpa saringan (putaran 272). */
-  const hasFilter = q.trim() !== "" || oltId !== "" || category !== "" || result !== "" || userId !== "" || since !== "" || until !== "";
+     tanpa saringan (putaran 272). Bagian q dinilai dari
+     deferredQ yang dijawab query, bukan q seketika: selagi
+     React menunda nilai baru, daftar masih menjawab istilah
+     lama dan vonis kosongnya tidak boleh mengaku log memang
+     belum ada (putaran 308, pola F307-1). */
+  const hasFilter = deferredQ.trim() !== "" || oltId !== "" || category !== "" || result !== "" || userId !== "" || since !== "" || until !== "";
   /* Rentang tanggal terbalik (Dari sesudah Sampai) selalu menghasilkan 0 log
    * dari backend; tanpa keterangan, keadaan kosongnya terbaca seperti log
    * memang tidak ada. Peringatkan seketika dan tawarkan tukar tanggal. */
@@ -389,9 +568,14 @@ export function Logs() {
      bannernya sendiri hanya dirender sekali. */
   const dateWarnId = useId();
   const today = jakartaDayKey(Date.now()) ?? undefined;
-  // Hitungan kepala lipat mobile hanya filter lanjutan di dalamnya;
-  // pencarian dan kategori selalu terlihat di toolbar.
-  const activeFilterCount = [oltId, userId, since, until].filter((v) => v !== "").length;
+  /* Hitungan kepala lipat mobile adalah jumlah filter aktif
+     (kontrak MobileFilterHead), bukan hanya isi panelnya:
+     Category dan Result yang selalu terlihat di toolbar ikut
+     dihitung, kalau tidak kepala mengaku "0 active" selagi
+     Result=Failed menyaring daftar dan Reset filters tampil
+     (tangkapan putaran 482). Pencarian tidak dihitung, pola
+     Configured: isian cari bukan chip filter. */
+  const activeFilterCount = [category, result, oltId, userId, since, until].filter((v) => v !== "").length;
   /* Reset melepas tombolnya sendiri dari DOM: fokus kembali ke
      isian cari, bukan jatuh ke body. */
   const clearFilters = () => {
@@ -419,8 +603,8 @@ export function Logs() {
           "serial numbers" lama terpotong di tepi kanan isian;
           cakupan utuhnya tetap disebut aria-label. */}
       <SearchField value={q} onChange={(v) => patch({ q: v })} maxLength={200}
-                   placeholder="Search actions, users, serials…" ariaLabel="Search actions, users, ONU serial numbers"
-                   wrapperClassName="relative min-w-64 flex-1 sm:max-w-xl" />
+                   placeholder="Search actions, users, serials…" ariaLabel="Search actions, users, serials…: Search actions, entity IDs, users, or ONU serial numbers"
+                   wrapperClassName="relative min-w-64 flex-1 max-md:basis-full sm:max-w-xl" />
       {/* Label terlihat di atas isian seperti isian tanggal di
           toolbar yang sama: select ber-aria-label saja tampil
           anonim sesudah dipilih (nilai tanpa nama kontrolnya),
@@ -432,15 +616,25 @@ export function Logs() {
           selebar baris; lebar shrink-to-fit lama membuat Kategori
           dan Hasil tidak sama lebar mengikuti teks opsinya dan
           tepi kanannya bergerigi mengikuti lebar layar
-          (putaran 146). */}
-      <label className={`${filterLabel} max-md:flex-1`}>
+          (putaran 146). max-md:min-w-0 ikut dipasang: tanpa itu
+          min-width auto item flex menahan label Kategori pada
+          lebar isi minimumnya sehingga pasangan ini terukur
+          171px vs 167px di 390px, bukan sama lebar (putaran 450).
+          min-w-0 saja membuat kedua label bisa menyusut tanpa
+          batas sehingga tidak pernah membungkus ke baris kedua:
+          cari min-w-64 menahan baris pertama dan pasangan ini
+          terperas 48px hanya chevron, labelnya menempel
+          (tangkapan sesudah deploy putaran 452). Cari kini
+          max-md:basis-full pola Configured, pasangan select
+          turun ke baris kedua sama lebar selebar baris. */}
+      <label className={`${filterLabel} max-md:min-w-0 max-md:flex-1`}>
         Category
         <select value={category} onChange={(e) => patch({ category: e.target.value })}
                 aria-label="Category" className={filterInput}>
           {CATEGORIES.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
         </select>
       </label>
-      <label className={`${filterLabel} max-md:flex-1`}>
+      <label className={`${filterLabel} max-md:min-w-0 max-md:flex-1`}>
         Result
         <select value={result} onChange={(e) => patch({ result: e.target.value })}
                 aria-label="Result" className={filterInput}>
@@ -461,71 +655,86 @@ export function Logs() {
           Profile putaran 136): lebar shrink-to-fit lama melebar
           mengikuti nota FilterStateNote di bawah select selagi
           daftar dimuat atau gagal, menggeser isian tanggal di
-          sebelahnya. Di mobile kolom selebar baris panelnya. */}
+          sebelahnya. Di mobile kolom selebar baris panelnya.
+          Rentang md (768-1023px) keempat kontrol sekunder
+          berbagi baris sama lebar (putaran 557): lebar tetap
+          224+224+176+176 plus celah 36px butuh 836px, sehingga
+          pada 768-899px isian Until yatim di baris ketiga
+          sendirian dan kartu pertama mulai 80px lebih rendah
+          (y395 berbanding y315 di 900px); flex-1 md memberi
+          tiap kontrol 167px di 768px dan 200px di 900px,
+          isian tanggal selebar kolomnya, dan lg ke atas
+          kembali 224/176px tetap seperti desktop. */}
       {/* Tanpa gap pembungkus: FilterStateNote membawa mt-1.5
           sendiri, jadi gap-1 pembungkus lama menumpuknya menjadi
           10px di bawah select, satu-satunya nota bilah alat yang
           lebih jauh dari kontrolnya daripada nota Field dan
           pemilih OLT Speed Profile (6px, putaran 224). Celah
           label ke select tetap gap-1 di labelnya. */}
-      <span className="inline-flex w-full flex-col sm:w-56">
+      <span className="inline-flex w-full flex-col sm:w-56 md:min-w-0 md:flex-1 lg:w-56 lg:flex-none">
         <label className={filterLabel}>
           OLT
           <select value={oltId} onChange={(e) => patch({ olt_id: e.target.value })}
-                  aria-label="OLT" aria-describedby={olts.isPending || olts.isError ? `logs-olt-note-${idSuffix}` : undefined} className={filterInput}>
+                  aria-label="OLT" aria-describedby={olts.isPending || olts.isError || olts.data?.truncated ? `logs-olt-note-${idSuffix}` : undefined} className={filterInput}>
             <option value="">All OLTs</option>
             {/* Nilai filter dari alamat yang belum ada di daftar
                 (daftar dimuat atau gagal) tetap tampil sebagai
                 opsi cadangan: tanpa ini select mengaku "Semua
                 OLT" padahal daftar sedang tersaring (putaran 128,
                 pola opsi fallback drawer Speed Profile). */}
-            {oltId !== "" && !(olts.data ?? []).some((o) => String(o.id) === oltId) && (
+            {oltId !== "" && !(olts.data?.items ?? []).some((o) => String(o.id) === oltId) && (
               <option value={oltId}>{olts.isPending ? `Loading OLT (id ${oltId})` : `Saved OLT (id ${oltId})`}</option>
             )}
             {/* Nama OLT boleh duplikat: host membedakan opsi
                 bernama sama (putaran 272). */}
-            {(olts.data ?? []).map((o) => (
-              <option key={o.id} value={o.id}>{(olts.data ?? []).filter((x) => x.name === o.name).length > 1 ? `${o.name} · ${o.host}` : o.name}</option>
+            {(olts.data?.items ?? []).map((o) => (
+              <option key={o.id} value={o.id}>{oltOptionLabel(olts.data?.items ?? [], o, !!olts.data?.truncated)}</option>
             ))}
           </select>
         </label>
-        <FilterStateNote id={`logs-olt-note-${idSuffix}`} loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} label="OLT" />
+        <FilterStateNote id={`logs-olt-note-${idSuffix}`} loading={olts.isPending} error={olts.error?.message ?? null} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} label="OLT" truncated={listTruncation(olts.data)} />
       </span>
-      <span className="inline-flex w-full flex-col sm:w-56">
+      {isManager && (
+      <span className="inline-flex w-full flex-col sm:w-56 md:min-w-0 md:flex-1 lg:w-56 lg:flex-none">
         <label className={filterLabel}>
           User
           <select value={userId} onChange={(e) => patch({ user_id: e.target.value })}
-                  aria-label="User" aria-describedby={users.isPending || users.isError ? `logs-user-note-${idSuffix}` : undefined} className={filterInput}>
+                  aria-label="User" aria-describedby={users.isPending || users.isError || users.data?.truncated ? `logs-user-note-${idSuffix}` : undefined} className={filterInput}>
             <option value="">All users</option>
-            {userId !== "" && !(users.data ?? []).some((u) => String(u.id) === userId) && (
+            {userId !== "" && !(users.data?.items ?? []).some((u) => String(u.id) === userId) && (
               <option value={userId}>{users.isPending ? `Loading user (id ${userId})` : `Saved user (id ${userId})`}</option>
             )}
-            {(users.data ?? []).map((u) => <option key={u.id} value={u.id}>{u.username}</option>)}
+            {(users.data?.items ?? []).map((u) => <option key={u.id} value={u.id}>{usernameOf(u)}</option>)}
           </select>
         </label>
-        <FilterStateNote id={`logs-user-note-${idSuffix}`} loading={users.isPending} error={users.error?.message ?? null} onRetry={() => users.refetch()} retryBusy={users.isFetching} label="User" />
+        <FilterStateNote id={`logs-user-note-${idSuffix}`} loading={users.isPending} error={users.error?.message ?? null} onRetry={() => users.refetch()} retryBusy={users.isFetching} label="User" truncated={listTruncation(users.data)} />
       </span>
+      )}
       {/* Label tanggal di atas isian di semua lebar (patokan label di
           atas isian): label sebaris desktop lama terbaca sebagai teks
           lepas yang terjepit di antara select, dan toolbar diratakan
           ke tepi bawah supaya isian tanggal sejajar select di
           sebelahnya. Di mobile kedua isian berbagi baris sama lebar. */}
-      <label className={`${filterLabel} min-w-36 flex-1 sm:flex-none`}>
+      <label className={`${filterLabel} min-w-36 flex-1 sm:flex-none md:min-w-0 md:flex-1 lg:flex-none`}>
         From
         {/* Tanggal mono setoken isian tanggal Graph Data:
             nilai tanggal adalah angka teknis seperti
             PairedTime di tabel halaman ini (putaran 154). */}
-        <input type="date" lang="en-GB" value={since} max={today} onChange={(e) => patch({ since: e.target.value })}
+        {/* Batas silang Dari/Sampai pola Graph Data putaran 336:
+            pemilih bawaan mengaburkan tanggal yang pasti membuat
+            rentang terbalik; rentang terbalik dari alamat tetap
+            ditangani banner Swap dates di bawah. */}
+        <input type="date" lang="en-GB" value={since} max={until || today} onChange={(e) => patch({ since: e.target.value })}
                aria-label="From date" aria-invalid={dateReversed || undefined}
                aria-describedby={dateReversed ? dateWarnId : undefined}
-               className={`${filterInput} w-full font-mono-num sm:w-44`} />
+               className={`${filterInput} w-full font-mono-num sm:w-44 md:w-full lg:w-44`} />
       </label>
-      <label className={`${filterLabel} min-w-36 flex-1 sm:flex-none`}>
+      <label className={`${filterLabel} min-w-36 flex-1 sm:flex-none md:min-w-0 md:flex-1 lg:flex-none`}>
         Until
-        <input type="date" lang="en-GB" value={until} max={today} onChange={(e) => patch({ until: e.target.value })}
+        <input type="date" lang="en-GB" value={until} min={since || undefined} max={today} onChange={(e) => patch({ until: e.target.value })}
                aria-label="Until date" aria-invalid={dateReversed || undefined}
                aria-describedby={dateReversed ? dateWarnId : undefined}
-               className={`${filterInput} w-full font-mono-num sm:w-44`} />
+               className={`${filterInput} w-full font-mono-num sm:w-44 md:w-full lg:w-44`} />
       </label>
     </>
   );
@@ -562,9 +771,27 @@ export function Logs() {
               ini filter Logs hanya bisa dilepas satu-satu dari tiap
               kontrolnya, dan Reset di keadaan kosong tidak terjangkau
               selagi hasil masih ada. Saat hasil kosong reset yang
-              sama tampil di empty state, tidak dobel. */}
-          {hasFilter && (total > 0 || logs.isError) && (
-            <Button variant="quiet" onClick={clearFilters}>Reset filters</Button>
+              sama tampil di empty state, tidak dobel. Selagi muat
+              awal atau placeholder kosong berjalan Reset ikut tampil
+              (putaran 574): di mobile tombol ini menempati baris
+              sendiri setinggi 44px plus celah 16px, jadi kemunculannya
+              sesudah data tiba menggeser kepala Filter dan kartu
+              pertama turun 60px (skeleton y351, kartu asli y411 pada
+              category=service 390px); desktop sebaris tidak bergeser.
+              Rentang tanggal terbalik dikecualikan: querynya ditahan
+              (isPending abadi) dan banner Swap dates sudah memegang
+              aksinya, Reset toolbar di sana menduplikasi jalan keluar. */}
+          {hasFilter && (total > 0 || logs.isError || (!dateReversed && (logs.isPending || logs.isPlaceholderData))) && (
+            /* Mobile Reset turun ke baris sendiri selebar baris
+               (putaran 465): sebaris dengan pasangan select
+               flex-1 min-w-0, tombol ini memeras keduanya dari
+               169px menjadi 112px di 390px sehingga label
+               terpilih terpotong ("Service a", "All result"
+               pada tangkapan category=service). Basis penuh
+               membuat pasangan select tetap sama lebar selebar
+               baris dan Reset rata kiri di bawahnya; desktop
+               tidak berubah. */
+            <Button variant="quiet" className="max-md:basis-full max-md:justify-start max-md:px-0" onClick={clearFilters}>Reset filters</Button>
           )}
         </div>
         <div className={`hidden ${wrapRow} items-end md:flex`}>
@@ -595,12 +822,7 @@ export function Logs() {
           Banner hanya untuk 404: galat lain (500, jaringan) tidak
           boleh mengklaim filternya yang tidak ditemukan
           (putaran 274). */}
-      {logs.error instanceof ApiError && logs.error.status === 404 && (oltId !== "" || userId !== "") && (
-        <NoticeBanner tone="warn" role="alert" flex className="mb-6">
-          The selected {oltId !== "" && userId !== "" ? "OLT and user filters were" : oltId !== "" ? "OLT filter was" : "user filter was"} not found, so no logs can be loaded.
-          <Button variant="secondary" size="sm" onClick={clearFilters}>Reset filters</Button>
-        </NoticeBanner>
-      )}
+
 
       {/* Kartu mobile terpaginasi 12 di dalam halaman server (50
           kartu sekaligus setinggi 7.154px pada probe putaran 68);
@@ -609,8 +831,10 @@ export function Logs() {
           setiap halaman/filter server berubah. */}
       <TableCard
         caption="Activity log list"
-        resetKey={params.toString()}
+        resetKey={`${page}-${size}-${deferredQ}-${oltId}-${category}-${result}-${userId}-${since}-${until}`}
         cardPageSize={12}
+        cardPage={cardPage}
+        onCardPageChange={(cp) => patch({ cpage: cp > 1 ? cp : undefined })}
         tallRows
         /* Pitch baris 65px sesudah subbaris PairedTime dan kode
            aksi mt-0.5 (putaran 178): bar tall bawaan 59px
@@ -620,10 +844,20 @@ export function Logs() {
            judul 22 + meta identitas 27 + meta waktu 24. */
         cardSkeletonHeight={115}
         query={dateReversed
-          ? { ...logs, data: [], isPending: false, isPlaceholderData: false, isError: false, error: null }
-          : { ...logs, data: logs.data?.items }}
+          ? { ...logs, data: [], isPending: false, isPlaceholderData: false, isError: false, error: null, refetch: retryLogs }
+          : { ...logs, data: logs.data?.items, refetch: retryLogs }}
         loadingText="Loading logs…"
-        empty={dateReversed ? "The date range is reversed. Swap the dates to view logs."
+        /* Satu permukaan galat untuk filter 404 (putaran 300):
+           banner terpisah lama bertumpuk di atas ErrorState
+           TableCard yang menawarkan Try Again sia-sia. */
+        errorRetry={!(logs.error instanceof ApiError && logs.error.status === 404 && (oltId !== "" || userId !== ""))}
+        errorAction={logs.error instanceof ApiError && logs.error.status === 404 && (oltId !== "" || userId !== "")
+          ? <Button variant="fiber" onClick={clearFilters}>Reset filters</Button> : undefined}
+        /* Rentang terbalik sudah dinyatakan banner di atasnya
+           beserta tombol Swap dates: teks kosong tidak
+           mengulang sebab dan perintah yang sama (putaran 595,
+           pola teks kosong Unconfigured). */
+        empty={dateReversed ? "No logs shown."
           : hasFilter ? "No logs match these filters." : "No logs yet."}
         /* Ikon kosong tersaring kaca pembesar seperti daftar
            fokus lain; rentang tanggal terbalik tetap ikon jam
@@ -631,42 +865,75 @@ export function Logs() {
            (putaran 146). */
         emptyIcon={hasFilter && !dateReversed ? <MagnifyingGlass size={22} aria-hidden /> : <ClockCounterClockwise size={22} aria-hidden />}
         /* Aksi tunggal keadaan kosong memakai tombol isi fiber,
-           satu bahasa dengan Configured dan Unconfigured. */
-        emptyAction={hasFilter ? (
+           satu bahasa dengan Configured dan Unconfigured.
+           Rentang terbalik tanpa aksi kosong: banner di atasnya
+           sudah menawarkan Swap dates yang mempertahankan filter
+           lain, dan Reset fiber di sini menjadi aksi paling
+           menonjol padahal membuang semua filter, bertentangan
+           dengan teks kosongnya yang menyuruh menukar tanggal
+           (putaran 437, tangkapan desktop dan mobile). */
+        emptyAction={hasFilter && !dateReversed ? (
           <Button variant="fiber" onClick={clearFilters}>Reset filters</Button>
         ) : undefined}
-        /* Waktu 16% dan Kategori 15% (putaran 124): 13% lama
-           memberi ruang isi ±95px di lebar 1024 untuk tanggal
-           mono ±136px sehingga waktu meluber terpotong, dan tag
-           "Layanan dan data" membungkus dua baris; ruangnya dari
-           Keterangan yang isinya memang membungkus. */
-        columns={[{ label: "Time", className: "w-[16%] text-right" }, { label: "User", className: "w-[11%]" },
+        /* Waktu 19% di lg, 17% di xl, 15% di 2xl (putaran 302,
+           cek visual lg sisa putaran 300): di 1024px tabelnya
+           ±944px dan kolom Target OLT tersembunyi, jadi 16%
+           lama ternormalisasi ±170px, isi ±142px sesudah
+           bantalan sel 28px, di bawah tanggal mono Inggris
+           18 karakter ±152px sehingga PairedTime patah
+           sesudah koma menjadi tiga baris (tanggal, jam,
+           relatif). 19% memberi isi ±174px, tanggal utuh
+           sebaris. Jumlah kolom tampil tetap 89% di lg dan
+           100% mulai xl.
+           Di xl tabel ±1200px, 17% memberi isi ±176px; di
+           2xl tabel ±1360px, 15% memberi ±176px yang sama. */
+        /* Description dilebarkan dari Category dan User
+           (putaran 552): judul aksi terpanjang yang lazim
+           "Write job failed, ONU state may not match" butuh
+           272px, tetapi ruang pakai Description lama hanya
+           267px di 1366px sehingga 12 dari 50 baris kategori
+           Service meninggi 85px berbanding 65px dan baru
+           utuh sebaris mulai sekitar 1440px (284px). Category
+           13% tetap memuat pill terpanjang "Service and
+           data" 107px (ruang pakai 109px di lg 1024px,
+           128px di xl 1280px) dan User 10% memuat nama
+           masuk lazim; Description 24/26/28% memberi ruang
+           pakai 273px di 1200px, 284px di xl 1280px, dan
+           353px di 2xl, cukup untuk judul 272px itu mulai
+           xl dan judul 342px di 2xl. Jumlah kolom tampil
+           tetap 89% di lg dan 100% mulai xl. */
+        columns={[{ label: "Time", className: "w-[19%] text-right xl:w-[17%] 2xl:w-[15%]" }, { label: "User", className: "w-[10%]" },
           { label: "Target OLT", className: "hidden w-[11%] xl:table-cell" }, { label: "Target ONU", className: "w-[12%]" },
           /* Kategori rata tengah setoken pill Hasil di tabel
              yang sama dan nilai kategori CATV ONU Types: chip
              kategori tertutup tidak rata kiri sendirian di
              antara kolom chip lain (putaran 142). */
-          { label: "Category", className: "w-[15%] text-center" }, { label: "Description", className: "w-[24%]" },
+          { label: "Category", className: "w-[13%] text-center" }, { label: "Description", className: "w-[24%] xl:w-[26%] 2xl:w-[28%]" },
           { label: "Result", className: "w-[11%] text-center" }]}
         card={(l: LogRow) => (
-          <LogCardView key={l.id} l={l} onOpen={openDetail} />
+          <LogCardView key={l.id} l={l} oltLabel={oltLabelOf(l)} detailOpen={detail?.id === l.id} onOpen={openDetail} hasOltTarget={hasOltTarget} hasOnuTarget={hasOnuTarget} />
         )}
         row={(l: LogRow) => (
-          <LogRowView key={l.id} l={l} onOpen={openDetail} />
+          <LogRowView key={l.id} l={l} oltLabel={oltLabelOf(l)} detailOpen={detail?.id === l.id} onOpen={openDetail} />
         )}
       />
 
       {/* Footer hanya sesudah data tiba: selama memuat total 0 terbaca
           sebagai log kosong (pola tab Daftar ONU Detail OLT). */}
       {logs.data && (
-      <PageFooter from={((logs.data?.page ?? page) - 1) * size + 1} to={Math.min((logs.data?.page ?? page) * size, total)} total={total} unit="log">
+      /* Rentang dari gema server (page/size data), bukan ukuran
+         URL baru: selagi placeholder tampil, footer lama
+         mengaku rentang ukuran baru di atas baris lama
+         (putaran 292, pola Configured putaran 272). Footer
+         ikut teredup setoken TableCard selagi placeholder. */
+      <PageFooter from={(logs.data.page - 1) * logs.data.size + 1} to={Math.min(logs.data.page * logs.data.size, total)} total={total} unit="log" busy={logs.isPlaceholderData}>
         {/* FooterPager bersama (putaran 234): pager + pemilih per
             halaman satu sumber dengan Configured. */}
         <FooterPager page={page} pages={pages} onPage={(p) => patch({ page: p })} label="Log list pagination" size={size} onSize={(v) => patch({ size: v })} />
       </PageFooter>
       )}
 
-      {detail && <Detail log={detail} onClose={() => setDetail(null)} />}
+      {detail && <Detail log={detail} oltLabel={oltLabelOf(detail)} onClose={() => setDetail(null)} />}
     </>
   );
 }

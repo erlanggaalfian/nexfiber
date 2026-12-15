@@ -29,9 +29,21 @@ export function AuthHead({ title, subtitle }: { title: string; subtitle: string 
 }
 
 export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLFormElement>) => void; children: ReactNode }) {
+  /* Ruang toggle tema fixed (44px di top-4) dicadangkan spacer
+     atas ber-tinggi minimum, bukan bantalan atas tetap: bantalan
+     68px lama (putaran 431, kartu Setup mobile 726px tidak
+     ditimpa toggle) ikut menggeser grup kartu Login pendek
+     26px ke bawah dari tengah layar mobile 390x844 (kartu mulai
+     y207, ruang bawah 155px, putaran 457). Spacer flex-1 di
+     atas dan bawah membagi sisa ruang sama rata untuk kartu
+     pendek, dan tinggi minimum 52px di bawah sm hanya terpakai
+     saat kartu tinggi sehingga jarak atasnya tetap 68px
+     (16px bantalan + 52px spacer) seperti sebelumnya. Mulai sm
+     kartu 400px terpusat jauh dari sudut, minimumnya nol. */
   return (
-    <main className="flex min-h-dvh flex-col items-center justify-center bg-canvas p-4">
+    <main className="flex min-h-dvh flex-col items-center bg-canvas px-4 py-4">
       <ThemeToggle className="fixed right-4 top-4" />
+      <div aria-hidden className="min-h-[3.25rem] flex-1 sm:min-h-0" />
       {/* noValidate: pesan kosong/pattern ditangani submit dengan kalimat
           Indonesia, bukan tooltip validasi bawaan browser. */}
       <form noValidate onSubmit={onSubmit} className="entrance w-full max-w-[400px] rounded-card border border-subtle bg-surface p-7 shadow-modal sm:p-8">
@@ -46,7 +58,13 @@ export function AuthCard({ onSubmit, children }: { onSubmit: (e: FormEvent<HTMLF
         </div>
         {children}
       </form>
-      <p className={`mt-6 ${mutedTextXs}`}>© {new Date().getFullYear()} Nexfiber</p>
+      {/* mt-4, bukan mt-6: kartu Setup mobile 726px + spacer atas
+          52px + hak cipta berjarak 24px membuat dokumen 850px pada
+          viewport 390x844, gulir mati 6px padahal seluruh isi
+          sudah terlihat (putaran 458). Jarak 16px tetap lega dan
+          totalnya 842px, muat satu layar. */}
+      <p className={`mt-4 ${mutedTextXs}`}>© {new Date().getFullYear()} Nexfiber</p>
+      <div aria-hidden className="flex-1" />
     </main>
   );
 }

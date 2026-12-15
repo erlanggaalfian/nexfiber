@@ -171,7 +171,7 @@ async def backup_olt_config(db, job, olt, driver):
     return await sync_service.backup_olt_config(db, olt, driver, triggered_by)
 
 async def save_olt_config(db, job, olt, driver):
-    return await sync_service.save_olt_config(db, olt, driver)
+    return await sync_service.save_olt_config(db, olt, driver, job=job)
 
 async def test_connection(db, job, olt, driver):
     """Dua boolean terpisah dari dua tes sungguhan (DECISIONS "Audit fitur SmartOLT").
@@ -180,12 +180,20 @@ async def test_connection(db, job, olt, driver):
     terjangkau, dan hasil per protokol disimpan apa adanya di result job.
     """
     check = await driver.test_connection()
+    # Result job tersimpan ke job.result dan tampil di UI, jadi
+    # pesan dan raw_output diredaksi lagi di titik tulis ini
+    # (putaran 564), pola jaring pengaman debug_log: driver ZTE
+    # meredaksi raw_output-nya, tetapi pesan galatnya dibangun
+    # dari detail DriverError dan driver lain tidak boleh
+    # membocorkan rahasia lewat jalur ini. Redaksi mendahului
+    # pemotongan raw_output supaya potongan tidak jatuh di
+    # tengah frasa rahasia.
     result = {
         "cli_ok": check.cli_ok,
         "snmp_ok": check.snmp_ok,
-        "cli_message": check.cli_message,
-        "snmp_message": check.snmp_message,
-        "raw_output": check.raw_output[:2000],
+        "cli_message": redact_secrets(check.cli_message or ""),
+        "snmp_message": redact_secrets(check.snmp_message or ""),
+        "raw_output": redact_secrets(check.raw_output or "")[:2000],
     }
     # last_error tampil ke semua peran dalam cakupan lewat OltOut:
     # pesan driver memang untuk operator, tetapi redaksi yang sama

@@ -1,9 +1,32 @@
+import re
 from datetime import datetime
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.serial import ascii_lower
 from app.schemas.base import IdInt, PatchModel, RequestModel, StrictBoolOpt
-from app.schemas.master_data import clean_name
+from app.schemas.master_data import clean_name, required_text_out
+
+_USERNAME_CANONICAL = re.compile(r"[a-z0-9_.-]{3,64}")
+
+
+def username_out(value):
+    """Username tersimpan -> bentuk kanonis jalur tulis/login
+    (strip + lowercase, pola user_service._validate_user_fields)
+    untuk nilai yang sah; di luar domain tampil apa adanya:
+    identitas wajib tidak dikarang dan barisnya tidak hilang
+    dari daftar (pola required_text_out putaran 541). Setup lama
+    menyimpan username apa adanya ("Budi", putaran 526) sehingga
+    respons sebelumnya menampilkan identitas bukan bentuk yang
+    dipakai login. None (admin_username tanpa induk) tetap None.
+    """
+    if not isinstance(value, str):
+        return value
+    # ascii_lower, bukan str.lower() (putaran 669): baris
+    # warisan "Kadmin" di luar domain kanonis dan tampil apa
+    # adanya, bukan dikarang menjadi kadmin.
+    cleaned = ascii_lower(value.strip())
+    return cleaned if _USERNAME_CANONICAL.fullmatch(cleaned) else value
 
 
 class UserCreate(RequestModel):
@@ -52,6 +75,14 @@ class UserOut(BaseModel):
     last_login_at: datetime | None
     created_at: datetime
 
+    # Identitas warisan kanonis domain tulisnya (putaran 551):
+    # username strip+lowercase, full_name strip clean_name;
+    # di luar domain tampil apa adanya.
+    _v_username_out = field_validator(
+        "username", "admin_username", mode="before")(username_out)
+    _v_full_name_out = field_validator("full_name", mode="before")(
+        required_text_out(255))
+
 
 class OltAccessIds(RequestModel):
     """Checklist OLT per user di User Management (tabel olt_access, arah balik
@@ -59,7 +90,10 @@ class OltAccessIds(RequestModel):
 
     # Batas jumlah (S20) dan rentang bigint per item (T7): daftar raksasa
     # menghasilkan klausa IN sia-sia, id di atas bigint meledak DataError.
-    olt_ids: list[IdInt] = Field([], max_length=200)
+    # Field wajib hadir (putaran 290): PUT penggantian penuh
+    # dengan body {} sebelumnya mencabut semua akses diam-diam;
+    # [] eksplisit tetap berarti cabut semua.
+    olt_ids: list[IdInt] = Field(max_length=200)
 
 
 class TempPassword(BaseModel):

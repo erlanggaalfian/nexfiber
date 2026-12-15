@@ -28,8 +28,8 @@ import time
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sqlalchemy import func, select, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy import false, func, select, text, true
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
 
@@ -48,7 +48,8 @@ from app.core.exceptions import (
     is_unique_violation,
 )
 from app.core.payload_int import payload_id
-from app.core.rbac import require_manager, require_superadmin
+from app.core.rbac import load_actor, require_manager, require_superadmin
+from app.core.serial import ascii_lower, ascii_lower_sql
 from app.core.security import decrypt_credential, decrypt_secret, encrypt_secret
 from app.models.setting import Setting
 from app.models.user import User
@@ -219,7 +220,9 @@ async def update_settings(db: AsyncSession, changes: dict,
     for _key, _value in changes.items():
         if _value is None:
             raise ValidationAppError(f"Field '{_key}' must not be null")
-    actor = await db.get(User, payload_id(user_id, "user_id"))
+    # Aktor lima kolom (putaran 593): gerbang ini hanya membaca
+    # deleted_at + role; entitas penuh ikut menarik password_hash.
+    actor = await load_actor(db, payload_id(user_id, "user_id"))
     if actor is None or actor.deleted_at is not None:
         raise ForbiddenError("Only a Superadmin can do this")
     require_superadmin(actor)
@@ -282,24 +285,54 @@ def _derive_token(master: str, scope: str) -> str:
                     hashlib.sha256).hexdigest()[:48]
 
 
-async def tunnel_token(db: AsyncSession, username: str,
+async def tunnel_token(db: AsyncSession, tunnel: VpnTunnel,
                        cfg: dict | None = None) -> str:
-    """Token download terikat satu tunnel (putaran 28).
+    """Token download terikat satu tunnel (putaran 28, diperketat 322).
 
     Token global lama membuka berkas semua tunnel: satu skrip .rsc
     yang bocor memberi .key dan skrip berisi password tunnel lain.
-    Token kini turunan HMAC dari token induk tersimpan, diikat ke
-    username tunnel; token induk sendiri tidak pernah keluar.
-    Scope berawalan "tunnel:" memisahkan domainnya dari token CA:
-    username "ca" yang sah tidak boleh menghasilkan token yang
-    sama dengan token CA yang tertanam di setiap skrip .rsc.
+    Token kini turunan HMAC dari token induk tersimpan; token
+    induk sendiri tidak pernah keluar. Scope berawalan "tunnel:"
+    memisahkan domainnya dari token CA.
+
+    Derivasi lama hanya bergantung username (putaran 322 A322-1):
+    token adalah kredensial bearer permanen untuk skrip .rsc
+    berisi kata sandi terdekripsi dan berkas .key, tetapi ganti
+    kata sandi tunnel tidak mencabutnya — pemegang token lama
+    mengunduh ulang skrip berisi kata sandi baru — dan tunnel
+    yang dihapus lalu dibuat ulang berusername sama menghidupkan
+    token lama. Scope kini memuat id baris tunnel dan sidik
+    password_enc: ganti kata sandi menulis ciphertext Fernet
+    baru (IV acak) sehingga sidiknya berubah dan token lama
+    mati, dan baris tunnel baru ber-id baru. Sidik ciphertext
+    bukan kata sandi dan tidak membocorkan plaintext; token
+    induk tetap satu-satunya rahasia derivasi.
     """
-    return _derive_token(await api_token(db, cfg), f"tunnel:{username.lower()}")
+    enc = bytes(tunnel.password_enc or b"")
+    fingerprint = hashlib.sha256(enc).hexdigest()[:32]
+    return _derive_token(
+        await api_token(db, cfg), f"tunnel:{tunnel.id}:{fingerprint}")
 
 
 async def ca_token(db: AsyncSession, cfg: dict | None = None) -> str:
     """Token download CA: berkas publik, tetapi endpoint tetap bertoken."""
     return _derive_token(await api_token(db, cfg), "ca")
+
+
+def _token_matches(given: str, expected: str) -> bool:
+    """Perbandingan token unduh yang tidak meledak atas non-ASCII.
+
+    Token sah adalah hexdigest ASCII, tetapi token kiriman klien
+    datang dari URL dan boleh memuat karakter non-ASCII:
+    compare_digest atas dua str menolaknya dengan TypeError,
+    sehingga predikat otorisasi menjawab 500 alih-alih tidak
+    cocok. Bentuk bytes menerima teks apa pun dan tetap
+    perbandingan waktu-konstan (putaran 610); surrogatepass
+    menutup surogat tunggal pemanggil non-router yang
+    UnicodeEncodeError pada encode polos."""
+    return hmac.compare_digest(
+        given.encode("utf-8", "surrogatepass"),
+        expected.encode("utf-8", "surrogatepass"))
 
 
 async def token_ok_tunnel(db: AsyncSession, tunnel_id: int,
@@ -317,7 +350,7 @@ async def token_ok_tunnel(db: AsyncSession, tunnel_id: int,
     t = await db.get(VpnTunnel, tunnel_id)
     if t is None:
         return False
-    return hmac.compare_digest(given, await tunnel_token(db, t.username))
+    return _token_matches(given, await tunnel_token(db, t))
 
 
 async def token_ok_cert(db: AsyncSession, filename: str,
@@ -328,12 +361,20 @@ async def token_ok_cert(db: AsyncSession, filename: str,
             or not isinstance(filename, str):
         return False
     if filename == CA_FILE:
-        return hmac.compare_digest(given, await ca_token(db))
-    m = re.match(r"^([A-Za-z0-9_-]{1,64})\.(crt|key)$", filename)
+        return _token_matches(given, await ca_token(db))
+    m = re.fullmatch(r"([A-Za-z0-9_-]{1,64})\.(crt|key)", filename)
     if not m:
         return False
-    return hmac.compare_digest(
-        given, await tunnel_token(db, m.group(1)))
+    # Token dinilai dari baris tunnel pemilik berkas (putaran
+    # 322): derivasi dari nama berkas saja membuat token tunnel
+    # yang sudah dihapus tetap sah atas berkas .key yang
+    # tertinggal di disk, dan token lama hidup lagi saat
+    # username dipakai ulang. Tunnel tidak ada = tidak sah.
+    t = await db.scalar(select(VpnTunnel).where(
+        ascii_lower_sql(VpnTunnel.username) == ascii_lower(m.group(1))))
+    if t is None:
+        return False
+    return _token_matches(given, await tunnel_token(db, t))
 
 
 def _counter_value(token: str) -> int | None:
@@ -344,9 +385,14 @@ def _counter_value(token: str) -> int | None:
     melewati batas konversi int Python: keduanya meledakkan
     parse_status_log dan menggagalkan sinkron VPN seluruh tunnel
     hanya karena satu baris log rusak. Token sah adalah digit
-    ASCII pendek (penghitung byte OpenVPN berorde uint64)."""
+    ASCII pendek (penghitung byte OpenVPN berorde uint64).
+    Batas 20 digit saja belum cukup (putaran 619): token 20 digit
+    seperti 99999999999999999999 jauh di atas maksimum uint64 dan
+    mustahil sebagai counter nyata, jadi nilai di atas
+    2**64 - 1 adalah tanpa bacaan, bukan bytes tampil."""
     if token.isascii() and token.isdigit() and len(token) <= 20:
-        return int(token)
+        value = int(token)
+        return value if value <= 2**64 - 1 else None
     return None
 
 
@@ -464,8 +510,12 @@ def _read_live_status_sync() -> dict[str, dict]:
     # dan mencabut route-nya (putaran 209 D3). Bacaan tidak
     # utuh diperlakukan tidak terbaca (OSError, pola berkas
     # hilang): keadaan terakhir dipertahankan pemanggil dan
-    # hasil parsial tidak masuk cache.
-    if not any(line.strip() == "END" for line in text.splitlines()):
+    # hasil parsial tidak masuk cache. END wajib baris isi
+    # TERAKHIR (putaran 278 D2): END di tengah diikuti baris
+    # isi lain berarti bacaan tercampur dua generasi tulis,
+    # bukan daftar klien yang sah.
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if not lines or lines[-1] != "END":
         raise OSError(
             "log status OpenVPN tidak berakhir terminator END; "
             "bacaan tidak utuh")
@@ -500,6 +550,21 @@ async def _run(args: list[str], *, stdin: str | None = None,
         raise DriverError(
             f"VPN command exceeded the {int(timeout)} second limit: "
             f"{args[1] if len(args) > 1 else args[0]}") from None
+    except BaseException:
+        # Pembatalan luar (batas siklus/shutdown) membatalkan
+        # communicate tanpa membunuh helper (putaran 297):
+        # helper yatim bisa menerapkan route/CCD sesudah
+        # transaksi DB pemanggil rollback. Bunuh dan tunggu
+        # proses anak, lalu teruskan galat aslinya.
+        try:
+            proc.kill()
+        except ProcessLookupError:
+            pass
+        try:
+            await asyncio.shield(proc.wait())
+        except BaseException:
+            pass
+        raise
     if proc.returncode != 0:
         raise DriverError(
             f"VPN command failed ({args[1] if len(args) > 1 else args[0]}): "
@@ -521,6 +586,12 @@ async def _run(args: list[str], *, stdin: str | None = None,
 # keadaan terakhirnya, bukan menilai dari ingatan proses.
 _FILE_RECONCILE_WINDOW_S = 3600.0
 _file_write_state: dict[str, tuple[str, float]] = {}
+# Plafon entri state penulisan (putaran 337 E337-2): kunci per
+# username tunnel yang terhapus lewat jalur selain _ccd_delete
+# tidak pernah dibaca lagi. Eviksi hanya berarti berkas ditulis
+# ulang siklus berikutnya. Plafon sama dengan batas koalesensi
+# lain (5000).
+_FILE_WRITE_STATE_MAX = 5000
 
 
 async def _write_helper_file(key: str, args: list[str], content: str,
@@ -533,6 +604,16 @@ async def _write_helper_file(key: str, args: list[str], content: str,
             return
     await _run(args, stdin=content)
     _file_write_state[key] = (digest, time.monotonic())
+    if len(_file_write_state) > _FILE_WRITE_STATE_MAX:
+        now = time.monotonic()
+        for stale in [k for k, e in _file_write_state.items()
+                      if k != key
+                      and now - e[1] >= _FILE_RECONCILE_WINDOW_S]:
+            del _file_write_state[stale]
+        while len(_file_write_state) > _FILE_WRITE_STATE_MAX:
+            oldest = min((k for k in _file_write_state if k != key),
+                         key=lambda k: _file_write_state[k][1])
+            del _file_write_state[oldest]
 
 
 async def _ccd_write(username: str, routes: list[str],
@@ -603,6 +684,103 @@ def _read_kernel_routes() -> set[tuple[str, str, str]] | None:
     return routes
 
 
+async def _lock_tunnel(db: AsyncSession, tunnel_id: int) -> VpnTunnel | None:
+    """Kunci baris tunnel FOR UPDATE dan segarkan dari DB.
+
+    Efek eksternal tunnel (route kernel, CCD, chap) diturunkan
+    dari potret baris sesi; tanpa kunci, update password-saja
+    yang memuat tunnel sebelum update routes bersamaan commit
+    memasang lagi route yang baru dicabut dan menimpa CCD
+    dengan routes lama, meninggalkan route kernel yatim yang
+    tidak pernah dicabut sync (putaran 292). Kunci baris
+    menyerialkan update/delete/sync per tunnel sampai commit,
+    dan populate_existing memastikan potret yang dibaca adalah
+    keadaan ter-commit terakhir, bukan salinan identity map
+    sebelum kunci. Sesi non-Postgres (fake tes) melewati
+    kunci seperti _lock_vpn_routes: get polos bentuk lama,
+    karena fake get tidak menerima kwarg kunci."""
+    bind = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+        return await db.get(VpnTunnel, tunnel_id,
+                            with_for_update=True, populate_existing=True)
+    return await db.get(VpnTunnel, tunnel_id)
+
+
+def _expected_kernel_routes(tunnels) -> set[tuple[str, str, str]]:
+    """Tripel (dest, mask, gateway) route kernel yang diharapkan
+    DB: route tunnel terhubung lewat tunnel_ip-nya."""
+    expected: set[tuple[str, str, str]] = set()
+    for t in tunnels:
+        if t.status != "connected" or not t.tunnel_ip:
+            continue
+        try:
+            gateway = str(ipaddress.ip_address(str(t.tunnel_ip)))
+        except ValueError:
+            continue
+        for net in _route_networks(t.routes):
+            expected.add((str(net.network_address),
+                          str(net.netmask), gateway))
+    return expected
+
+
+def _orphan_kernel_routes(present, expected, subnet) -> list[tuple[str, str]]:
+    """Route kernel yatim: bergateway subnet VPN tetapi tidak
+    diharapkan DB mana pun.
+
+    Route yatim lahir dari balapan update/sync dan jendela
+    crash di antara efek kernel dan commit; _apply_routes
+    hanya memasang route DB dan tidak pernah mencabutnya,
+    jadi tanpa sapuan ini route yang sudah dicabut operator
+    tetap meneruskan traffic ke MikroTik yang salah selamanya
+    (putaran 292). Route default tidak pernah disentuh:
+    gateway subnet VPN pada route default bukan bentuk yang
+    dipasang Nexfiber dan mencabutnya bisa memutus jalur
+    server sendiri."""
+    orphans: list[tuple[str, str]] = []
+    for dest, mask, gateway in sorted(present):
+        if dest == "0.0.0.0":
+            continue
+        try:
+            gw = ipaddress.ip_address(gateway)
+            net = ipaddress.IPv4Network(f"{dest}/{mask}")
+        except ValueError:
+            continue
+        if not isinstance(gw, ipaddress.IPv4Address) or gw not in subnet:
+            continue
+        if (dest, mask, gateway) in expected:
+            continue
+        orphans.append((str(net), gateway))
+    return orphans
+
+
+async def _sweep_orphan_routes(db: AsyncSession, tunnels) -> None:
+    """Cabut route kernel yatim bergateway subnet VPN (putaran 292).
+
+    Jaring pengaman terakhir sesudah kunci baris: keadaan yang
+    tidak terbukti (subnet tak terparse, tabel route tak
+    terbaca, pengaturan gagal dibaca) melewatkan sapuan,
+    bukan menebak route mana yang yatim."""
+    try:
+        cfg = await get_settings(db)
+        subnet = ipaddress.IPv4Network(
+            str(cfg.get("subnet") or ""), strict=False)
+    except Exception:
+        return
+    present = await asyncio.to_thread(_read_kernel_routes)
+    if present is None:
+        return
+    expected = _expected_kernel_routes(tunnels)
+    for net, gateway in _orphan_kernel_routes(present, expected, subnet):
+        try:
+            await _run(["sudo", HELPER, "route", "del", net, gateway])
+            logger.warning(
+                "route kernel yatim VPN dicabut: %s via %s", net, gateway)
+        except Exception:
+            logger.warning(
+                "gagal mencabut route kernel yatim VPN %s via %s",
+                net, gateway, exc_info=True)
+
+
 async def _apply_routes(tunnel: VpnTunnel, *, remove: bool = False) -> None:
     if not tunnel.tunnel_ip:
         return
@@ -650,7 +828,7 @@ def _chap_line(username: str, password: str) -> str | None:
     di luar pola tulis tidak bisa menjadi field pertama yang
     sah: keduanya None, tunnelnya dilaporkan gagal seperti
     password_enc korup (putaran 151)."""
-    if not isinstance(username, str) or not _USERNAME_RE.match(username):
+    if not isinstance(username, str) or not _USERNAME_RE.fullmatch(username):
         return None
     if not isinstance(password, str) or any(
             ord(c) < 32 or ord(c) == 127 for c in password):
@@ -681,8 +859,28 @@ async def _sync_chap_secrets(db: AsyncSession, tunnels=None) -> list[str]:
     tidak meneruskan barisnya: jalur itu wajib membaca keadaan
     DB segar sesudah tulisannya sendiri.
     """
-    rows = tunnels if tunnels is not None else (
-        await db.execute(select(VpnTunnel))).scalars().all()
+    # Satu kunci advisory transaksi untuk semua penulis
+    # chap (putaran 297): bentuk lama menulis berkas dari
+    # potret pemanggil sesudah kunci barisnya lepas,
+    # sedangkan create/update/delete menulis dari bacaan
+    # segar tanpa kunci bersama, jadi penulis terakhir
+    # menang dan tunnel baru bisa hilang dari chap atau
+    # password lama kembali sampai siklus berikutnya.
+    # Di bawah kunci ini baris dibaca ulang segar
+    # (populate_existing melawan potret identity map
+    # basi); kunci xact bertahan sampai commit pemanggil,
+    # jadi penulis bersamaan menunggu lalu membaca
+    # keadaan ter-commit penulis sebelumnya. Baris
+    # pending pemanggil sendiri (create/update sebelum
+    # commit) terlihat oleh bacaan segar sesi yang sama.
+    await _lock_vpn_chap(db)
+    rows = (await db.execute(
+        select(VpnTunnel).order_by(VpnTunnel.id)
+        .execution_options(populate_existing=True))).scalars().all()
+    if tunnels is not None and not rows:
+        # Sesi fake tanpa baris DB: potret pemanggil
+        # adalah satu-satunya sumber barisnya.
+        rows = tunnels
     lines = ["# Auto-generated by Nexfiber — do not edit manually",
              "# client    server    secret    IP addresses"]
     failed: list[str] = []
@@ -739,18 +937,65 @@ async def sync_status(db: AsyncSession, *, apply_routes: bool = True) -> dict:
     try:
         live = await _read_live_status()
     except OSError:
+        # Hitungan eksplisit per status (putaran 316): bentuk
+        # lama disconnected = total - connected mengklaim
+        # setiap status di luar kosakata sebagai terputus.
+        # Domain DB memang terikat constraint dua nilai, tetapi
+        # hitungan tidak lagi bergantung pada asumsi itu:
+        # status asing jatuh ke unknown, bukan disconnected.
         connected = sum(1 for t in tunnels if t.status == "connected")
+        disconnected = sum(
+            1 for t in tunnels if t.status == "disconnected")
         return {"total": len(tunnels), "connected": connected,
-                "disconnected": len(tunnels) - connected,
+                "disconnected": disconnected,
+                "unknown": len(tunnels) - connected - disconnected,
                 "status_log_readable": False}
     now = datetime.now(UTC)
-    connected = 0
+    # Status yang benar-benar ter-commit siklus ini (putaran
+    # 316): hitungan hasil dinilai dari keadaan DB akhir,
+    # bukan dari enumerasi awal. Tunnel yang commit-nya
+    # gagal (rollback) atau terhapus di tengah siklus tidak
+    # ikut terhitung; bentuk lama menghitung connected
+    # sebelum commit dan memasukkan tunnel terhapus ke
+    # total/disconnected, jadi angka hasil bisa mengaku
+    # keadaan yang tidak pernah tersimpan.
+    persisted: list[str] = []
     route_failures: list[str] = []
-    for t in tunnels:
+    locked_tunnels: list[VpnTunnel] = []
+    # Urutan kunci menaik per id: sync manual bersamaan dengan
+    # sync worker tidak saling menunggu melingkar. Baris nyata
+    # selalu ber-id; getattr menjaga namespace fake lama yang
+    # tidak membawa id tetap terurut stabil.
+    # Commit per tunnel (putaran 297, sisa B296-6): bentuk
+    # lama menahan kunci FOR UPDATE SEMUA tunnel dalam satu
+    # transaksi sambil menjalankan helper eksternal per
+    # tunnel, jadi update/delete tunnel menunggu seluruh
+    # siklus dan satu galat DB di tengah meracuni sesi
+    # sehingga tunnel berikutnya ikut gagal dan commit akhir
+    # meledak. Kini kunci satu tunnel hanya hidup selama
+    # helper tunnel itu; galat DB me-rollback tunnel itu
+    # saja, galat helper tetap memersist statusnya seperti
+    # sebelumnya (route gagal dilaporkan, siklus berikutnya
+    # merekonsiliasi).
+    for t in sorted(tunnels, key=lambda row: getattr(row, "id", 0) or 0):
         info = live.get(t.username)
         # Isolasi per tunnel: kegagalan helper satu tunnel tidak
         # boleh menghentikan sinkron tunnel lain pada siklus ini.
         try:
+            # Kunci baris + segarkan sebelum efek eksternal
+            # (putaran 292): potret daftar awal bisa basi oleh
+            # update/delete bersamaan — sync tanpa kunci
+            # memasang lagi route yang baru dicabut update dan
+            # menulis CCD tunnel yang baru dihapus. Tunnel yang
+            # hilang di bawah kunci dilewati, bukan dihidupkan.
+            # Baris nyata selalu ber-id; namespace fake lama
+            # tanpa id tidak punya baris untuk dikunci.
+            _tid = getattr(t, "id", None)
+            locked = await _lock_tunnel(db, _tid) if _tid is not None else t
+            if locked is None:
+                continue
+            t = locked
+            locked_tunnels.append(t)
             if info:
                 # Cap terlihat hanya ditulis bila keadaan berubah
                 # atau cap menua melewati ambang (putaran 234 E,
@@ -769,7 +1014,6 @@ async def sync_status(db: AsyncSession, *, apply_routes: bool = True) -> dict:
                 t.tunnel_ip = info["tunnel_ip"]
                 if changed or _seen_stamp_stale(t.last_seen_at, now):
                     t.last_seen_at = now
-                connected += 1
                 if apply_routes:
                     # Rekonsiliasi tiap siklus, bukan hanya saat
                     # status/IP berubah: divergensi route/CCD akibat
@@ -786,23 +1030,82 @@ async def sync_status(db: AsyncSession, *, apply_routes: bool = True) -> dict:
                 t.status = "disconnected"
                 t.client_ip = None
                 t.tunnel_ip = None
+            await db.commit()
+            persisted.append(t.status)
+        except SQLAlchemyError:
+            # Galat DB meracuni transaksi tunnel ini saja:
+            # rollback melepaskan kuncinya dan sesi bersih
+            # untuk tunnel berikutnya, bukan kegagalan
+            # berantai sampai commit akhir.
+            await db.rollback()
+            logger.warning("sinkron VPN gagal untuk tunnel %s",
+                           t.username, exc_info=True)
+            route_failures.append(t.username)
         except Exception:
             logger.warning("sinkron VPN gagal untuk tunnel %s",
                            t.username, exc_info=True)
             route_failures.append(t.username)
-    await db.commit()
+            # Kegagalan helper bukan kegagalan DB: status
+            # tunnel ini tetap dipersist seperti bentuk lama
+            # (route yang gagal dilaporkan dan direkonsiliasi
+            # siklus berikutnya). Commit yang ikut gagal
+            # me-rollback tunnel ini saja.
+            try:
+                await db.commit()
+                persisted.append(t.status)
+            except Exception:
+                await db.rollback()
+    if apply_routes and len(locked_tunnels) == len(tunnels):
+        # Sapuan route yatim sesudah semua tunnel diproses:
+        # himpunan diharapkan dinilai dari keadaan DB akhir
+        # siklus ini, bukan potret awal. Commit per tunnel
+        # melepas kunci di antara proses dan sapuan, jadi
+        # sapuan mengunci ulang seluruh tunnel (urutan id)
+        # dalam transaksinya sendiri: update bersamaan yang
+        # memasang route baru menunggu sapuan selesai, bukan
+        # route barunya tercabut sebagai yatim. Tunnel yang
+        # hilang/gagal dikunci pada penguncian ulang membuat
+        # himpunan diharapkan tidak terbukti utuh: sapuan
+        # dilewati siklus ini daripada mencabut route tunnel
+        # hidup yang kebetulan tidak terwakili.
+        sweep_tunnels: list[VpnTunnel] = []
+        sweep_complete = True
+        for t in locked_tunnels:
+            _tid = getattr(t, "id", None)
+            relocked = await _lock_tunnel(db, _tid)\
+                if _tid is not None else t
+            if relocked is None:
+                sweep_complete = False
+                break
+            sweep_tunnels.append(relocked)
+        if sweep_complete:
+            await _sweep_orphan_routes(db, sweep_tunnels)
+            locked_tunnels = sweep_tunnels
+        await db.commit()
     if apply_routes:
         # chap-secrets ikut direkonsiliasi dari DB tiap siklus:
         # kegagalan chap-sync di tengah update/delete tidak lagi
         # meninggalkan password basi tanpa batas waktu.
         try:
-            chap_failed = await _sync_chap_secrets(db, tunnels)
+            # Baris terkunci saja (putaran 292): tunnel yang
+            # terhapus di tengah siklus tidak lagi ada di DB,
+            # dan menulis chap dari potret enumerasi awal
+            # menghidupkan kredensialnya.
+            chap_failed = await _sync_chap_secrets(db, locked_tunnels)
             route_failures.extend(chap_failed)
+            # Lepas kunci chap xact segera: siklus ini tidak
+            # punya tulisan DB tertunda sesudah chap, dan
+            # penulis tunnel bersamaan tidak perlu menunggu
+            # commit akhir pemanggil siklus.
+            await db.commit()
         except Exception:
             logger.warning("chap-sync VPN gagal", exc_info=True)
             route_failures.append("chap-sync")
-    return {"total": len(tunnels), "connected": connected,
-            "disconnected": len(tunnels) - connected,
+    connected = persisted.count("connected")
+    disconnected = persisted.count("disconnected")
+    return {"total": len(persisted), "connected": connected,
+            "disconnected": disconnected,
+            "unknown": len(persisted) - connected - disconnected,
             "status_log_readable": True,
             "route_failures": route_failures}
 
@@ -811,7 +1114,7 @@ def _validate_username(username: str) -> str:
     if not isinstance(username, str):
         raise ValidationAppError("VPN username is required")
     username = username.strip()
-    if not _USERNAME_RE.match(username):
+    if not _USERNAME_RE.fullmatch(username):
         raise ValidationAppError(
             "VPN username may only contain letters, numbers, hyphens, and underscores (max 64)")
     return username
@@ -854,22 +1157,58 @@ def _validate_routes(routes) -> list[str]:
 
 def _route_networks(routes) -> list[ipaddress.IPv4Network]:
     """Route tersimpan -> network; entri rusak dilewati (data lama
-    tidak boleh membuat pemeriksaan overlap meledak 500)."""
+    tidak boleh membuat pemeriksaan overlap meledak 500).
+
+    Dinilai definisi unicast yang sama dengan jalur tulis
+    _validate_routes (putaran 432): constraint DB hanya
+    menegakkan array string, jadi baris warisan/suntingan
+    manual berisi 0.0.0.0/0, loopback, atau multicast
+    sebelumnya lolos ke iroute CCD, sudo route replace
+    (route default lewat tunnel_ip), dan cek overlap yang
+    ditelan route default tunnel lain. Duplikat (termasuk
+    dua ejaan sesudah pelebaran host-bits warisan) runtuh
+    ke satu dan daftar terplafon 32 seperti jalur tulis,
+    supaya daftar korup raksasa tidak membengkakkan
+    respons, berkas CCD, dan spawn sudo per entri."""
     # Bentuk bukan daftar (angka/objek JSONB korup) berarti tidak
     # ada route terbaca: iterasi angka meledak TypeError dan
     # menggagalkan cek overlap semua tunnel, teks terurai per
     # karakter (putaran 145).
     if not isinstance(routes, (list, tuple)):
         return []
-    nets = []
+    nets: list[ipaddress.IPv4Network] = []
+    seen: set[ipaddress.IPv4Network] = set()
     for rt in routes:
+        if len(nets) >= 32:
+            break
         if not isinstance(rt, str):
             continue
         try:
-            nets.append(ipaddress.IPv4Network(rt, strict=False))
+            net = ipaddress.IPv4Network(
+                normalize_ipv4_network(rt, "Route"))
         except ValueError:
             continue
+        if net in seen:
+            continue
+        seen.add(net)
+        nets.append(net)
     return nets
+
+
+async def _lock_vpn_chap(db: AsyncSession) -> None:
+    """Kunci advisory transaksi penulis chap-secrets
+    (putaran 297, pola _lock_vpn_routes): menyerialkan
+    baca-segar + tulis berkas chap semua pemanggil
+    sampai commit pemanggil, sehingga penulis terakhir
+    selalu membaca keadaan ter-commit penulis
+    sebelumnya. Urutan kunci sesudah kunci route dan
+    kunci baris tunnel pemanggil; pembaca chap tidak
+    mengambil kunci baris, jadi tidak melingkar. Sesi
+    non-Postgres (fake tes) melewatinya."""
+    bind = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+        await db.execute(text(
+            "SELECT pg_advisory_xact_lock(hashtext('nexfiber_vpn_chap'))"))
 
 
 async def _lock_vpn_routes(db: AsyncSession) -> None:
@@ -899,6 +1238,21 @@ async def _check_route_overlaps(db: AsyncSession, routes: list[str], *,
     tanpa galat apa pun. Route yang menelan subnet tunnel sendiri
     (termasuk 0.0.0.0/0) sama destruktifnya. Keduanya ditolak di
     pintu masuk, bukan ditemukan dari traffic yang salah arah."""
+    # Route usulan dinilai sebagai masukan, bukan data tersimpan:
+    # _route_networks melewati bukan-unicast korup di sisi
+    # tersimpan (putaran 432), tetapi usulan 0.0.0.0/0 pemanggil
+    # non-router tetap ditolak eksplisit di sini, bukan diam-diam
+    # dianggap tidak ada route.
+    for rt in routes or []:
+        if isinstance(rt, str):
+            try:
+                proposed = ipaddress.IPv4Network(rt.strip(), strict=False)
+            except ValueError:
+                continue
+            if proposed.prefixlen == 0:
+                raise ValidationAppError(
+                    "Route 0.0.0.0/0 is not allowed: tunnel routes must be a "
+                    "specific network behind the MikroTik")
     nets = _route_networks(routes)
     if not nets:
         return
@@ -977,7 +1331,9 @@ def _out(t: VpnTunnel, live: dict | None = None, *, log_readable: bool = False) 
     }
 
 
-async def list_tunnels(db: AsyncSession, user: User) -> dict:
+async def list_tunnels(db: AsyncSession, user: User, *,
+                       limit: int | None = None,
+                       offset: int = 0) -> dict:
     """Daftar tunnel murni baca.
 
     Penulis status dan route satu-satunya adalah scheduler semenit
@@ -985,8 +1341,17 @@ async def list_tunnels(db: AsyncSession, user: User) -> dict:
     status log yang dibacanya sendiri, tanpa commit dan tanpa
     helper sudo. Gerbang peran service cermin router manager
     (putaran 160): daftar memuat username dan route tunnel.
+
+    Plafon daftar master putaran 286 berlaku juga di sini
+    (putaran 288): halaman tunnels berplafon MASTER_LIST_MAX
+    lewat master_limit_offset, sedangkan total/connected/
+    disconnected tetap hitungan global seluruh tunnel dari
+    agregat SQL, bukan dari halaman yang kebetulan terambil.
     """
     require_manager(user)
+    from app.core.pagination import master_limit_offset
+
+    effective_limit, effective_offset = master_limit_offset(limit, offset)
     cfg = await get_settings(db)
     try:
         live = await _read_live_status()
@@ -994,24 +1359,74 @@ async def list_tunnels(db: AsyncSession, user: User) -> dict:
     except OSError:
         live = {}
         log_readable = False
+    # Total + connected + disconnected dalam SATU agregat
+    # (putaran 308 B1, diperluas putaran 316): count terpisah
+    # membaca snapshot READ COMMITTED berbeda, jadi tunnel
+    # yang dibuat+terhubung (atau dihapus) di antaranya
+    # membuat hitungan tidak menjumlah ke total yang sama.
+    # Disconnected dinilai eksplisit, bukan total - connected:
+    # status di luar kosakata connected/disconnected (domain
+    # DB terikat constraint, tetapi hitungan tidak bergantung
+    # padanya) jatuh ke unknown, selaras pill Unknown frontend
+    # putaran 315, bukan diklaim terputus.
+    if log_readable:
+        connected_cond = (VpnTunnel.username.in_(list(live))
+                          if live else false())
+        disconnected_cond = (VpnTunnel.username.notin_(list(live))
+                             if live else true())
+    else:
+        connected_cond = VpnTunnel.status == "connected"
+        disconnected_cond = VpnTunnel.status == "disconnected"
+    # Agregat + halaman dalam SATU statement (putaran 324 E,
+    # sisa B319-1): agregat terpisah dari halaman membaca
+    # snapshot READ COMMITTED lain, jadi tunnel yang dibuat
+    # atau dihapus di antara keduanya membuat total tidak
+    # menjumlah ke baris yang disajikan (halaman bisa memuat
+    # tunnel di luar total, atau total menghitung tunnel
+    # yang tidak pernah tampil di halaman mana pun). CTE
+    # agregat selalu satu baris; LEFT JOIN dari CTE itu ke
+    # CTE halaman membuat ekor paginasi kosong tetap
+    # membawa hitungannya, pola daftar lain putaran 319/321.
+    agg_cte = (select(func.count().label("total"),
+                      func.count().filter(connected_cond)
+                      .label("connected"),
+                      func.count().filter(disconnected_cond)
+                      .label("disconnected"))
+               .select_from(VpnTunnel).cte("agg"))
+    page_cte = (select(VpnTunnel.id)
+                .order_by(VpnTunnel.username, VpnTunnel.id)
+                .limit(effective_limit).offset(effective_offset)
+                .cte("page"))
     # Hanya kolom yang dibaca _out: entitas penuh ikut menarik
     # password_enc tiap tunnel pada tiap muat daftar, padahal
     # daftar tidak pernah menampilkannya (putaran 57).
-    tunnels = (await db.execute(
-        select(VpnTunnel)
+    rows = list(await db.execute(
+        select(VpnTunnel, agg_cte.c.total, agg_cte.c.connected,
+               agg_cte.c.disconnected)
+        .select_from(agg_cte)
+        .outerjoin(page_cte, true())
+        .outerjoin(VpnTunnel, VpnTunnel.id == page_cte.c.id)
         .options(load_only(
             VpnTunnel.username, VpnTunnel.routes, VpnTunnel.status,
             VpnTunnel.client_ip, VpnTunnel.tunnel_ip,
             VpnTunnel.last_seen_at, VpnTunnel.cert_issued_at,
             VpnTunnel.created_at, VpnTunnel.updated_at))
-        .order_by(VpnTunnel.username, VpnTunnel.id))).scalars().all()
+        .order_by(VpnTunnel.username, VpnTunnel.id)))
+    if not rows:
+        total = connected = disconnected = 0
+        tunnels = []
+    else:
+        total = int(rows[0][1] or 0)
+        connected = int(rows[0][2] or 0)
+        disconnected = int(rows[0][3] or 0)
+        tunnels = [row[0] for row in rows if row[0] is not None]
     outs = [_out(t, live, log_readable=log_readable) for t in tunnels]
-    connected = sum(1 for o in outs if o["status"] == "connected")
     return {
         "subnet": cfg["subnet"], "server_host": cfg["server_host"],
         "port": cfg["port"], "enabled": cfg["enabled"],
-        "total": len(tunnels), "connected": connected,
-        "disconnected": len(tunnels) - connected,
+        "total": total, "connected": connected,
+        "disconnected": disconnected,
+        "unknown": total - connected - disconnected,
         "status_log_readable": log_readable,
         "tunnels": outs,
     }
@@ -1059,7 +1474,7 @@ async def create_tunnel(db: AsyncSession, body: dict, user: User) -> dict:
     password = _validate_vpn_password(body.get("password"))
     routes = _validate_routes(body.get("routes"))
     exists = await db.scalar(
-        select(VpnTunnel.id).where(func.lower(VpnTunnel.username) == username.lower()))
+        select(VpnTunnel.id).where(ascii_lower_sql(VpnTunnel.username) == ascii_lower(username)))
     if exists:
         raise ConflictError(f"Username VPN {username} is already in use")
     # Overlap dicek sebelum baris/sertifikat/CCD apa pun dibuat:
@@ -1073,7 +1488,7 @@ async def create_tunnel(db: AsyncSession, body: dict, user: User) -> dict:
     except IntegrityError as exc:
         # Balapan dua pembuatan bersamaan ("Mikrotik-1" vs
         # "mikrotik-1"): keduanya lolos cek exists di atas, indeks
-        # unik fungsional lower(username) menolak yang kedua di
+        # unik fungsional lipatan ASCII username menolak yang kedua di
         # flush. Itu konflik yang sama dengan cek exists, bukan
         # galat server 500.
         await db.rollback()
@@ -1130,7 +1545,7 @@ async def create_tunnel(db: AsyncSession, body: dict, user: User) -> dict:
         # 154).
         await db.rollback()
         exists = await db.scalar(select(func.count(VpnTunnel.id)).where(
-            func.lower(VpnTunnel.username) == username.lower()))
+            ascii_lower_sql(VpnTunnel.username) == ascii_lower(username)))
         if not exists:
             try:
                 await _ccd_delete(username)
@@ -1160,7 +1575,10 @@ async def update_tunnel(db: AsyncSession, tunnel_id: int, body: dict,
     if "routes" in body and body["routes"] is None:
         raise ValidationAppError("routes must not be null")
     tunnel_id = payload_id(tunnel_id, "tunnel_id")
-    t = await db.get(VpnTunnel, tunnel_id)
+    # Kunci baris sebelum old_routes dibaca (putaran 292):
+    # potret tanpa kunci bisa basi terhadap update routes
+    # bersamaan yang commit di antaranya.
+    t = await _lock_tunnel(db, tunnel_id)
     if t is None:
         raise NotFoundError(f"Tunnel VPN {tunnel_id} not found")
     old_routes = [str(net) for net in _route_networks(t.routes)]
@@ -1204,7 +1622,7 @@ async def update_tunnel(db: AsyncSession, tunnel_id: int, body: dict,
         # menyimpang dari baris tunnel. Rekonsiliasi sync_status
         # semenit adalah jaring pengaman terakhirnya.
         await db.rollback()
-        t = await db.get(VpnTunnel, tunnel_id)
+        t = await _lock_tunnel(db, tunnel_id)
         if t is not None:
             try:
                 if t.status == "connected" and t.tunnel_ip:
@@ -1233,7 +1651,7 @@ async def update_tunnel(db: AsyncSession, tunnel_id: int, body: dict,
         # DB itu ke kernel/CCD/chap, jadi benar baik commit
         # ternyata mendarat maupun tidak (putaran 154).
         await db.rollback()
-        t = await db.get(VpnTunnel, tunnel_id)
+        t = await _lock_tunnel(db, tunnel_id)
         if t is not None:
             try:
                 if t.status == "connected" and t.tunnel_ip:
@@ -1253,7 +1671,7 @@ async def update_tunnel(db: AsyncSession, tunnel_id: int, body: dict,
 async def delete_tunnel(db: AsyncSession, tunnel_id: int, user: User) -> None:
     require_superadmin(user)
     tunnel_id = payload_id(tunnel_id, "tunnel_id")
-    t = await db.get(VpnTunnel, tunnel_id)
+    t = await _lock_tunnel(db, tunnel_id)
     if t is None:
         raise NotFoundError(f"Tunnel VPN {tunnel_id} not found")
     username = t.username
@@ -1268,7 +1686,7 @@ async def delete_tunnel(db: AsyncSession, tunnel_id: int, user: User) -> None:
         # Baris tunnel hidup lagi sesudah rollback: pasang kembali
         # route dan CCD-nya supaya DB dan kernel tidak menyimpang.
         await db.rollback()
-        t = await db.get(VpnTunnel, tunnel_id)
+        t = await _lock_tunnel(db, tunnel_id)
         if t is not None:
             try:
                 if t.status == "connected" and t.tunnel_ip:
@@ -1289,7 +1707,7 @@ async def delete_tunnel(db: AsyncSession, tunnel_id: int, user: User) -> None:
         # (commit mendarat), lanjutkan ke penghapusan
         # sertifikat di bawah (putaran 154).
         await db.rollback()
-        t = await db.get(VpnTunnel, tunnel_id)
+        t = await _lock_tunnel(db, tunnel_id)
         if t is not None:
             try:
                 if t.status == "connected" and t.tunnel_ip:
@@ -1337,10 +1755,26 @@ def _rsc_quote(value: str) -> str:
 
 async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
     tunnel_id = payload_id(tunnel_id, "tunnel_id")
-    t = await db.get(VpnTunnel, tunnel_id)
+    t = await _lock_tunnel(db, tunnel_id)
     if t is None:
         raise NotFoundError(f"Tunnel VPN {tunnel_id} not found")
-    await _ensure_cert(t.username)
+    # Username divalidasi ulang di titik pakai (putaran 401):
+    # pembuatan tunnel menegakkan _USERNAME_RE, tetapi kolomnya
+    # tanpa check constraint bentuk, jadi baris warisan/edit
+    # manual bisa memuat spasi, kutip, garis miring, atau
+    # newline. Nilai mentah itu sebelumnya mengalir ke path
+    # sertifikat dan argumen sudo _ensure_cert, ke baris .rsc
+    # tanpa kutip (sisipan perintah MikroTik), ke URL unduh
+    # sertifikat, dan ke nama berkas Content-Disposition.
+    # Bentuk ter-strip yang berbeda dari tersimpan juga ditolak:
+    # CN sertifikat dan akun OpenVPN adalah nilai tersimpan,
+    # skrip atas nama hasil strip menunjuk akun lain.
+    username = _validate_username(t.username)
+    if username != t.username:
+        raise ValidationAppError(
+            "VPN username may only contain letters, numbers, "
+            "hyphens, and underscores (max 64)")
+    await _ensure_cert(username)
     # Validasi ulang di titik pakai: baris pengaturan lama/manual
     # bisa memuat host/port yang tidak pernah melewati
     # validate_settings, dan keduanya mengalir ke skrip .rsc.
@@ -1354,7 +1788,7 @@ async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
     if not server:
         raise ValidationAppError(
             "VPN public host is not set yet; set it in the VPN settings first")
-    token = await tunnel_token(db, t.username, raw_cfg)
+    token = await tunnel_token(db, t, raw_cfg)
     ca_tok = await ca_token(db, raw_cfg)
     try:
         port = int(cfg["port"])
@@ -1366,44 +1800,44 @@ async def mikrotik_script(db: AsyncSession, tunnel_id: int) -> tuple[str, str]:
             "VPN port in settings is invalid; check the VPN settings")
     password = decrypt_credential(t.password_enc, "VPN tunnel password")
     cert_base = f"https://{server}/api/vpn-cert"
-    rsc_name = f"setup-VPN-Nexfiber-{t.username}.rsc"
+    rsc_name = f"setup-VPN-Nexfiber-{username}.rsc"
     # Semua perintah satu baris: CLI MikroTik tidak mendukung kelanjutan baris.
     lines = [
-        f"# === VPN Nexfiber Setup - {t.username} ===",
+        f"# === VPN Nexfiber Setup - {username} ===",
         "",
         "# 1. Download certificates",
         f'/tool fetch url="{cert_base}/{CA_FILE}/{ca_tok}" dst-path={CA_FILE}',
         ":delay 2s",
-        f'/tool fetch url="{cert_base}/{t.username}.crt/{token}" dst-path={t.username}.crt',
+        f'/tool fetch url="{cert_base}/{username}.crt/{token}" dst-path={username}.crt',
         ":delay 2s",
-        f'/tool fetch url="{cert_base}/{t.username}.key/{token}" dst-path={t.username}.key',
+        f'/tool fetch url="{cert_base}/{username}.key/{token}" dst-path={username}.key',
         ":delay 3s",
         "",
         "# 2. Import certificates",
         f'/certificate import file-name={CA_FILE} passphrase=""',
         ":delay 1s",
-        f'/certificate import file-name={t.username}.crt passphrase=""',
+        f'/certificate import file-name={username}.crt passphrase=""',
         ":delay 1s",
-        f'/certificate import file-name={t.username}.key passphrase=""',
+        f'/certificate import file-name={username}.key passphrase=""',
         ":delay 1s",
         "",
         "# 3. Add OpenVPN client",
-        (f"/interface ovpn-client add name=ovpn-{t.username} connect-to={server} "
-         f"port={port} mode=ip user={t.username} password={_rsc_quote(password)} "
-         f"certificate={t.username}.crt_0 cipher=aes128 auth=sha1 "
+        (f"/interface ovpn-client add name=ovpn-{username} connect-to={server} "
+         f"port={port} mode=ip user={username} password={_rsc_quote(password)} "
+         f"certificate={username}.crt_0 cipher=aes128 auth=sha1 "
          f"add-default-route=no use-peer-dns=no disabled=no"),
         "",
         "# 4. Clean up files from the MikroTik",
         f"/file remove {CA_FILE}",
-        f"/file remove {t.username}.crt",
-        f"/file remove {t.username}.key",
+        f"/file remove {username}.crt",
+        f"/file remove {username}.key",
         f"/file remove {rsc_name}",
         ":delay 1s",
         "",
         "# 5. Done",
-        f':log info "VPN Nexfiber setup completed for {t.username}"',
+        f':log info "VPN Nexfiber setup completed for {username}"',
         ":delay 2s",
-        f"/interface ovpn-client print where name=ovpn-{t.username}",
+        f"/interface ovpn-client print where name=ovpn-{username}",
         "",
         "# 6. Clean up the script",
         ":delay 5s",
@@ -1433,12 +1867,12 @@ async def cert_path(db: AsyncSession, filename: str) -> Path:
         return path
     if not isinstance(filename, str):
         raise NotFoundError("Certificate file not found")
-    m = re.match(r"^([A-Za-z0-9_-]{1,64})\.(crt|key)$", filename)
+    m = re.fullmatch(r"([A-Za-z0-9_-]{1,64})\.(crt|key)", filename)
     if not m:
         raise NotFoundError("Certificate file not found")
     username = await db.scalar(
         select(VpnTunnel.username).where(
-            func.lower(VpnTunnel.username) == m.group(1).lower()))
+            ascii_lower_sql(VpnTunnel.username) == ascii_lower(m.group(1))))
     if not username:
         raise NotFoundError("Certificate file not found")
     path = CERT_DIR / f"{username}.{m.group(2)}"

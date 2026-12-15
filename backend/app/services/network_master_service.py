@@ -11,7 +11,7 @@ host pertama yang belum dipakai ONU mana pun dan bukan gateway pool.
 
 import ipaddress
 
-from sqlalchemy import and_, case, cast, or_, select, text
+from sqlalchemy import and_, case, cast, exists, func, or_, select, text, true
 from sqlalchemy.dialects.postgresql import INET
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -25,13 +25,14 @@ from app.core.exceptions import (
     is_unique_violation,
 )
 from app.core.payload_int import payload_id
-from app.core.rbac import SUPERADMIN, require_manager, scope_olt_ids
+from app.core.rbac import SUPERADMIN, require_manager, scope_olt_ids, scoped
 from app.models.network_masters import IpPool, RemoteAcl, VoipProfile
 from app.models.olt import Olt
 from app.models.onu import Onu
 from app.models.user import User
+from app.repositories import olt_repo
 from app.repositories.activity_log_repo import log_activity
-from app.schemas.master_data import clean_name
+from app.schemas.master_data import clean_name, clean_optional_text
 from app.schemas.network_masters import (
     IpPoolIn,
     IpPoolOut,
@@ -73,8 +74,75 @@ def _validated_note(values: dict) -> None:
     if "note" not in values or values["note"] is None:
         return
     note = values["note"]
-    if not isinstance(note, str) or len(note) > 255 or "\x00" in note:
-        raise ValidationAppError("Note must be at most 255 characters")
+    # Cermin clean_optional_text skema (putaran 294): strip,
+    # kosong menjadi None, karakter kontrol ditolak — bukan
+    # hanya \x00 dan panjang seperti sebelumnya, sehingga
+    # "" dan "   " tidak tersimpan sebagai dua keadaan
+    # berbeda dari tidak-ada.
+    if not isinstance(note, str) or len(note) > 255\
+            or any(ord(c) < 32 or ord(c) == 127 for c in note):
+        raise ValidationAppError(
+            "Note must be at most 255 characters without control characters")
+    values["note"] = note.strip() or None
+
+
+def _note_out(note) -> str | None:
+    """Note tersimpan -> bentuk kanonis domain tulisnya.
+
+    Satu definisi skema (clean_optional_text: spasi tepi
+    dibuang, kosong menjadi None, karakter kontrol ditolak)
+    plus plafon panjang mentah 255 yang sama dengan Field
+    skema dan _validated_note: di luar domain tulis (bukan
+    teks, kontrol, melebihi kolom) menjadi None, bukan
+    ditampilkan apa adanya lalu ditolak 422 saat form
+    menyimpannya kembali (putaran 514, pola putaran 508/511).
+    Berlaku untuk note pool IP, ACL remote, dan profil VoIP,
+    tiga master yang berbagi domain note yang sama."""
+    if not isinstance(note, str) or len(note) > 255:
+        return None
+    try:
+        return clean_optional_text(note)
+    except ValueError:
+        return None
+
+
+def _name_out(name):
+    """Nama master wajib tersimpan -> bentuk kanonis domain tulis.
+
+    Satu definisi jalur tulis (_validated_name: spasi tepi
+    dibuang, kosong/kontrol/hasil di atas 100 ditolak): baris
+    warisan ber-spasi tepi sebelumnya tampil sebagai nilai yang
+    tidak pernah dihasilkan jalur tulis, sehingga form yang
+    menyimpannya kembali memicu perubahan palsu. Di luar domain
+    tulis tampil apa adanya: nama wajib tidak boleh menjadi
+    None atau dikarang, dan barisnya tidak boleh hilang dari
+    daftar (putaran 538, pola nama master putaran 532 dan note
+    putaran 514). Berlaku untuk pool IP, ACL remote, dan profil
+    VoIP, tiga master yang berbagi domain nama yang sama."""
+    try:
+        return _validated_name(name)
+    except ValidationAppError:
+        return name
+
+
+def _sip_server_out(sip_server):
+    """Server SIP wajib tersimpan -> bentuk kanonis domain tulis.
+
+    Satu definisi jalur tulis (_sip_server di atas
+    normalize_host_token, plus plafon 255 _validate_voip_values):
+    spasi tepi dan titik akar FQDN dibuang. Di luar domain tulis
+    (bukan teks, host mustahil, loopback, kontrol, melebihi
+    kolom) tampil apa adanya seperti nama wajib di atas: field
+    ini tidak boleh menjadi None atau dikarang menjadi server
+    lain (putaran 538)."""
+    if not isinstance(sip_server, str) \
+            or len(sip_server.strip()) > 255:
+        return sip_server
+    try:
+        cleaned = _sip_server(sip_server)
+    except (ValueError, AttributeError, TypeError):
+        return sip_server
+    return cleaned or sip_server
 
 
 def _validated_olt_id(values: dict) -> None:
@@ -146,6 +214,13 @@ def _validate_voip_values(values: dict) -> None:
     _validated_note(values)
     if "codecs" in values:
         codecs = values["codecs"]
+        # Plafon 3 cermin max_length skema (putaran 628, pola
+        # plafon daftar service lain): tanpa ini daftar
+        # sepanjang apa pun diterima lalu didedup diam-diam.
+        # Dinilai atas daftar mentah sebelum dedup; jalur baca
+        # warisan _codecs_out tidak ikut plafon ini.
+        if isinstance(codecs, (list, tuple)) and len(codecs) > 3:
+            raise ValidationAppError("At most 3 codecs")
         if not isinstance(codecs, (list, tuple)) or any(
                 c not in _CODECS for c in codecs):
             raise ValidationAppError(
@@ -166,7 +241,13 @@ def _codecs_out(raw: object) -> list[str]:
     keluar VoIP (putaran 145)."""
     if not isinstance(raw, (list, tuple)):
         return []
-    return [c for c in raw if c in _CODECS]
+    # Duplikat dibuang stabil seperti jalur tulis (_codecs):
+    # constraint DB hanya membatasi anggota pada katalog, bukan
+    # keunikan/panjang array, jadi baris warisan/suntingan manual
+    # bisa mengulang codec sah tanpa batas dan respons tumbuh
+    # mengikuti panjang JSONB, bukan jumlah codec unik (maks 3)
+    # (putaran 435).
+    return _codecs([c for c in raw if c in _CODECS])
 
 
 def _master_conflict_message(exc: IntegrityError, name_message: str) -> str:
@@ -203,8 +284,17 @@ async def _check_master_write(db: AsyncSession, olt_id: int | None, user: User,
     milik OLT terhapus tetap boleh untuk manager, supaya baris zombie
     tidak terkunci selamanya oleh 404 scope."""
     if allow_deleted_cleanup and olt_id is not None:
-        olt = await db.get(Olt, olt_id)
-        if olt is not None and olt.deleted_at is not None:
+        # Baris OLT ditahan FOR SHARE (putaran 298): scope
+        # bersih-bersih dinilai dari keanggotaan akses OLT
+        # terhapus, dan pencabutan akses (set_user_access
+        # mengunci baris OLT) tidak boleh commit di antara
+        # penilaian itu dan hapus master-nya.
+        stmt = select(Olt.deleted_at).where(Olt.id == olt_id)
+        bind = getattr(db, "bind", None)
+        if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+            stmt = stmt.with_for_update(read=True)
+        deleted_at = await db.scalar(stmt)
+        if deleted_at is not None:
             if user.role not in (SUPERADMIN, "admin"):
                 raise ForbiddenError("Only a manager can delete a deleted OLT master")
             # Bersih-bersih zombie tetap dibatasi scope pemiliknya:
@@ -240,12 +330,12 @@ async def _check_olt_scope(db: AsyncSession, olt_id: int | None, user: User) -> 
     # dikenal meledak FK 409 generik dan OLT ter-soft-delete bisa
     # diikat master baru. Scope subquery juga tidak memfilter
     # deleted_at, jadi filter itu eksplisit di sini.
-    stmt = select(Olt.id).where(Olt.id == olt_id, Olt.deleted_at.is_(None))
-    scope = scope_olt_ids(user)
-    if scope is not None:
-        stmt = stmt.where(Olt.id.in_(scope))
-    found = await db.scalar(stmt)
-    if found is None:
+    # Baris OLT ditahan FOR SHARE sampai commit (putaran 298):
+    # cek tanpa kunci membiarkan hapus/transfer/pencabutan akses
+    # OLT commit di antara cek dan tulis master, dan master
+    # lahir di bawah OLT yang sudah bukan milik pemanggil.
+    if not await olt_repo.exists_active_share(
+            db, olt_id, scope_olt_ids(user)):
         raise NotFoundError("OLT not found")
 
 
@@ -263,12 +353,22 @@ def _ip_expr(kind: str):
 
     ip_address sudah INET. wan_ip_address String(45): cast hanya
     di cabang CASE yang regex-nya lolos (pola _olt_warn_expr),
-    nilai lain menjadi NULL dan tidak pernah cocok rentang."""
+    nilai lain menjadi NULL dan tidak pernah cocok rentang.
+    Regex dan cast menilai bentuk btrim: baris lama bisa
+    menyimpan IP ber-spasi tepi dari jalur tulis sebelum
+    normalisasi kanonis, dan penjaga bentrok IP WAN statis
+    mengakui bentuk itu sebagai pemegang IP yang sama lewat
+    btrim(wan_ip_address) (onu_repo.static_wan_ip_holder).
+    Menilai teks mentah di sini membuang baris itu dari
+    saringan rentang sehingga pool menawarkan IP yang sudah
+    terpegang (putaran 653); _ip_index men-trim bentuk yang
+    sama di Python."""
     if kind != "wan":
         return Onu.ip_address
+    trimmed = func.btrim(Onu.wan_ip_address, " \t\n\r\f\v")
     return case(
-        (Onu.wan_ip_address.op("~")(_IPV4_TEXT_RE),
-         cast(Onu.wan_ip_address, INET)),
+        (trimmed.op("~")(_IPV4_TEXT_RE),
+         cast(trimmed, INET)),
         else_=None)
 
 
@@ -355,10 +455,34 @@ def _ip_index(rows: list[tuple[int, str]]) -> tuple[dict[int, list[ipaddress.IPv
     by_olt: dict[int, list[ipaddress.IPv4Address]] = {}
     flat: list[ipaddress.IPv4Address] = []
     for olt_id, value in rows:
+        if isinstance(value, str):
+            # Spasi tepi bukan bagian IP (putaran 653): bentuk
+            # ter-trim yang sama dengan btrim saringan SQL
+            # _ip_expr dan penjaga bentrok static_wan_ip_holder,
+            # supaya IP WAN warisan ber-spasi terhitung terpakai
+            # dan tidak ditawarkan lagi oleh next_free_ip.
+            value = value.strip(" \t\n\r\f\v")
         try:
             ip = ipaddress.ip_address(value)
         except ValueError:
-            continue
+            # Kolom INET ip_address bisa ber-netmask (10.0.0.1/24,
+            # bentuk yang sama dengan penilaian PATCH putaran
+            # 622): saringan rentang SQL meloloskannya, tetapi
+            # ip_address menolak suffix-nya sehingga host
+            # terpakai itu dibuang dan next_free_ip menawarkannya
+            # lagi ke ONU lain (putaran 643). Bagian host-nya
+            # adalah IP terpakainya; bentuk yang tetap tidak
+            # ter-parse (suffix mustahil, teks sampah) dibuang
+            # seperti sebelumnya.
+            # Hanya bentuk ber-suffix yang dinilai ulang:
+            # ip_interface polos menafsirkan "123" sebagai
+            # 0.0.0.123, mengarang IP terpakai dari teks sampah.
+            if not isinstance(value, str) or "/" not in value:
+                continue
+            try:
+                ip = ipaddress.ip_interface(value).ip
+            except ValueError:
+                continue
         if not isinstance(ip, ipaddress.IPv4Address):
             continue
         by_olt.setdefault(olt_id, []).append(ip)
@@ -412,26 +536,44 @@ def _next_free_ip(network: ipaddress.IPv4Network,
     return str(ipaddress.IPv4Address(candidate)) if candidate <= end else None
 
 
+def _gateway_out(pool: IpPool, network) -> str | None:
+    """Gateway tersimpan -> bentuk kanonis domain tulisnya.
+
+    Satu definisi jalur tulis (_gateway + check_gateway_in_cidr):
+    spasi tepi dibuang dan kosong menjadi None; di luar domain
+    (bukan IPv4 sah, di luar CIDR pool, alamat network/broadcast
+    pada prefix di bawah /31, pasangan IPv6 warisan) menjadi
+    None. Nilai seperti itu tidak pernah menempati host pada
+    perhitungan used/free/next_free_ip di bawah, jadi
+    menampilkannya apa adanya mengklaim gateway terpasang yang
+    tidak mereservasi apa pun dan ditolak 422 saat form
+    menyimpannya kembali (putaran 511, pola putaran 508).
+    CIDR dinilai dari network terparse yang sama dengan
+    perhitungan, bukan teks tersimpan."""
+    try:
+        gateway = _gateway(pool.gateway)
+        check_gateway_in_cidr(str(network), gateway)
+    except (ValueError, AttributeError, TypeError):
+        return None
+    return gateway
+
+
 def _pool_out(pool: IpPool, used: set[ipaddress.IPv4Address]) -> IpPoolOut:
     network = ipaddress.ip_network(str(pool.cidr), strict=False)
+    gateway_text = _gateway_out(pool, network)
     if not isinstance(network, ipaddress.IPv4Network):
         # Pool warisan IPv6 (kolom CIDR menerima, jalur tulis kini
         # menolak): tampilkan apa adanya tanpa perhitungan host
         # IPv4 yang tidak berlaku; alokasi IPv6 belum didukung
         # sehingga next_free_ip jujur kosong (putaran 115).
         return IpPoolOut(
-            id=pool.id, name=pool.name, cidr=str(pool.cidr), kind=pool.kind,
-            olt_id=pool.olt_id, gateway=pool.gateway, note=pool.note,
+            id=pool.id, name=_name_out(pool.name), cidr=str(pool.cidr), kind=pool.kind,
+            olt_id=pool.olt_id, gateway=gateway_text, note=_note_out(pool.note),
             total_addresses=network.num_addresses, used_addresses=0,
             free_addresses=network.num_addresses, next_free_ip=None)
     total = max(network.num_addresses - 2, 0) if network.prefixlen < 31 else network.num_addresses
-    gateway = None
-    if pool.gateway:
-        try:
-            gateway = ipaddress.ip_address(pool.gateway)
-        except ValueError:
-            gateway = None
-    gateway = gateway if isinstance(gateway, ipaddress.IPv4Address) else None
+    gateway = (ipaddress.IPv4Address(gateway_text)
+               if gateway_text is not None else None)
     next_free = _next_free_ip(network, used, gateway)
     # used/free dihitung atas alamat HOST yang sama dengan yang bisa
     # ditawarkan next_free_ip: alamat network/broadcast yang tercatat
@@ -450,8 +592,8 @@ def _pool_out(pool: IpPool, used: set[ipaddress.IPv4Address]) -> IpPoolOut:
     if gateway is not None and host_start <= int(gateway) <= host_end:
         occupied.add(gateway)
     return IpPoolOut(
-        id=pool.id, name=pool.name, cidr=str(pool.cidr), kind=pool.kind,
-        olt_id=pool.olt_id, gateway=pool.gateway, note=pool.note,
+        id=pool.id, name=_name_out(pool.name), cidr=str(pool.cidr), kind=pool.kind,
+        olt_id=pool.olt_id, gateway=gateway_text, note=_note_out(pool.note),
         # Terpakai = semua alamat host yang ditempati (ONU +
         # gateway), supaya used+free selalu sama dengan total
         # (putaran 178: gateway dulu hilang dari penjumlahan).
@@ -459,31 +601,95 @@ def _pool_out(pool: IpPool, used: set[ipaddress.IPv4Address]) -> IpPoolOut:
         free_addresses=max(total - len(occupied), 0), next_free_ip=next_free)
 
 
-async def _validate_list_olt(db: AsyncSession, olt_id: int | None,
-                             user: User) -> int | None:
-    """olt_id eksplisit pada daftar wajib OLT nyata, belum terhapus,
-    dalam scope: tanpa ini daftar menjawab kosong untuk OLT hantu
-    seolah tidak ada master (A1). Mengembalikan id kanonis
-    (payload_id, putaran 121) supaya query daftar sesudahnya
-    membandingkan int yang sama dengan yang dinilai di sini."""
+def _canonical_list_olt(olt_id: int | None) -> int | None:
+    """Id kanonis olt_id eksplisit daftar (payload_id, putaran
+    121), sinkron tanpa query: putusan keberadaan/scope OLT ikut
+    statement halaman _master_page_with_total sebagai kolom
+    EXISTS (putaran 548), bukan probe scalar terpisah. Bentuk id
+    rusak tetap 422 sebelum query apa pun."""
     if olt_id is None:
         return None
-    olt_id = payload_id(olt_id, "olt_id")
-    stmt = select(Olt.id).where(Olt.id == olt_id, Olt.deleted_at.is_(None))
-    scope = scope_olt_ids(user)
-    if scope is not None:
-        stmt = stmt.where(Olt.id.in_(scope))
-    if await db.scalar(stmt) is None:
-        raise NotFoundError("OLT not found")
-    return olt_id
+    return payload_id(olt_id, "olt_id")
 
 
-async def list_ip_pools(db: AsyncSession, user: User, olt_id: int | None = None) -> list[IpPoolOut]:
-    olt_id = await _validate_list_olt(db, olt_id, user)
-    stmt = _scope_filter(select(IpPool).order_by(IpPool.name, IpPool.id), IpPool, user)
+async def _master_page_with_total(db: AsyncSession, model, user: User,
+                                  olt_id: int | None, limit: int,
+                                  offset: int) -> tuple[list, int]:
+    """Halaman master network + total dalam satu statement.
+
+    Bentuk lama membaca baris halaman lalu total pada
+    statement terpisah (putaran 319 B319-1): baris yang
+    dibuat/dihapus di antara keduanya membuat X-Total-Count
+    menilai himpunan lain dari baris yang disajikan. CTE
+    halaman + CTE total LEFT JOIN (pola TR-069 putaran 308
+    B2) membaca keduanya dari snapshot yang sama, dan ekor
+    paginasi kosong tetap membawa total."""
+    ids = _scope_filter(select(model.id), model, user)
     if olt_id is not None:
-        stmt = stmt.where((IpPool.olt_id.is_(None)) | (IpPool.olt_id == olt_id))
-    pools = list((await db.execute(stmt)).scalars().all())
+        ids = ids.where((model.olt_id.is_(None)) | (model.olt_id == olt_id))
+    page = (ids.order_by(model.name, model.id)
+            .limit(limit).offset(offset).cte("page"))
+    total_cte = (select(func.count().label("n"))
+                 .select_from(ids.subquery()).cte("total"))
+    stmt = (select(model, total_cte.c.n)
+            .select_from(total_cte)
+            .outerjoin(page, true())
+            .outerjoin(model, model.id == page.c.id)
+            .order_by(model.name, model.id))
+    if olt_id is not None:
+        # Gerbang olt_id eksplisit ikut statement ini sebagai
+        # kolom EXISTS ter-scope di baris pembawa total
+        # (putaran 548, pola speed-profiles putaran 547): bentuk
+        # lama menembak probe scalar _validate_list_olt sebelum
+        # statement halaman, dan daftar ACL/VoIP tidak bersnapshot
+        # baca bersama, jadi OLT yang dihapus/dicabut aksesnya di
+        # antara keduanya tetap menyajikan halamannya (termasuk
+        # baris global) dengan 200, bukan 404. CTE total selalu
+        # menghasilkan minimal satu baris, jadi ekor paginasi
+        # kosong pun membawa putusan gerbang. Saringan
+        # deleted_at + scope sama persis dengan probe lama.
+        gate = exists(scoped(
+            select(Olt.id).where(Olt.id == olt_id,
+                                 Olt.deleted_at.is_(None)),
+            Olt.id, scope_olt_ids(user)))
+        stmt = stmt.add_columns(gate.label("olt_filter_ok"))
+    rows = list(await db.execute(stmt))
+    if not rows:
+        return [], 0
+    if olt_id is not None and not rows[0][2]:
+        # olt_id eksplisit di luar scope / terhapus / tidak ada
+        # = 404, bukan 200 berisi baris global saja (A1).
+        raise NotFoundError("OLT not found")
+    total = int(rows[0][1] or 0)
+    return [row[0] for row in rows if row[0] is not None], total
+
+
+async def list_ip_pools_page(db: AsyncSession, user: User,
+                             olt_id: int | None = None, *,
+                             limit=None, offset=0
+                             ) -> tuple[list[IpPoolOut], int]:
+    """Halaman daftar pool IP + total ter-scope (putaran
+    286): jalur API terplafon MASTER_LIST_MAX tanpa limit;
+    indeks pemakaian IP hanya dibangun untuk pool halaman.
+"""
+    from app.core.pagination import master_limit_offset
+
+    limit, offset = master_limit_offset(limit, offset)
+    # Halaman pool dan indeks pemakaian IP satu snapshot
+    # (putaran 328 E328-1): bentuk lama membaca baris IP
+    # pengayaan sesudah statement halaman, jadi pool yang
+    # CIDR-nya diubah di antaranya menampilkan used/next_free
+    # dari himpunan IP saat lain terhadap CIDR lama.
+    from app.core.db import begin_read_snapshot
+
+    olt_id = _canonical_list_olt(olt_id)
+    user = await begin_read_snapshot(db, user)
+    pools, total = await _master_page_with_total(
+        db, IpPool, user, olt_id, limit, offset)
+    return await _pool_outs(db, pools, user), total
+
+
+async def _pool_outs(db: AsyncSession, pools, user: User) -> list[IpPoolOut]:
     # Indeks IP dibangun sekali per jenis (parse sekali per baris),
     # bukan sekali per pool: pool per-OLT hanya memindai IP OLT-nya.
     # Bila ada pool global dalam daftar, barisnya searmada penuh
@@ -530,11 +736,31 @@ async def _check_pool_overlap(db: AsyncSession, *, kind: str, cidr: str,
         return
     if not isinstance(network, ipaddress.IPv4Network):
         return
+    # Pool milik OLT ter-soft-delete adalah zombie: daftar
+    # pool menyembunyikannya (_scope_filter) dan tidak ada
+    # alokasi yang bisa diambil darinya (ONU OLT itu ikut
+    # terhapus), jadi ia tidak boleh menolak pool baru
+    # dengan 409 yang menyebut pool tak terlihat di daftar
+    # mana pun (putaran 313 B313-2). Pool global dan pool
+    # OLT hidup tetap dibandingkan persis seperti sebelumnya.
     rows = await db.execute(
         select(IpPool.id, IpPool.name, IpPool.cidr, IpPool.kind,
-               IpPool.olt_id).where(IpPool.kind == kind))
+               IpPool.olt_id)
+        .outerjoin(Olt, IpPool.olt_id == Olt.id)
+        .where(IpPool.kind == kind,
+               (IpPool.olt_id.is_(None))
+               | (Olt.deleted_at.is_(None))))
     for other_id, other_name, other_cidr, other_kind, other_olt in rows:
-        if other_kind != kind or other_olt != olt_id:
+        if other_kind != kind:
+            continue
+        # Pasangan global vs per-OLT ikut dibandingkan
+        # (putaran 304 A4): pool global menghitung pemakaian
+        # se-armada, jadi pool per-OLT yang tumpang tindih
+        # dengannya bisa menawarkan IP yang sudah dipakai ONU
+        # di OLT lain dan penjaga per-OLT meloloskannya.
+        # Pasangan per-OLT beda OLT tetap terpisah domainnya.
+        if other_olt != olt_id and other_olt is not None \
+                and olt_id is not None:
             continue
         if exclude_id is not None and int(other_id) == int(exclude_id):
             continue
@@ -547,7 +773,8 @@ async def _check_pool_overlap(db: AsyncSession, *, kind: str, cidr: str,
         if network.overlaps(other):
             raise ConflictError(
                 f"IP pool CIDR {cidr} overlaps pool {other_name} "
-                f"({other_cidr}) of the same kind and scope")
+                f"({other_cidr}) of the same kind in a shared "
+                f"allocation scope")
 
 
 async def create_ip_pool(db: AsyncSession, body: IpPoolIn, user: User) -> IpPoolOut:
@@ -577,6 +804,28 @@ async def create_ip_pool(db: AsyncSession, body: IpPoolIn, user: User) -> IpPool
     return _pool_out(pool, await _used_ips(db, pool, user))
 
 
+async def _get_master_for_update(db: AsyncSession, model, row_id: int):
+    """Baris master terkunci FOR UPDATE + populate_existing.
+
+    Satu definisi untuk semua jalur tulis master network
+    (putaran 298, DRY dari pola update_ip_pool putaran 274):
+    update/delete tanpa kunci menilai scope dan keadaan akhir
+    dari potret pra-kunci — dua PATCH bersamaan kehilangan
+    perubahan satu sama lain, dan PATCH yang kalah balapan
+    dengan DELETE meledak StaleDataError 500 saat flush atas
+    baris yang sudah terhapus. Kunci membuat yang menunggu
+    membaca keadaan ter-commit terbaru (atau None sesudah
+    hapus commit, dijawab 404 jujur). Sesi non-Postgres (fake
+    tes) memakai db.get seperti sebelumnya."""
+    bind = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+        return await db.scalar(
+            select(model).where(model.id == row_id)
+            .with_for_update()
+            .execution_options(populate_existing=True))
+    return await db.get(model, row_id)
+
+
 async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolPatch, user: User) -> IpPoolOut:
     require_manager(user)
     pool_id = payload_id(pool_id, "pool_id")
@@ -586,16 +835,8 @@ async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolPatch, user
     # check_gateway_in_cidr atas potret basi lalu sama-sama
     # commit, menyisakan gateway di luar CIDR. Kunci advisory
     # overlap tidak menolong PATCH gateway murni yang tidak
-    # mengambilnya. Sesi non-Postgres (fake tes) memakai db.get
-    # seperti sebelumnya.
-    bind = getattr(db, "bind", None)
-    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
-        pool = await db.scalar(
-            select(IpPool).where(IpPool.id == pool_id)
-            .with_for_update()
-            .execution_options(populate_existing=True))
-    else:
-        pool = await db.get(IpPool, pool_id)
+    # mengambilnya.
+    pool = await _get_master_for_update(db, IpPool, pool_id)
     if pool is None:
         raise NotFoundError("IP pool not found")
     await _check_olt_scope(db, pool.olt_id, user)
@@ -603,12 +844,20 @@ async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolPatch, user
     _validate_pool_values(values, allocation=True)
     if "olt_id" in values:
         await _check_olt_scope(db, values["olt_id"], user)
-    # Keadaan akhir (lama + patch) harus tetap sah: gateway di dalam CIDR.
-    try:
-        check_gateway_in_cidr(values.get("cidr", str(pool.cidr)),
-                              values.get("gateway", pool.gateway))
-    except ValueError as exc:
-        raise ValidationAppError(str(exc)) from exc
+    # Keadaan akhir (lama + patch) harus tetap sah: gateway di
+    # dalam CIDR. Penilaian hanya bila patch menyentuh cidr atau
+    # gateway (putaran 332, prinsip cek overlap di bawah): pool
+    # warisan IPv6 bergateway IPv4 sebelumnya terkunci dari
+    # suntingan nama/note tak terkait karena pasangan warisannya
+    # dinilai ulang, padahal jalur tulis kini memang menolak
+    # membuat pasangan itu dan suntingan tak terkait tidak
+    # memperburuknya.
+    if {"cidr", "gateway"} & set(values):
+        try:
+            check_gateway_in_cidr(values.get("cidr", str(pool.cidr)),
+                                  values.get("gateway", pool.gateway))
+        except ValueError as exc:
+            raise ValidationAppError(str(exc)) from exc
     changed = effective_changes(pool, values)
     if not changed:
         return _pool_out(pool, await _used_ips(db, pool, user))
@@ -640,7 +889,11 @@ async def update_ip_pool(db: AsyncSession, pool_id: int, body: IpPoolPatch, user
 async def delete_ip_pool(db: AsyncSession, pool_id: int, user: User) -> None:
     require_manager(user)
     pool_id = payload_id(pool_id, "pool_id")
-    pool = await db.get(IpPool, pool_id)
+    # Kunci baris sebelum cek scope + hapus (putaran 298):
+    # tanpa kunci, PATCH bersamaan yang commit di tengah
+    # membuat hapus menilai olt_id basi, dan PATCH yang
+    # menunggu hapus commit meledak StaleDataError.
+    pool = await _get_master_for_update(db, IpPool, pool_id)
     if pool is None:
         raise NotFoundError("IP pool not found")
     await _check_master_write(db, pool.olt_id, user, allow_deleted_cleanup=True)
@@ -651,14 +904,29 @@ async def delete_ip_pool(db: AsyncSession, pool_id: int, user: User) -> None:
     await db.commit()
 
 
-async def list_acls(db: AsyncSession, user: User, olt_id: int | None = None) -> list[RemoteAclOut]:
-    olt_id = await _validate_list_olt(db, olt_id, user)
-    stmt = _scope_filter(select(RemoteAcl).order_by(RemoteAcl.name, RemoteAcl.id), RemoteAcl, user)
-    if olt_id is not None:
-        stmt = stmt.where((RemoteAcl.olt_id.is_(None)) | (RemoteAcl.olt_id == olt_id))
-    rows = list((await db.execute(stmt)).scalars().all())
-    return [RemoteAclOut(id=r.id, name=r.name, cidr=str(r.cidr), purpose=r.purpose,
-                         olt_id=r.olt_id, note=r.note) for r in rows]
+def _acl_out(row: RemoteAcl) -> RemoteAclOut:
+    """Satu titik keluar respons ACL (daftar/buat/ubah): note
+    lewat _note_out yang sama dengan pool dan VoIP, bukan
+    konstruksi RemoteAclOut tersebar per jalur (putaran 514)."""
+    return RemoteAclOut(
+        id=row.id, name=_name_out(row.name), cidr=str(row.cidr),
+        purpose=row.purpose, olt_id=row.olt_id,
+        note=_note_out(row.note))
+
+
+async def list_acls_page(db: AsyncSession, user: User,
+                         olt_id: int | None = None, *,
+                         limit=None, offset=0
+                         ) -> tuple[list[RemoteAclOut], int]:
+    """Halaman daftar ACL remote + total ter-scope
+    (putaran 286): jalur API terplafon MASTER_LIST_MAX."""
+    from app.core.pagination import master_limit_offset
+
+    limit, offset = master_limit_offset(limit, offset)
+    olt_id = _canonical_list_olt(olt_id)
+    rows, total = await _master_page_with_total(
+        db, RemoteAcl, user, olt_id, limit, offset)
+    return [_acl_out(r) for r in rows], total
 
 
 async def create_acl(db: AsyncSession, body: RemoteAclIn, user: User) -> RemoteAclOut:
@@ -679,14 +947,13 @@ async def create_acl(db: AsyncSession, body: RemoteAclIn, user: User) -> RemoteA
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name, "cidr": str(row.cidr)})
     await db.commit()
-    return RemoteAclOut(id=row.id, name=row.name, cidr=str(row.cidr), purpose=row.purpose,
-                        olt_id=row.olt_id, note=row.note)
+    return _acl_out(row)
 
 
 async def update_acl(db: AsyncSession, acl_id: int, body: RemoteAclPatch, user: User) -> RemoteAclOut:
     require_manager(user)
     acl_id = payload_id(acl_id, "acl_id")
-    row = await db.get(RemoteAcl, acl_id)
+    row = await _get_master_for_update(db, RemoteAcl, acl_id)
     if row is None:
         raise NotFoundError("ACL not found")
     await _check_olt_scope(db, row.olt_id, user)
@@ -696,8 +963,7 @@ async def update_acl(db: AsyncSession, acl_id: int, body: RemoteAclPatch, user: 
         await _check_olt_scope(db, values["olt_id"], user)
     changed = effective_changes(row, values)
     if not changed:
-        return RemoteAclOut(id=row.id, name=row.name, cidr=str(row.cidr), purpose=row.purpose,
-                            olt_id=row.olt_id, note=row.note)
+        return _acl_out(row)
     for key, value in changed.items():
         setattr(row, key, value)
     try:
@@ -711,14 +977,13 @@ async def update_acl(db: AsyncSession, acl_id: int, body: RemoteAclPatch, user: 
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name, "changed": sorted(changed)})
     await db.commit()
-    return RemoteAclOut(id=row.id, name=row.name, cidr=str(row.cidr), purpose=row.purpose,
-                        olt_id=row.olt_id, note=row.note)
+    return _acl_out(row)
 
 
 async def delete_acl(db: AsyncSession, acl_id: int, user: User) -> None:
     require_manager(user)
     acl_id = payload_id(acl_id, "acl_id")
-    row = await db.get(RemoteAcl, acl_id)
+    row = await _get_master_for_update(db, RemoteAcl, acl_id)
     if row is None:
         raise NotFoundError("ACL not found")
     await _check_master_write(db, row.olt_id, user, allow_deleted_cleanup=True)
@@ -729,15 +994,53 @@ async def delete_acl(db: AsyncSession, acl_id: int, user: User) -> None:
     await db.commit()
 
 
-async def list_voip_profiles(db: AsyncSession, user: User, olt_id: int | None = None) -> list[VoipProfileOut]:
-    olt_id = await _validate_list_olt(db, olt_id, user)
-    stmt = _scope_filter(select(VoipProfile).order_by(VoipProfile.name, VoipProfile.id), VoipProfile, user)
-    if olt_id is not None:
-        stmt = stmt.where((VoipProfile.olt_id.is_(None)) | (VoipProfile.olt_id == olt_id))
-    rows = list((await db.execute(stmt)).scalars().all())
-    return [VoipProfileOut(id=r.id, name=r.name, sip_server=r.sip_server, sip_port=r.sip_port,
-                           codecs=_codecs_out(r.codecs), olt_id=r.olt_id,
-                           is_default=r.is_default, note=r.note) for r in rows]
+def _voip_out(row: VoipProfile) -> VoipProfileOut:
+    """Satu titik keluar respons VoIP (daftar/buat/ubah): codecs
+    lewat _codecs_out dan note lewat _note_out yang sama dengan
+    pool dan ACL, bukan konstruksi tersebar per jalur
+    (putaran 514)."""
+    return VoipProfileOut(
+        id=row.id, name=_name_out(row.name),
+        sip_server=_sip_server_out(row.sip_server),
+        sip_port=row.sip_port, codecs=_codecs_out(row.codecs),
+        olt_id=row.olt_id, is_default=row.is_default,
+        note=_note_out(row.note))
+
+
+async def list_voip_profiles_page(db: AsyncSession, user: User,
+                                  olt_id: int | None = None, *,
+                                  limit=None, offset=0
+                                  ) -> tuple[list[VoipProfileOut], int]:
+    """Halaman daftar profil VoIP + total ter-scope
+    (putaran 286): jalur API terplafon MASTER_LIST_MAX."""
+    from app.core.pagination import master_limit_offset
+
+    limit, offset = master_limit_offset(limit, offset)
+    olt_id = _canonical_list_olt(olt_id)
+    rows, total = await _master_page_with_total(
+        db, VoipProfile, user, olt_id, limit, offset)
+    return [_voip_out(r) for r in rows], total
+
+
+async def _lock_voip_default(db: AsyncSession) -> None:
+    """Kunci advisory tunggal penukar default VoIP (putaran 320 A6).
+
+    Tukar default antar-scope bersamaan (profil A pindah ke scope
+    B sebagai default, profil B pindah ke scope A sebagai
+    default) membentuk siklus: masing-masing mengunci barisnya
+    FOR UPDATE lalu _clear_other_voip_defaults menunggu baris
+    default scope tujuan yang dipegang lawannya -> 40P01 -> 409
+    semu. Satu kunci advisory global yang diambil SEBELUM kunci
+    baris menyerialkan semua penukar default (buat dan ubah),
+    jadi clear tidak pernah menunggu baris yang pemiliknya
+    menunggu kunci ini. Sesi non-Postgres (fake tes) tidak punya
+    transaksi bersamaan dan melewati kunci, pola
+    _get_master_for_update."""
+    bind = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+        await db.execute(
+            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+            {"key": "nexfiber_voip_default"})
 
 
 async def _clear_other_voip_defaults(db: AsyncSession, olt_id: int | None,
@@ -763,6 +1066,7 @@ async def create_voip_profile(db: AsyncSession, body: VoipProfileIn, user: User)
     if not values["codecs"]:
         raise ValidationAppError("Select at least one codec")
     if values["is_default"]:
+        await _lock_voip_default(db)
         await _clear_other_voip_defaults(db, values.get("olt_id"), None)
     row = VoipProfile(**values)
     db.add(row)
@@ -777,30 +1081,55 @@ async def create_voip_profile(db: AsyncSession, body: VoipProfileIn, user: User)
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name})
     await db.commit()
-    return VoipProfileOut(id=row.id, name=row.name, sip_server=row.sip_server,
-                          sip_port=row.sip_port, codecs=_codecs_out(row.codecs),
-                          olt_id=row.olt_id, is_default=row.is_default, note=row.note)
+    return _voip_out(row)
 
 
 async def update_voip_profile(db: AsyncSession, profile_id: int, body: VoipProfilePatch,
                               user: User) -> VoipProfileOut:
     require_manager(user)
     profile_id = payload_id(profile_id, "profile_id")
-    row = await db.get(VoipProfile, profile_id)
-    if row is None:
-        raise NotFoundError("VoIP profile not found")
-    await _check_olt_scope(db, row.olt_id, user)
     values = body.model_dump(exclude_unset=True)
     _validate_voip_values(values)
+    # Kunci advisory default diambil sebelum kunci baris bila
+    # keadaan akhir mungkin default (putaran 320 A6, lihat
+    # _lock_voip_default). Keadaan akhir diintip dari bacaan
+    # tanpa kunci; sesudah baris terkunci keadaan akhir dinilai
+    # ulang (putaran 298: dua PATCH bersamaan tidak menilai
+    # final dari potret basi), dan bila baris terkunci ternyata
+    # default padahal kunci advisory belum diambil (PATCH lain
+    # memasang default di tengah), transaksi diulang dari awal
+    # supaya urutan kunci advisory -> baris tidak pernah
+    # terbalik.
+    row = None
+    for _attempt in range(3):
+        peek = await db.scalar(
+            select(VoipProfile).where(VoipProfile.id == profile_id)
+            .execution_options(populate_existing=True))
+        if peek is None:
+            raise NotFoundError("VoIP profile not found")
+        advisory_held = False
+        if values.get("is_default", peek.is_default):
+            await _lock_voip_default(db)
+            advisory_held = True
+        row = await _get_master_for_update(db, VoipProfile, profile_id)
+        if row is None:
+            raise NotFoundError("VoIP profile not found")
+        if values.get("is_default", row.is_default) and not advisory_held:
+            await db.rollback()
+            await db.refresh(user)
+            continue
+        break
+    else:
+        raise ConflictError(
+            "VoIP profile changed concurrently; retry the update")
+    await _check_olt_scope(db, row.olt_id, user)
     if "olt_id" in values:
         await _check_olt_scope(db, values["olt_id"], user)
     if "codecs" in values and not values["codecs"]:
         raise ValidationAppError("Select at least one codec")
     changed = effective_changes(row, values)
     if not changed:
-        return VoipProfileOut(id=row.id, name=row.name, sip_server=row.sip_server,
-                              sip_port=row.sip_port, codecs=_codecs_out(row.codecs),
-                              olt_id=row.olt_id, is_default=row.is_default, note=row.note)
+        return _voip_out(row)
     final_default = values.get("is_default", row.is_default)
     final_olt = values.get("olt_id", row.olt_id)
     if final_default:
@@ -818,15 +1147,13 @@ async def update_voip_profile(db: AsyncSession, profile_id: int, body: VoipProfi
                        entity_id=str(row.id), success=True, user_id=user.id,
                        olt_id=row.olt_id, after={"name": row.name, "changed": sorted(changed)})
     await db.commit()
-    return VoipProfileOut(id=row.id, name=row.name, sip_server=row.sip_server,
-                          sip_port=row.sip_port, codecs=_codecs_out(row.codecs),
-                          olt_id=row.olt_id, is_default=row.is_default, note=row.note)
+    return _voip_out(row)
 
 
 async def delete_voip_profile(db: AsyncSession, profile_id: int, user: User) -> None:
     require_manager(user)
     profile_id = payload_id(profile_id, "profile_id")
-    row = await db.get(VoipProfile, profile_id)
+    row = await _get_master_for_update(db, VoipProfile, profile_id)
     if row is None:
         raise NotFoundError("VoIP profile not found")
     await _check_master_write(db, row.olt_id, user, allow_deleted_cleanup=True)

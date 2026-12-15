@@ -27,11 +27,11 @@ const VARIANTS = {
   brandSoft: "border border-brand-soft bg-brand-soft font-semibold text-brand-text hover:opacity-90",
   quiet: "text-brand-text hover:underline",
   ghost: "text-brand-text hover:bg-brand-soft",
-  danger: "border border-destructive text-destructive hover:bg-sunken",
+  danger: "border border-destructive-text text-destructive-text hover:bg-sunken",
   /** Hapus pada baris tabel dan kartu: teks merah tenang sejajar aksi
    *  quiet di sebelahnya, tanpa bingkai yang berulang di setiap baris.
    *  Isyarat bahaya tetap dari warna teks dan dialog konfirmasi. */
-  dangerQuiet: "text-destructive hover:underline",
+  dangerQuiet: "text-destructive-text hover:underline",
   /** Aksi merusak sebagai tombol utama footer modal (acuan SmartOLT `btn-danger` terisi penuh).
    *  Rose (`--destructive`), pengganti amber untuk aksi berbahaya. */
   dangerSolid: "border border-destructive bg-destructive font-semibold text-on-destructive hover:opacity-90",
@@ -106,17 +106,30 @@ const DISABLED_VARIANTS: Record<keyof typeof VARIANTS, string> = {
   destructive: "disabled:border-line disabled:bg-sunken disabled:text-muted disabled:hover:opacity-100",
 };
 
-export const buttonClass = (variant: keyof typeof VARIANTS = "secondary", size: keyof typeof SIZES = "md", blocked = false) =>
-  `inline-flex items-center justify-center gap-1.5 rounded-md text-sm whitespace-nowrap transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${blocked ? BLOCKED_VARIANTS[variant] : VARIANTS[variant]} ${DISABLED_VARIANTS[variant]} ${SIZES[size]}`;
+export const buttonClass = (variant: keyof typeof VARIANTS = "secondary", size: keyof typeof SIZES = "md", blocked = false, busy = false) =>
+  `inline-flex items-center justify-center gap-1.5 rounded-md text-sm whitespace-nowrap transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none active:scale-[0.98] disabled:cursor-not-allowed disabled:active:scale-100 ${blocked ? BLOCKED_VARIANTS[variant] : VARIANTS[variant]} ${busy ? BUSY_VARIANTS[variant] : DISABLED_VARIANTS[variant]} ${SIZES[size]}`;
 
 /* Sibuk dibedakan dari nonaktif murni: tombol sibuk keluarga isi tetap
    terisi penuh (spinner dan labelnya yang menandai keadaan), gaya
-   muted hanya untuk nonaktif yang benar-benar inert. */
-const BUSY_VARIANTS: Partial<Record<keyof typeof VARIANTS, string>> = {
-  fiber: "disabled:border-brand disabled:bg-brand disabled:text-on-fiber",
-  primary: "disabled:border-brand disabled:bg-brand disabled:text-on-fiber",
-  dangerSolid: "disabled:border-destructive disabled:bg-destructive disabled:text-on-destructive",
-  destructive: "disabled:border-destructive disabled:bg-destructive disabled:text-on-destructive",
+   muted hanya untuk nonaktif yang benar-benar inert. Kelas sibuk
+   MENGGANTIKAN kelas nonaktif, bukan menumpuk di atasnya: urutan
+   cascade Tailwind menaruh disabled:bg-sunken sesudah
+   disabled:bg-brand dan disabled:text-on-fiber sesudah
+   disabled:text-muted, jadi tumpukan lama menghasilkan teks putih
+   di atas latar sunken pucat pada tombol isi yang sibuk (Update
+   Dashboard terbaca hampir hilang di tangkapan terang, putaran 382).
+   Keluarga garis/teks cukup mematikan hover-nya selagi sibuk. */
+const BUSY_VARIANTS: Record<keyof typeof VARIANTS, string> = {
+  fiber: "disabled:border-brand disabled:bg-brand disabled:text-on-fiber disabled:hover:opacity-100",
+  primary: "disabled:border-brand disabled:bg-brand disabled:text-on-fiber disabled:hover:opacity-100",
+  secondary: "disabled:hover:bg-surface",
+  brandSoft: "disabled:hover:opacity-100",
+  quiet: "disabled:hover:no-underline",
+  ghost: "disabled:hover:bg-transparent",
+  danger: "disabled:hover:bg-transparent",
+  dangerQuiet: "disabled:hover:no-underline",
+  dangerSolid: "disabled:border-destructive disabled:bg-destructive disabled:text-on-destructive disabled:hover:opacity-100",
+  destructive: "disabled:border-destructive disabled:bg-destructive disabled:text-on-destructive disabled:hover:opacity-100",
 };
 
 export function Button({ variant = "secondary", size = "md", busy, blocked, disabled, className = "", type = "button", children, onFocus, onBlur, ...rest }: Props) {
@@ -141,7 +154,7 @@ export function Button({ variant = "secondary", size = "md", busy, blocked, disa
     <button ref={ref} type={type} aria-busy={busy || undefined} disabled={disabled || busy}
             onFocus={(e) => { hadFocus.current = true; onFocus?.(e); }}
             onBlur={(e) => { if (e.relatedTarget) hadFocus.current = false; onBlur?.(e); }}
-            className={`${buttonClass(variant, size, blocked)} ${busy ? (BUSY_VARIANTS[variant] ?? "") : ""} ${busy ? "[&>svg:not(.animate-spin)]:hidden" : ""} ${className}`} {...rest}>
+            className={`${buttonClass(variant, size, blocked, busy)} ${busy ? "[&>svg:not(.animate-spin)]:hidden" : ""} ${className}`} {...rest}>
       {/* Saat sibuk spinner menggantikan ikon anak langsung (mis.
           ArrowClockwise pada Perbarui Dashboard): tanpa ini dua
           ikon tampil berdampingan, terbukti di tangkapan skeleton

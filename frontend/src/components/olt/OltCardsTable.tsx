@@ -1,6 +1,6 @@
 import { Cpu } from "@phosphor-icons/react";
-import { MetaSegments, MobileCard, TableCard, cardMetaFirst, cardMetaNext, cardTitle, cellSub, dashSr, orDashSr, monoRight, mutedTextXs, strongInk } from "../crud";
-import { Bar, PctValue, loadTone } from "../data";
+import { MetaSegments, MobileCard, TableCard, cardMetaFirst, cardMetaNext, cardTitle, cellSub, dashSr, orDashSr, monoBreak, monoRight, mutedText, mutedTextXs, strongInk } from "../crud";
+import { Bar, PctValue, cardStatusKind, fmtDateTime, loadTone, nf, pluralUnit } from "../data";
 import { TabHead } from "./TabHead";
 import { Button } from "../ui/button";
 import type { OltCard } from "../../lib/api";
@@ -19,12 +19,13 @@ function cardFunction(c: OltCard): string | null {
   return null;
 }
 
-const isStandby = (c: OltCard) => (c.status ?? "").toLowerCase().includes("standby");
-const isOffline = (c: OltCard) => (c.status ?? "").toLowerCase().includes("offline");
-const isInservice = (c: OltCard) => {
-  const s = (c.status ?? "").toLowerCase();
-  return s.includes("inservice") || s.includes("in service") || s === "online" || s === "normal";
-};
+/* Klasifikasi status kartu memakai cardStatusKind bersama
+   (putaran 287) supaya tabel ini, strip kesehatan, dan
+   kepala grup PON tidak mengklasifikasikan token yang
+   sama dengan hasil berbeda. */
+const isStandby = (c: OltCard) => cardStatusKind(c.status) === "standby";
+const isOffline = (c: OltCard) => cardStatusKind(c.status) === "offline";
+const isInservice = (c: OltCard) => cardStatusKind(c.status) === "active";
 
 /** Status kartu sebagai TonePill bersama: nilai mentah device
  *  seperti "inservice" tidak tampil apa adanya. */
@@ -69,8 +70,15 @@ function PctCell({ value }: { value: number | null }) {
 
 /** Tabel kartu/board OLT (tab Konfigurasi Detail OLT). Data sudah ada di
  *  detail OLT, jadi query-nya objek statis — bukan panggilan API sendiri. */
-export function OltCardsTable({ cards, onSync, syncing = false, inactive = false }: {
+export function OltCardsTable({ cards, onSync, syncing = false, inactive = false, lastSyncAt = null, invalidCount = 0 }: {
   cards: OltCard[];
+  /** Cap sinkron terakhir OLT: daftar kosong sesudah sinkron
+      bukan "belum disinkronkan" (putaran 289). */
+  lastSyncAt?: string | null;
+  /* Kartu JSONB tidak valid yang dilewati backend (putaran 322):
+     kosongnya daftar bisa berarti kartu terbaca tetapi rusak,
+     dan daftar terisi bisa parsial tanpa nota ini. */
+  invalidCount?: number;
   /** Aksi keadaan kosong: data kartu hanya tiba lewat Sinkronkan
       kepala halaman (tab ini khusus pengelola). */
   onSync?: () => void; syncing?: boolean;
@@ -88,6 +96,11 @@ export function OltCardsTable({ cards, onSync, syncing = false, inactive = false
         ruang bawah halaman milik Layout (putaran 139). */
     <section className="entrance">
       <TabHead title="OLT Cards" />
+      {invalidCount > 0 && cards.length > 0 && (
+        <p className={`mb-6 ${mutedText}`} role="status">
+          <span className="font-mono-num">{nf.format(invalidCount)}</span> card {pluralUnit("record", invalidCount)} from the last sync could not be read and {invalidCount === 1 ? "is" : "are"} not shown. Sync again to re-read the OLT cards.
+        </p>
+      )}
       <TableCard
         caption="OLT card list"
         query={query}
@@ -177,18 +190,23 @@ export function OltCardsTable({ cards, onSync, syncing = false, inactive = false
                 ))}
               </div>
               {/* Versi HW/SW kolom desktop tidak boleh hilang di mobile:
-                  kartu mobile satu-satunya permukaan kartu di layar kecil. */}
-              {(c.hardware_version || c.software_version) && (
-                <p className={`mt-4 ${mutedTextXs} leading-relaxed`}>
-                  <MetaSegments segments={[
-                    <span key="hw" className="whitespace-nowrap">HW Version {c.hardware_version ? <span className="font-mono-num">{c.hardware_version}</span> : dashSr("version not read yet")}</span>,
-                    <span key="sw" className="whitespace-nowrap">SW Version {c.software_version ? <span className="font-mono-num">{c.software_version}</span> : dashSr("version not read yet")}</span>,
-                  ]} />
-                </p>
-              )}
+                  kartu mobile satu-satunya permukaan kartu di layar kecil.
+                  Barisnya selalu tampil, juga bila kedua versi belum
+                  terbaca: menyembunyikan baris utuh saat keduanya kosong
+                  membuat keadaan itu terbaca belum diketahui, padahal
+                  kolom desktopnya strip version not read yet per versi
+                  (putaran 615). */}
+              <p className={`mt-4 ${mutedTextXs} leading-relaxed`}>
+                <MetaSegments segments={[
+                  <span key="hw">HW Version {c.hardware_version ? <span className={monoBreak}>{c.hardware_version}</span> : dashSr("version not read yet")}</span>,
+                  <span key="sw">SW Version {c.software_version ? <span className={monoBreak}>{c.software_version}</span> : dashSr("version not read yet")}</span>,
+                ]} />
+              </p>
             </MobileCard>
           )}
-          empty="Card data has not been synced yet. Sync to read the OLT cards."
+          empty={invalidCount > 0
+            ? `The card data read at the last sync could not be used (${nf.format(invalidCount)} invalid card ${pluralUnit("record", invalidCount)}). Sync again to re-read the OLT cards.`
+            : lastSyncAt ? `No cards were read at the last sync (${fmtDateTime(lastSyncAt)}). Sync again to re-read the OLT cards.` : "Card data has not been synced yet. Sync to read the OLT cards."}
           emptyIcon={<Cpu size={22} aria-hidden />}
           emptyAction={onSync ? (
             <Button variant="fiber" blocked={inactive} busy={syncing} onClick={onSync}
@@ -203,14 +221,14 @@ export function OltCardsTable({ cards, onSync, syncing = false, inactive = false
                 <span className="block font-mono-num text-sm font-semibold">{c.slot}</span>
                 <span className={cellSub}>
                   <MetaSegments segments={[
-                    <span key="t" className="whitespace-nowrap">{(c.real_type ?? c.cfg_type) ? <span className="font-mono-num">{c.real_type ?? c.cfg_type}</span> : dashSr("card type not read yet")}</span>,
+                    <span key="t" className={monoBreak}>{(c.real_type ?? c.cfg_type) ? c.real_type ?? c.cfg_type : dashSr("card type not read yet")}</span>,
                     ...(cardFunction(c) ? [<span key="f" className="break-words">{cardFunction(c)}</span>] : []),
                   ]} />
                 </span>
               </td>
               <td className={monoRight}>{orDashSr(c.port_count, "port count not read yet")}</td>
-              <td className="hidden font-mono-num lg:table-cell">{orDashSr(c.hardware_version, "version not read yet")}</td>
-              <td className="hidden font-mono-num lg:table-cell">{orDashSr(c.software_version, "version not read yet")}</td>
+              <td className={`hidden lg:table-cell ${monoBreak}`}>{orDashSr(c.hardware_version, "version not read yet")}</td>
+              <td className={`hidden lg:table-cell ${monoBreak}`}>{orDashSr(c.software_version, "version not read yet")}</td>
               <td className="text-right"><PctCell value={c.cpu_pct} /></td>
               <td className="text-right"><PctCell value={c.ram_pct} /></td>
               <td className="text-center"><StatusCell c={c} /></td>

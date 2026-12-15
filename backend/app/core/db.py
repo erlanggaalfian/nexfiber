@@ -4,13 +4,16 @@ import zlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
-from sqlalchemy import BigInteger, any_, bindparam, text
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy import BigInteger, Enum, any_, bindparam, text
+from sqlalchemy.dialects.postgresql import ARRAY, ENUM
+from sqlalchemy.exc import TimeoutError as _SqlAlchemyTimeoutError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
 from app.core.config import settings
 from app.core.exceptions import LockLostError
+from app.core.payload_int import safe_float
+
 
 # Pool dinaikkan karena setiap job CLI memegang satu koneksi tambahan untuk kunci
 # per-OLT (olt_cli_lock) selain koneksi sesi kerjanya.
@@ -20,6 +23,44 @@ from app.core.exceptions import LockLostError
 # habis; pre-ping membuang koneksi mati saat checkout dan
 # recycle membatasi umur koneksi di bawah timeout server
 # lazim.
+class TolerantEnum(Enum):
+    """Enum native yang membaca nilai tak dikenal sebagai teks mentah.
+
+    Nilai enum Postgres tidak bisa dicabut: deploy yang menambah
+    nilai (mis. job_type baru) lalu rollback kode tanpa restore
+    DB meninggalkan baris bernilai di luar daftar kode lama.
+    Result processor Enum bawaan melempar LookupError pada
+    baris itu, dan satu baris racun pending menghentikan
+    seluruh klaim worker serta mem-500-kan daftar job
+    (putaran 300 B). Bacaan toleran meneruskan string mentahnya:
+    konsumen himpunan tertutup yang sudah ada (handler tak
+    dikenal, gerbang peran/status) menutupnya secara
+    deterministik. Penulisan tetap ketat lewat bind processor
+    bawaan, jadi kode lama tidak pernah menulis nilai asing.
+    """
+
+    def result_processor(self, dialect, coltype):
+        return lambda value: value
+
+    def _gen_dialect_impl(self, dialect):
+        # Dialek Postgres mengadaptasi Enum menjadi ENUM/AsyncPgEnum
+        # lewat colspecs dan membuang override result_processor di
+        # atas, jadi impl Postgres-nya harus kelas toleran sendiri.
+        if dialect.name == "postgresql":
+            return _TolerantPgEnum(
+                *self.enums, name=self.name, native_enum=True,
+                create_constraint=self.create_constraint,
+                _create_events=False)
+        return super()._gen_dialect_impl(dialect)
+
+
+class _TolerantPgEnum(ENUM):
+    render_bind_cast = True
+
+    def _object_value_for_elem(self, elem):
+        return self._object_lookup.get(elem, elem)
+
+
 engine = create_async_engine(
     settings.database_url, pool_size=20, max_overflow=10,
     pool_pre_ping=True, pool_recycle=1800)
@@ -71,9 +112,19 @@ ControlSessionLocal = async_sessionmaker(control_engine, expire_on_commit=False)
 # melepas kunci sesinya.
 ADVISORY_SQL_TIMEOUT_S = 10.0
 
+# Batas kueri verifikasi watcher saja (putaran 287 C3): kueri
+# pg_locks trivial, stall di atas 2 detik sendiri bukti
+# kepemilikan tidak terbukti. Deteksi terburuk menyusut dari
+# interval+batas umum (±15 detik) menjadi ±7 detik. SQL
+# ambil/lepas kunci tetap memakai batas umum 10 detik.
+LOCK_VERIFY_SQL_TIMEOUT_S = 2.0
 
-async def _bounded_advisory_sql(coro):
-    return await asyncio.wait_for(coro, ADVISORY_SQL_TIMEOUT_S)
+
+async def _bounded_advisory_sql(coro, timeout_s: float | None = None):
+    # None berarti batas umum modul saat dipanggil (bukan
+    # nilai default yang dibekukan saat definisi).
+    return await asyncio.wait_for(
+        coro, ADVISORY_SQL_TIMEOUT_S if timeout_s is None else timeout_s)
 
 
 # Interval verifikasi kepemilikan kunci advisory sesi (269 C4).
@@ -106,7 +157,7 @@ async def _watch_advisory_lock(conn, namespace: int, key: int,
                     "AND objsubid = 2 AND pid = pg_backend_pid() LIMIT 1"
                 ),
                 {"ns": namespace, "key": key},
-            ))
+            ), LOCK_VERIFY_SQL_TIMEOUT_S)
         except Exception:
             logging.getLogger("nexfiber.db").warning(
                 "verifikasi kunci advisory %s gagal; kunci "
@@ -145,6 +196,80 @@ def is_postgres_session(db) -> bool:
     bind = getattr(db, "bind", None)
     dialect = getattr(bind, "dialect", None)
     return getattr(dialect, "name", None) == "postgresql"
+
+
+async def begin_read_snapshot(db, user):
+    """Satu snapshot REPEATABLE READ untuk seluruh bacaan
+    respons (putaran 328 E328-1): satu definisi untuk
+    dashboard, antrean pending, pratinjau hapus Graph Data,
+    dan halaman master berpengayaan.
+
+    Tanpa ini, statement halaman dan statement pengayaan
+    sesudahnya membaca snapshot READ COMMITTED yang berbeda:
+    baris yang dibuat/dihapus/diubah di antaranya membuat
+    pengayaan (push_state VLAN, pemakaian pool, preset_count,
+    access_user_ids) menilai himpunan lain dari baris yang
+    disajikan. Transaksi sesi sudah dimulai jalur auth, jadi
+    akhiri dulu (rollback) lalu tetapkan karakteristiknya
+    sebelum query pertama pemanggil; viewer dikembalikan
+    sebagai salinan lepas karena rollback meng-expire objek
+    sesi (field yang dibutuhkan scope/peran saja). Hanya
+    sesi Postgres nyata: fake tes tidak punya transaksi dan
+    menerima user apa adanya. Pemanggil wajib memakai
+    viewer kembalian untuk semua bacaan sesudahnya dan
+    tidak menulis pada sesi ini (READ ONLY)."""
+    if not is_postgres_session(db) \
+            or not callable(getattr(db, "rollback", None)) \
+            or not callable(getattr(db, "execute", None)) \
+            or getattr(db, "sync_session", None) is None:
+        # Fake berdialek Postgres tanpa transaksi nyata
+        # (putaran 328): snapshot adalah no-op baginya.
+        return user
+    if user is None:
+        # Pemanggil tanpa viewer (snapshot hitungan seri
+        # Graph Data putaran 328): karakteristik transaksi
+        # yang sama, tanpa salinan viewer.
+        await db.rollback()
+        await db.execute(text(
+            "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        return None
+    from sqlalchemy import inspect as sa_inspect
+
+    from app.models.user import User
+
+    # Salinan lepas dibaca dari atribut yang sudah termuat;
+    # user yang kedaluwarsa sesudah commit pemanggil dimuat
+    # ulang sekali di sini, bukan memicu lazy-load sinkron
+    # (MissingGreenlet) saat atributnya dibaca.
+    fields = ("id", "username", "full_name", "role", "admin_id")
+    try:
+        state = sa_inspect(user)
+    except Exception:
+        # Objek bukan instans terpetakan (namespace tes):
+        # perlakukan sebagai salinan lepas apa adanya.
+        state = None
+    if state is not None and state.session is not None and any(
+            field not in state.dict for field in fields):
+        await db.refresh(user, attribute_names=list(fields))
+    viewer = User(id=user.id, username=getattr(user, "username", ""),
+                  full_name=getattr(user, "full_name", ""),
+                  role=user.role, admin_id=user.admin_id)
+    # Lepaskan objek user asal dari sesi sebelum rollback:
+    # rollback meng-expire semua objek sesi, dan pemanggil
+    # yang memakai ulang objek user-nya sesudah respons
+    # snapshot (mis. seri PON lalu seri berikutnya pada sesi
+    # yang sama) akan memicu lazy-load sinkron
+    # (MissingGreenlet). Atribut yang sudah termuat tetap
+    # terbaca pada objek lepas; bacaan snapshot memakai
+    # viewer salinan di atas.
+    if state is not None and state.session is not None:
+        sync = getattr(db, "sync_session", None)
+        if sync is not None:
+            sync.expunge(user)
+    await db.rollback()
+    await db.execute(text(
+        "SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+    return viewer
 
 
 def id_in(db, column, ids, param_name: str = "ids_any"):
@@ -272,18 +397,44 @@ def _advisory_key(dkey: str | int) -> int:
     return zlib.crc32(dkey.encode()) % 2**31
 
 
+def lock_in_use(lock: asyncio.Lock) -> bool:
+    """Kunci koalesensi ini masih dipakai atau ditunggu?
+
+    locked() saja tidak cukup (putaran 375 C1): pemilik yang baru
+    release membangunkan penunggu pertama, tetapi penunggu itu
+    belum berjalan lagi untuk memasang _locked, jadi locked()
+    menjawab False selagi seksi kritis berikutnya sudah pasti
+    milik penunggu tersebut. Registry kunci yang memangkas entri
+    pada jendela itu membuang kunci dari registry dan pemanggil
+    berikutnya membuat kunci baru, sehingga dua seksi kritis
+    berjalan bersamaan persis seperti yang koalesensi cegah.
+    Penunggu yang tidak dibatalkan adalah pemakai, termasuk yang
+    future-nya sudah selesai dibangunkan tetapi task-nya belum
+    berjalan; penunggu batal bukan pemakai. Satu definisi untuk
+    pemangkasan semua registry kunci (SNMP di sini, traffic,
+    refresh-ip, koalesensi probe OLT, cache devices/faults
+    GenieACS putaran 421).
+    """
+    if lock.locked():
+        return True
+    waiters = getattr(lock, "_waiters", None) or ()
+    return any(not waiter.cancelled() for waiter in waiters)
+
+
 def snmp_lock_for(dkey: str) -> asyncio.Lock:
     lock = _snmp_locks.get(dkey)
     if lock is None:
         if len(_snmp_locks) >= _SNMP_LOCKS_MAX:
-            # Pangkas kunci yang tidak sedang dipegang (pola
-            # _onu_lock trafik dan _bounded_lock putaran 190):
-            # kunci yang sedang dipegang tidak pernah dibuang,
-            # membuangnya selagi pemanggil lain menunggu di
-            # kunci yang sama membuat pemanggil berikutnya
-            # membuat kunci baru dan berjalan bersamaan.
+            # Pangkas kunci yang tidak sedang dipakai/ditunggu
+            # (pola _onu_lock trafik dan _bounded_lock putaran
+            # 190): kunci yang sedang dipegang atau ditunggu
+            # tidak pernah dibuang, membuangnya selagi pemanggil
+            # lain menunggu di kunci yang sama membuat pemanggil
+            # berikutnya membuat kunci baru dan berjalan
+            # bersamaan. Penilaian penunggu lewat lock_in_use
+            # (putaran 375 C1), bukan locked() polos.
             for stale in [k for k, v in _snmp_locks.items()
-                          if not v.locked()][:64]:
+                          if not lock_in_use(v)][:64]:
                 del _snmp_locks[stale]
         lock = _snmp_locks[dkey] = asyncio.Lock()
     return lock
@@ -344,6 +495,25 @@ async def _session_advisory_lock(namespace: int, key: int,
                 conn_cm = None
         except asyncio.CancelledError:
             raise
+        except _SqlAlchemyTimeoutError as exc:
+            # Checkout pool yang kehabisan koneksi melempar
+            # sqlalchemy.exc.TimeoutError, BUKAN builtin
+            # TimeoutError (putaran 287 C1): cabang penundaan
+            # tanpa penalti worker (269 C7) hanya menangkap
+            # builtin, jadi timeout pool lolos menjadi
+            # kegagalan terhitung dan menutup kelas
+            # sekali-percobaan terminal padahal perintah belum
+            # terkirim. Normalisasi di sumbernya: timeout
+            # akuisisi kunci adalah TimeoutError builtin.
+            if not best_effort:
+                raise TimeoutError(
+                    f"advisory lock {label}: pool koneksi habis "
+                    "saat mengakuisisi kunci") from exc
+            logging.getLogger("nexfiber.db").warning(
+                "advisory lock %s tidak bisa diambil; jalan tanpa kunci "
+                "lintas proses", label, exc_info=True)
+            yield True
+            return
         except Exception:
             if not best_effort:
                 raise
@@ -629,15 +799,32 @@ def _cli_write_zombie_key(dkey: str) -> str:
     return f"{CLI_WRITE_ZOMBIE_PREFIX}{digest}"
 
 
+def _stored_epoch_float(value) -> float | None:
+    """Epoch cap settings yang terbaca, atau None (cap korup).
+
+    Satu definisi untuk cap zombie tulis dan cap berakhir sesi
+    baca: hanya angka JSON (epoch berbentuk string hasil edit
+    manual adalah cap korup, paritas penjaga SQL putaran 262),
+    dan int berdigit ratusan dari JSONB korup menjadi None lewat
+    safe_float, bukan OverflowError float() mentah (putaran 536:
+    galat itu merambat ke probe worker yang menilai probe gagal
+    sebagai tidak diketahui dan menunda penolakan sesi tanpa
+    penalti, padahal cap korup bukan bukti sesi lain aktif)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return safe_float(value)
+
+
 def cli_write_zombie_epoch_active(epoch, now_epoch: float,
                                   window_s: float = CLI_WRITE_ZOMBIE_WINDOW_S
                                   ) -> bool:
     """Cap zombie masih di dalam jendela thread? Dua sisi seperti
     jendela klaim 203 C3: cap masa depan jauh bukan bukti thread
     hidup, cap korup/bukan angka menjawab False."""
-    if isinstance(epoch, bool) or not isinstance(epoch, (int, float)):
+    epoch_f = _stored_epoch_float(epoch)
+    if epoch_f is None:
         return False
-    return now_epoch - window_s < float(epoch) < now_epoch + window_s
+    return now_epoch - window_s < epoch_f < now_epoch + window_s
 
 
 async def stamp_cli_write_zombie(dkey: str) -> None:
@@ -743,14 +930,14 @@ async def cli_read_ended_since(session: AsyncSession, dkey: str,
         {"k": _cli_read_ended_key(dkey)})
     if not isinstance(value, dict):
         return False
-    ended = value.get("ended_epoch")
-    if isinstance(ended, bool) or not isinstance(ended, (int, float)):
+    ended_f = _stored_epoch_float(value.get("ended_epoch"))
+    if ended_f is None:
         return False
     try:
         since_epoch = since.timestamp()
     except Exception:
         return False
-    return since_epoch <= float(ended) <= _time.time() + 60.0
+    return since_epoch <= ended_f <= _time.time() + 60.0
 
 
 @asynccontextmanager

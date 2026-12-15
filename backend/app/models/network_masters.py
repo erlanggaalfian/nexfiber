@@ -21,17 +21,20 @@ from sqlalchemy.dialects.postgresql import CIDR, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.serial import ascii_lower_sql_text
 from app.models.mixins import TimestampMixin
 
 
 class IpPool(TimestampMixin, Base):
     __tablename__ = "ip_pools"
     # Nama unik per scope OLT (D6): pool "WAN" di dua OLT berbeda sah,
-    # global hanya satu. Migrasi e2130a000004.
+    # global hanya satu. Migrasi e2130a000004. Ekspresi ascii_lower
+    # (putaran 675): lower(name) menyatukan "Kantor" (U+212A) dengan
+    # "Kantor" di keenam indeks nama master jaringan ini.
     __table_args__ = (
-        Index("uq_ip_pools_olt_name", "olt_id", text("lower(name)"), unique=True,
+        Index("uq_ip_pools_olt_name", "olt_id", text(ascii_lower_sql_text("name")), unique=True,
               postgresql_where=text("olt_id IS NOT NULL")),
-        Index("uq_ip_pools_global_name", text("lower(name)"), unique=True,
+        Index("uq_ip_pools_global_name", text(ascii_lower_sql_text("name")), unique=True,
               postgresql_where=text("olt_id IS NULL")),
         # Himpunan kind tertutup di service; DB menegakkannya juga
         # (putaran 181, migrasi e2130a000033).
@@ -50,9 +53,9 @@ class IpPool(TimestampMixin, Base):
 class RemoteAcl(TimestampMixin, Base):
     __tablename__ = "remote_acls"
     __table_args__ = (
-        Index("uq_remote_acls_olt_name", "olt_id", text("lower(name)"), unique=True,
+        Index("uq_remote_acls_olt_name", "olt_id", text(ascii_lower_sql_text("name")), unique=True,
               postgresql_where=text("olt_id IS NOT NULL")),
-        Index("uq_remote_acls_global_name", text("lower(name)"), unique=True,
+        Index("uq_remote_acls_global_name", text(ascii_lower_sql_text("name")), unique=True,
               postgresql_where=text("olt_id IS NULL")),
         CheckConstraint("purpose IN ('wan', 'management')",
                         name="ck_remote_acls_purpose"),
@@ -73,14 +76,25 @@ class VoipProfile(TimestampMixin, Base):
               postgresql_where=text("is_default AND olt_id IS NOT NULL")),
         Index("uq_voip_default_global", text("(1)"), unique=True,
               postgresql_where=text("is_default AND olt_id IS NULL")),
-        Index("uq_voip_profiles_olt_name", "olt_id", text("lower(name)"), unique=True,
+        Index("uq_voip_profiles_olt_name", "olt_id", text(ascii_lower_sql_text("name")), unique=True,
               postgresql_where=text("olt_id IS NOT NULL")),
-        Index("uq_voip_profiles_global_name", text("lower(name)"), unique=True,
+        Index("uq_voip_profiles_global_name", text(ascii_lower_sql_text("name")), unique=True,
               postgresql_where=text("olt_id IS NULL")),
         # Port SIP 1..65535 di skema + service; ditegakkan DB
         # juga (putaran 238, migrasi e2130a000044).
         CheckConstraint("sip_port BETWEEN 1 AND 65535",
                         name="ck_voip_profiles_sip_port"),
+        # Bentuk JSONB sisa putaran 241 (putaran 277):
+        # codecs hanya tiga kode sah skema/service;
+        # _codecs_out menyaring bentuk korup diam-diam
+        # sehingga profil tampil tanpa codec seolah
+        # memang kosong.
+        CheckConstraint(
+            "jsonb_typeof(codecs) = 'array' AND NOT "
+            "jsonb_path_exists(codecs, "
+            "'$[*] ? (@ != \"G.711\" && @ != \"G.729\" "
+            "&& @ != \"G.722\")')",
+            name="ck_voip_profiles_codecs"),
     )
 
     name: Mapped[str] = mapped_column(String(100), nullable=False)

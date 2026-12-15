@@ -1,4 +1,7 @@
-"""ZTE ZXA10 C300/C320 driver (PRD 4.3). MVP's only vendor implementation.
+"""ZTE ZXA10 C320 driver (PRD 4.3), berkas terpisah penuh dari C300
+(perintah pemilik 2026-12-15: benar benar terpisah). Seluruh logika
+CLI dan SNMP C320 ada di berkas ini; perubahan di sini tidak
+memengaruhi driver C300 di zte_c300.py, dan sebaliknya.
 
 Command templates for authorize/modify/backup_config were built from real running-config
 transcripts captured off a production ZTE C320 (gpon-onu interface blocks). Parsers for
@@ -41,15 +44,18 @@ from app.drivers import zte_onu_actions as za
 from app.drivers.base import OltDriver
 from app.drivers.errors import (
     WRITE_DONE_RE,
+    WRITE_OK_RE,
     ZTE_ERROR_PATTERNS,
     CommandValidationError,
+    confirmation_answer,
+    has_config_prompt,
     has_confirmation_prompt,
     is_absence_output,
     is_error_output,
     is_write_busy_output,
     redact_secrets,
 )
-from app.drivers.transport.output import TRUNCATION_MARKER, cap_output
+from app.drivers.transport.output import cap_output, output_truncated
 
 # Batas baca satu `write` (lihat _run_write): write perangkat
 # terlama teramati 117-140 detik di TGR, jadi 240 memberi margin
@@ -117,6 +123,14 @@ UPLINK_PORT_RE = re.compile(r"^(x?gei)[_-]([0-9]+)/([0-9]+)/([0-9]+)$", re.I)
 # maks 64. Komponen 0 atau raksasa adalah nama mustahil dari payload
 # korup/keluaran perangkat rusak, bukan port yang bisa dikonfigurasi.
 MAX_UPLINK_RACK = 64
+
+# Plafon jumlah port uplink satu sasis untuk semua pembaca
+# JSONB/potret (putaran 472): nama sah sendiri punya 524.288
+# kombinasi rack/slot/port, jadi validasi nama saja tidak
+# membatasi respons. 2.048 jauh di atas port uplink plus
+# smartgroup sasis mana pun dan sudah dipakai potret
+# interfaces sejak putaran 457.
+MAX_UPLINK_PORTS = 2048
 
 
 def _uplink_parts(port: object, *, max_slot: int = MAX_SLOT) -> tuple[str, int, int, int] | None:
@@ -320,6 +334,12 @@ def _snmp_int(value: object) -> int | None:
         result = int(value)  # type: ignore[arg-type]
     except (TypeError, ValueError, OverflowError):
         return None
+    except Exception:
+        # Objek pysnmp rusak (mis. Null) melempar PyAsn1Error
+        # dari int(), bukan TypeError/ValueError (putaran 323
+        # D7): nilai tidak terbaca, bukan galat mentah yang
+        # menembus isolasi fase pemanggil.
+        return None
     try:
         return result if bool(value == result) else None
     except Exception:
@@ -331,6 +351,33 @@ def phase_state_to_status(value: object) -> str:
     return PHASE_STATE_TO_STATUS.get(parsed, "unknown")\
         if parsed is not None else "unknown"
 
+def _octet_bytes(value: object) -> bytes | None:
+    """Oktet mentah varbind teks, atau None bila tipenya bukan oktet.
+
+    Hanya bytes/bytearray/memoryview yang diterima, langsung
+    maupun hasil asOctets() (OctetString/DisplayString).
+    bytes(value) polos pada integer BUKAN representasi binernya
+    melainkan value byte NUL: varbind bertipe salah dari agen
+    rusak (Integer32/Counter64 pada OID serial/teks, kelas
+    disiplin tipe putaran 320 D1) mengalokasikan memori sebesar
+    nilai integernya sebelum pemeriksaan panjang sempat
+    menolak, dan pada jalur teks byte NUL itu dibersihkan
+    menjadi klaim kosong "" yang diadopsi sinkron (putaran
+    369 D1). Tipe lain adalah tidak terbaca, bukan oktet.
+    """
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return bytes(value)
+    as_octets = getattr(value, "asOctets", None)
+    if callable(as_octets):
+        try:
+            raw = as_octets()
+        except Exception:
+            return None
+        if isinstance(raw, (bytes, bytearray, memoryview)):
+            return bytes(raw)
+    return None
+
+
 def _decode_onu_serial(value: object) -> str | None:
     """Serial ONU dari OID 28.1.1.5: 8 byte (4 huruf vendor ASCII + 4 byte hex).
 
@@ -340,31 +387,30 @@ def _decode_onu_serial(value: object) -> str | None:
     """
     if value is None:
         return None
-    raw: bytes | None = None
-    as_octets = getattr(value, "asOctets", None)
-    if callable(as_octets):
-        try:
-            raw = bytes(as_octets())
-        except Exception:
-            raw = None
+    raw = _octet_bytes(value)
     if raw is None:
-        try:
-            raw = bytes(value)  # bytes/bytearray langsung
-        except (TypeError, ValueError, OverflowError):
-            text = str(value).strip()
-            if text.lower().startswith("0x"):
-                try:
-                    raw = bytes.fromhex(text[2:])
-                except ValueError:
-                    return None
-            else:
-                # Jalur teks hanya sah bila bentuknya memang token serial:
-                # teks bebas apa pun (representasi exception SNMP, angka
-                # dari tipe yang salah) bukan serial dan harus menjawab
-                # None (tidak terbaca), bukan serial karangan yang lalu
-                # dibandingkan sinkron sebagai bukti identitas.
-                cleaned = text.upper()
-                return cleaned if is_valid_serial(cleaned) else None
+        if isinstance(value, bool) or hasattr(value, "__index__"):
+            # Varbind integer bertipe salah: bukan serial dan
+            # bukan token teks serial (putaran 369 D1).
+            return None
+        text = str(value).strip()
+        if text.lower().startswith("0x"):
+            try:
+                raw = bytes.fromhex(text[2:])
+            except ValueError:
+                return None
+        else:
+            # Jalur teks hanya sah bila bentuknya memang token serial:
+            # teks bebas apa pun (representasi exception SNMP, angka
+            # dari tipe yang salah) bukan serial dan harus menjawab
+            # None (tidak terbaca), bukan serial karangan yang lalu
+            # dibandingkan sinkron sebagai bukti identitas.
+            # normalize_serial, bukan text.upper() (putaran 663, pola
+            # 654/662): str.upper() memetakan ß menjadi SS dan ﬀ
+            # menjadi FF, sehingga bacaan agen rusak berubah menjadi
+            # serial GPON lain yang sah sebagai bukti identitas.
+            cleaned = normalize_serial(text)
+            return cleaned if is_valid_serial(cleaned) else None
     if len(raw) != 8:
         return None
     try:
@@ -380,6 +426,23 @@ def _decode_onu_serial(value: object) -> str | None:
         # dan hanya muncul dari byte sampah.
         return None
     return vendor.upper() + raw[4:].hex().upper()
+
+
+# Raw sentinel eksplisit tabel optik: perangkat melaporkan
+# "tidak terukur" untuk posisi itu. Dibedakan dari baris walk
+# hilang/nilai rusak (tidak diketahui siklus ini, putaran 390
+# item 10): sentinel mengosongkan bacaan tersimpan di konsumen,
+# tidak diketahui mempertahankannya.
+_ONU_RX_SENTINEL_RAW = frozenset({2147483647, 65535, 0, -1})
+_OLT_RX_SENTINEL_RAW = frozenset({2147483647, -80000, 0})
+
+
+def _onu_rx_sentinel(value: object) -> bool:
+    return _snmp_int(value) in _ONU_RX_SENTINEL_RAW
+
+
+def _olt_rx_sentinel(value: object) -> bool:
+    return _snmp_int(value) in _OLT_RX_SENTINEL_RAW
 
 
 def _decode_onu_rx_dbm(value: object) -> float | None:
@@ -400,7 +463,7 @@ def _decode_onu_rx_dbm(value: object) -> float | None:
     # -1 adalah bit yang sama dengan 65535 bila agen mengembalikan
     # nilai 16-bit itu sebagai Integer32 bertanda: tanpa penolakan ini
     # sentinel lolos sebagai -30,0 dBm yang kelihatan sah.
-    if raw in {2147483647, 65535, 0, -1}:
+    if raw in _ONU_RX_SENTINEL_RAW:
         return None
     # Raw sah hanya gabungan rentang 16-bit bertanda dan tak
     # bertanda (-32768..65535). Di luar itu pengurangan 65536 di
@@ -430,7 +493,7 @@ def _decode_olt_rx_dbm(value: object) -> float | None:
     raw = _snmp_int(value)
     if raw is None:
         return None
-    if raw in {2147483647, -80000, 0}:
+    if raw in _OLT_RX_SENTINEL_RAW:
         return None
     dbm = round(raw / 1000, 2)
     # Sama seperti Rx ONU: daya terima nyata selalu negatif; >= 0 artefak.
@@ -449,6 +512,13 @@ def decode_service_port_vlan(raw: object) -> int | None:
     # (0x4000) tetap ditoleransi mask seperti sebelumnya.
     parsed = _snmp_int(raw)
     if parsed is None or parsed < 0:
+        return None
+    # Hanya flag terbukti 0x4000 yang boleh menemani 12 bit VLAN
+    # (putaran 291 D11): mask lama menerima bit atas apa pun,
+    # jadi nilai agen rusak 65636 (0x10064) ter-decode menjadi
+    # VLAN 100 karangan. Bit di luar 0x4FFF bukan nomor VLAN
+    # perangkat yang terbukti, jadi tidak terbaca.
+    if parsed & ~0x4FFF:
         return None
     value = parsed & VLAN_ID_MASK
     return value if 1 <= value <= 4094 else None
@@ -469,10 +539,18 @@ def pick_profile(by_index: dict[str, str | None]) -> str | None:
     paket pelanggan adalah data karangan. Pemanggil membedakan None ini
     dari "tidak ada referensi" lewat keberadaan kunci di dict.
     """
-    if not by_index:
+    # Indeks tcont/gemport sah 1..512 (putaran 322 D322-4):
+    # kunci di luar domain bukan referensi profil dan tidak
+    # boleh menang sebagai yang terkecil. fetch_provisioning
+    # menandai posisi berindeks luar domain sebagai korup
+    # sebelum sampai sini; penjaga ini menjaga fungsi ini
+    # jujur untuk pemanggil lain.
+    valid = {k: v for k, v in by_index.items()
+             if (_safe_int(k) is not None and 1 <= _safe_int(k) <= 512)}
+    if not valid:
         return None
-    smallest = min(by_index, key=lambda k: _safe_int(k) if _safe_int(k) is not None else 1 << 30)
-    return by_index[smallest] or None
+    smallest = min(valid, key=lambda k: _safe_int(k))
+    return valid[smallest] or None
 
 
 def decode_optical_ifindex(ifindex: int) -> tuple[int, int]:
@@ -494,9 +572,15 @@ def decode_optical_ifindex(ifindex: int) -> tuple[int, int]:
     terverifikasi menyebutnya "biasanya 1", dan dua index
     mentah berbeda yang ter-decode ke posisi sama tetap dinilai
     konflik oleh penjaga duplikat pemanggil (putaran 71/83).
+    Bit di atas penanda (29 ke atas) bukan field skema mana
+    pun: mask slot/port satu byte sebelumnya melipatnya hilang
+    sehingga index korup tunggal berbit tinggi menempel ke PON
+    sah yang sama, sedangkan decode_pon_ifindex menolak bentuk
+    yang sama lewat slot mustahil (putaran 491 D1). Domain sah
+    skema ini tepat [1<<28, 1<<29).
     """
     if not isinstance(ifindex, int) or isinstance(ifindex, bool)\
-            or ifindex < (1 << 28):
+            or not (1 << 28) <= ifindex < (1 << 29):
         return (0, 0)
     return (ifindex >> 8) & 0xFF, ifindex & 0xFF
 
@@ -635,7 +719,27 @@ def _safe_int(token: str | None) -> int | None:
     return int(token)
 
 
-def _snmp_text(value: object) -> str:
+# Pembersihan kontrol teks SNMP (putaran 361 E): _snmp_text
+# menilai nama/deskripsi/tipe per ONU tiap sinkron metadata
+# semenit, dan bentuk lama membangun ulang seluruh teks dengan
+# generator Python per karakter walau teks perangkat hampir
+# selalu bersih (terukur lokal 8,9 ms per 2.600 teks campuran).
+# Gerbang regex terkompilasi memindai di C: teks bersih langsung
+# strip() (1,0 ms per 2.600 teks yang sama), teks berkontrol
+# diterjemahkan str.translate yang juga berjalan di C. Himpunan
+# kontrolnya persis bentuk lama (ord < 32 atau 127); strip()
+# Unicode sesudahnya tidak berubah.
+_SNMP_CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
+_SNMP_CONTROL_TABLE = {**{i: " " for i in range(32)}, 127: " "}
+
+
+def _clean_snmp_text(text: str) -> str:
+    if _SNMP_CONTROL_RE.search(text) is None:
+        return text.strip()
+    return text.translate(_SNMP_CONTROL_TABLE).strip()
+
+
+def _snmp_text(value: object) -> str | None:
     """Teks SNMP -> str yang aman disimpan dan dikirim balik ke CLI.
 
     str(OctetString) pysnmp mendekode byte sebagai latin-1, sehingga teks
@@ -646,22 +750,30 @@ def _snmp_text(value: object) -> str:
     device yang memuatnya akan ditolak validator CLI saat resync dan
     mengacaukan tampilan, padahal CLI device sendiri tidak pernah
     menerima nilai semacam itu.
+
+    Disiplin tipe varbind (putaran 320 D1, cermin D317-4 arah
+    sebaliknya): hanya teks sungguhan (str, bytes, tipe ber-asOctets
+    bytes seperti OctetString/DisplayString) yang terbaca. Varbind
+    numerik/bool dari agen rusak sebelumnya jatuh ke str() dan
+    menjadi nama "123"/deskripsi "0" karangan yang diadopsi
+    sinkron; kini tidak terbaca (None), dibedakan dari klaim
+    kosong sah OctetString("") yang tetap "".
     """
-    raw: bytes | None = None
-    as_octets = getattr(value, "asOctets", None)
-    if callable(as_octets):
-        try:
-            raw = bytes(as_octets())
-        except Exception:
-            raw = None
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, str):
+        return _clean_snmp_text(value)
+    # Hasil asOctets wajib oktet sungguhan (_octet_bytes,
+    # putaran 369 D1): integer hasil asOctets sebelumnya
+    # menjadi byte NUL sebesar nilainya lalu klaim kosong "".
+    raw = _octet_bytes(value)
     if raw is None:
-        text = "" if value is None else str(value)
-    else:
-        try:
-            text = raw.decode("utf-8")
-        except UnicodeDecodeError:
-            text = raw.decode("latin-1")
-    return "".join(" " if ord(c) < 32 or ord(c) == 127 else c for c in text).strip()
+        return None
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        text = raw.decode("latin-1")
+    return _clean_snmp_text(text)
 
 
 # Lebar kolom metadata ONU (models/onu.py): teks perangkat melebihi
@@ -676,6 +788,65 @@ def _bounded_text(value: str | None, max_len: int) -> str | None:
     if value is None or len(value) > max_len:
         return None
     return value
+
+
+# Token sentinel versi perangkat (putaran 287 D5): nilai ini
+# adalah laporan "tidak ada", bukan versi; menyimpannya
+# sebagai versi menimpa versi sah tersimpan.
+_VERSION_SENTINELS = frozenset({
+    "n/a", "na", "--", "-", "unknown", "none", "null",
+    "not available", "unavailable", "not reported",
+})
+
+
+def _starts_with_sentinel(text: str) -> bool:
+    """Teks diawali frasa sentinel "tidak ada" (289 D4).
+
+    Frasa sentinel berdigit di ekornya ("not available
+    (error 404)", "No version information available")
+    lolos pemeriksaan digit-di-mana-pun dan exact-match
+    sentinel, lalu tersimpan sebagai versi. Versi sah tidak
+    pernah diawali kata/frasa ketiadaan ini."""
+    lowered = text.strip().lower()
+    if lowered in _VERSION_SENTINELS:
+        return True
+    if any(lowered.startswith(s + " ") or lowered.startswith(s + "(")
+           for s in _VERSION_SENTINELS):
+        return True
+    first = lowered.split(None, 1)[0].strip("():") if lowered else ""
+    return first in {"no", "not", "unavailable", "unknown", "none",
+                     "n/a", "na"}
+
+
+def _version_text(value: str | None) -> str | None:
+    """Versi firmware yang sah disimpan: berbatas 50, bukan
+    sentinel, dan memuat digit (versi firmware selalu
+    berdigit). Sentinel/tanpa digit = tidak terbaca."""
+    text = _bounded_text(value.strip() if isinstance(value, str)
+                         else value, 50)
+    if text is None or _starts_with_sentinel(text):
+        return None
+    return text if any(c.isdigit() for c in text) else None
+
+
+def _is_version_claim(value: str) -> bool:
+    """Nilai label versi ini klaim versi sungguhan (bukan
+    sentinel, memuat digit)? Penilaian tanpa batas panjang
+    untuk parser yang membandingkan nilai utuh sebelum
+    membatasinya (equip, putaran 179 D16)."""
+    text = value.strip()
+    return bool(text) and not _starts_with_sentinel(text) \
+        and any(c.isdigit() for c in text)
+
+
+def _hardware_text(value: str | None) -> str | None:
+    """Versi hardware yang sah disimpan: berbatas 50 dan
+    bukan sentinel; digit tidak dituntut (revisi huruf sah)."""
+    text = _bounded_text(value.strip() if isinstance(value, str)
+                         else value, 50)
+    if text is None or _starts_with_sentinel(text):
+        return None
+    return text
 
 
 def _bounded_onu_type(value: str | None) -> str | None:
@@ -781,12 +952,41 @@ def _uplink_cache_key(host: str, cli_port: int) -> str:
     return f"{host}:{cli_port}"
 
 
+# Plafon entri kedua cache uplink di atas (putaran 337 E337-1):
+# kunci host:port OLT yang terhapus/berganti tidak pernah dibaca
+# lagi, jadi tanpa plafon entri (stanza berisi dict per port)
+# menumpuk selama proses hidup, pola plafon cache interfaces dan
+# Graph Data (256). Eviksi hanya berarti bacaan berikutnya live.
+_UPLINK_CACHE_MAX = 256
+
+
+def _store_uplink_cache(cache: dict, key: str, entry: tuple,
+                        ttl_s: float) -> None:
+    """Simpan entri (cap monoton di indeks 0) berplafon keras:
+    entri kedaluwarsa disapu lebih dulu, lalu yang tertua."""
+    cache[key] = entry
+    if len(cache) <= _UPLINK_CACHE_MAX:
+        return
+    now = time.monotonic()
+    for stale in [k for k, e in cache.items()
+                  if k != key and now - e[0] > ttl_s]:
+        del cache[stale]
+    while len(cache) > _UPLINK_CACHE_MAX:
+        oldest = min((k for k in cache if k != key),
+                     key=lambda k: cache[k][0])
+        del cache[oldest]
+
+
 def _cached_uplinks(host: str, cli_port: int) -> tuple[list[str], list[int]] | None:
-    hit = _UPLINK_NAMES_CACHE.get(_uplink_cache_key(host, cli_port))
+    key = _uplink_cache_key(host, cli_port)
+    hit = _UPLINK_NAMES_CACHE.get(key)
     if hit is None:
         return None
     stored_at, names, groups = hit
     if time.monotonic() - stored_at > _UPLINK_NAMES_TTL_S:
+        # Kedaluwarsa dibuang saat dibaca, bukan ditinggalkan
+        # menumpuk untuk host yang tidak pernah kembali.
+        _UPLINK_NAMES_CACHE.pop(key, None)
         return None
     return list(names), list(groups)
 
@@ -872,14 +1072,11 @@ def _assemble_inventory(config_out: str, state_out: str, vlan_out: str,
                         uplink_port_names=uplink_port_names)
 
 
-class ZteGponBaseDriver(OltDriver):
-    """Basis bersama keluarga ZTE ZXA10 GPON (C300, C320, dan model
-    berikutnya): perintah CLI dan OID SNMP keluarga ini sama,
-    perbedaan antar model dinyatakan sebagai atribut/hook kelas
-    turunan (VERSION_COMMAND, IFDESCR_RELIABLE, MAX_SLOT) supaya
-    model baru cukup menambah kelas turunan kecil, bukan menyalin
-    driver. Kelas turunan per model: ZteC320Driver di berkas ini,
-    ZteC300Driver di zte_c300.py."""
+class ZteC320Driver(OltDriver):
+    """Driver ZTE ZXA10 C320, terpisah penuh dari C300
+    (perintah pemilik 2026-12-15). Perintah CLI dan OID SNMP-nya
+    saat pemisahan sama dengan C300, perbedaan yang diketahui:
+    ifDescr SNMP terisi nama port uplink di C320 produksi."""
 
     vendor = "zte"
     MODEL_NAME = "C320"
@@ -947,11 +1144,20 @@ class ZteGponBaseDriver(OltDriver):
                 port=self._cli_port, secret=self._cli_enable_password,
                 device_type="zte_zxros",
             )
-        return TelnetTransport(
-            host=self._host, username=self._cli_username, password=self._cli_password,
-            port=self._cli_port, secret=self._cli_enable_password,
-            device_type="zte_zxros_telnet",
-        )
+        if self._cli_protocol == "telnet":
+            return TelnetTransport(
+                host=self._host, username=self._cli_username, password=self._cli_password,
+                port=self._cli_port, secret=self._cli_enable_password,
+                device_type="zte_zxros_telnet",
+            )
+        # Protokol asing (TolerantEnum meneruskan nilai tak
+        # dikenal sesudah rollback deploy) tidak boleh jatuh
+        # ke Telnet: itu mengirim password CLI + enable
+        # secret plaintext ke port yang terkonfigurasi untuk
+        # protokol lain (putaran 320 D4). 501 jujur sebelum
+        # sesi apa pun dibuka.
+        raise NotSupportedError(
+            f"CLI protocol {short_repr(self._cli_protocol)} is not supported")
 
     @staticmethod
     def _track_poisoned(cli, obj) -> None:
@@ -997,7 +1203,7 @@ class ZteGponBaseDriver(OltDriver):
             # marker itu sendiri sebagai TypeError yang tidak
             # tertangkap isolasi fase DriverError).
             result = cap_output(result)
-            if TRUNCATION_MARKER in result:
+            if output_truncated(result):
                 raise DriverError(
                     f"{command} output was truncated beyond the size limit")
             return result
@@ -1109,6 +1315,12 @@ class ZteGponBaseDriver(OltDriver):
                     out = await show("write", read_timeout=WRITE_READ_TIMEOUT_S)
             else:
                 out = await cli.send_command("write")
+        except asyncio.CancelledError:
+            # Dibatalkan di tengah write: jangan kirim "n" atau
+            # nilai tidak_selesai seolah kegagalan perangkat —
+            # pembatalan diteruskan supaya worker menandai
+            # zombie dari bukti transport apa adanya (309 D1).
+            raise
         except Exception:
             # Prompt konfirmasi membuat pembacaan menunggu prompt perangkat
             # sampai timeout; sesi yang putus di tengah write juga mendarat
@@ -1116,12 +1328,17 @@ class ZteGponBaseDriver(OltDriver):
             # menggantung menunggu jawaban.
             try:
                 await cli.send_command("n")
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 pass
             return "", "tidak_selesai"
         if has_confirmation_prompt(out):
             try:
-                out += "\n" + await cli.send_command("n")
+                out += "\n" + await cli.send_command(
+                    confirmation_answer(out, affirmative=False))
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 pass
             return out, "konfirmasi"
@@ -1132,7 +1349,19 @@ class ZteGponBaseDriver(OltDriver):
             return out, "sibuk"
         if is_error_output(out, ZTE_ERROR_PATTERNS):
             return out, "ditolak"
-        if "[OK]" not in out:
+        # Bukti simpan adalah frasa selesai utuh perangkat
+        # (WRITE_OK_RE, tak peka huruf seperti putaran 293),
+        # bukan substring "[OK]" di mana pun (putaran 317 D1):
+        # [OK] telanjang dari baris lain (baris status lain,
+        # [OK] perintah sebelumnya yang mendarat telat) bukan
+        # tanda selesai write, dan menilainya sukses mengaku
+        # konfigurasi tersimpan tanpa bukti. Pembacaan sendiri
+        # berhenti pada prompt kembali (WRITE_DONE_RE), jadi
+        # keluaran yang dinilai di sini utuh sampai prompt;
+        # prompt kembali tanpa frasa selesai menjawab
+        # tidak_selesai (transient) yang diulang idempoten,
+        # bukan sukses palsu.
+        if not WRITE_OK_RE.search(out):
             return out, "tidak_selesai"
         return out, None
 
@@ -1227,6 +1456,10 @@ class ZteGponBaseDriver(OltDriver):
     async def _send_config(self, cli, commands: list[str], *, persist: bool = False,
                            absent_ok: frozenset[str] = frozenset(),
                            tolerated_ok: frozenset[str] = frozenset(),
+                           unsupported_ok: frozenset[str] = frozenset(),
+                           enter_config: bool = True,
+                           preconfirmed: frozenset[str] = frozenset(),
+                           command_read_timeouts: dict[str, float] | None = None,
                            ) -> DriverResult:
         """Kirim perintah config SATU PER SATU, berhenti pada error pertama.
 
@@ -1262,7 +1495,14 @@ class ZteGponBaseDriver(OltDriver):
         dilakukan `send_config_set` netmiko, hanya saja sekarang terlihat eksplisit.
         Prompt konfirmasi (y/n): TIDAK dijawab "y" diam-diam — perintah dijawab "n"
         untuk membatalkan, lalu dilaporkan gagal, supaya perintah yang menunggu
-        konfirmasi tidak pernah dilaporkan sukses palsu.
+        konfirmasi tidak pernah dilaporkan sukses palsu. Pengecualian tunggal
+        `preconfirmed` (putaran 384): perintah yang operator sudah konfirmasi
+        eksplisit di aplikasi sebelum job dibuat (reboot ONU wajib
+        confirm=true) dijawab afirmatif sesuai bentuk promptnya, karena
+        konfirmasi perangkat itu pengulangan konfirmasi operator yang sama,
+        bukan keputusan baru kode. `enter_config=False` menjalankan urutan
+        dari prompt exec tanpa configure terminal (urutan SmartOLT reboot);
+        `command_read_timeouts` menaikkan batas baca perintah lambat tertentu.
 
         `absent_ok`: perintah penghapusan (`no ...`) yang kegagalan
         "target tidak ada"-nya berarti keadaan tujuan sudah tercapai
@@ -1303,8 +1543,15 @@ class ZteGponBaseDriver(OltDriver):
         def _skipped_note(sk: list[str]) -> str:
             if not sk:
                 return ""
+            # Message melewati redaksi yang sama dengan
+            # raw_command/raw_output _done (putaran 291 D15):
+            # perintah tolerated hari ini tidak ber-rahasia,
+            # tetapi invarian "tidak ada rahasia di hasil job"
+            # tidak boleh bergantung pada daftar tolerated
+            # yang kebetulan aman.
             return ("Note: optional command skipped because it is not "
-                    f"supported by this ONT: {'; '.join(sk)}")
+                    "supported by this ONT: "
+                    + "; ".join(redact_secrets(s) for s in sk))
 
         def _done(success: bool, message: str = "", transient: bool = False,
                   session_poisoned: bool = False) -> DriverResult:
@@ -1368,18 +1615,83 @@ class ZteGponBaseDriver(OltDriver):
         # palsu di tes tanpa metode ini jatuh ke send_command timing.
         _send_prompt = getattr(cli, "send_command_prompt", None)
 
+        def _unsupported_rejection(text: str) -> bool:
+            # Penolakan ME ONT sendiri, bukan sintaks kita:
+            # 63990 command processing error (FiberHome
+            # HG6045F3 menolak security-mgmt OMCI seluruhnya)
+            # dan 63845 "UNI does not exist" (port ethuni itu
+            # tidak dimiliki ONT ini, terbukti live ONU 5202
+            # TGR 2026-12-11). Satu definisi untuk cabang
+            # per-perintah dan cabang keluaran exit (putaran
+            # 307 D5): jawaban yang sama tidak boleh
+            # ditoleransi di satu jendela kedatangan dan
+            # menggagalkan permanen di jendela lain.
+            return ("63990" in text or "ONT return error" in text
+                    or "63845" in text or "UNI does not exist" in text)
+
+        # Keadaan submode urutan tanpa configure terminal
+        # (reboot): exit penutup daftar sudah keluar dari
+        # pon-onu-mng, exit tambahan di prompt exec bisa
+        # menurunkan sesi ke mode user. _leave_config hanya
+        # mengirim exit bila submode masih terbuka.
+        submode_open = False
+
         async def _leave_config() -> str:
-            try:
-                out = await (_send_prompt("exit") if _send_prompt
-                             else cli.send_command("exit"))
-            except Exception:
-                return ""
-            outputs.append(out)
-            return out
+            nonlocal submode_open
+            if not enter_config:
+                if not submode_open:
+                    return ""
+                submode_open = False
+                try:
+                    out = await (_send_prompt("exit") if _send_prompt
+                                 else cli.send_command("exit"))
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    return ""
+                outputs.append(out)
+                return out
+            # Keluar sampai prompt exec: satu exit hanya naik
+            # satu tingkat (interface -> config), dan sesi yang
+            # tertinggal di config membuat "configure terminal"
+            # berikutnya ditolak %Error 20200 pada C300
+            # (terbukti live TGR 2026-12-11: jalur entry-exists
+            # authorize meninggalkan sesi di config). Ulangi
+            # exit terbatas selama prompt masih (config.
+            # SEMUA keluaran exit dikumpulkan (putaran 307 D5):
+            # %Error telat perintah terakhir bisa mendarat di
+            # exit pertama sementara prompt masih (config,
+            # dan menyimpan exit terakhir saja menilai urutan
+            # sukses palsu sekaligus menghilangkan keluaran
+            # antara dari jejak audit raw_output.
+            collected: list[str] = []
+            for _ in range(4):
+                try:
+                    out = await (_send_prompt("exit") if _send_prompt
+                                 else cli.send_command("exit"))
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    break
+                collected.append(out)
+                # Prompt penutup yang dinilai, bukan substring
+                # "(config" di mana pun (putaran 473): teks itu
+                # pada keluaran telat berprompt exec membuat
+                # exit tambahan turun ke mode user/logout.
+                if not has_config_prompt(out):
+                    break
+            joined = "\n".join(collected)
+            outputs.append(joined)
+            return joined
 
         async def _send(cmd: str) -> str:
             try:
                 if _send_prompt:
+                    timeout = (command_read_timeouts or {}).get(cmd)
+                    if timeout is not None and "read_timeout" in \
+                            inspect.signature(_send_prompt).parameters:
+                        return await _send_prompt(
+                            cmd, read_timeout=timeout)
                     return await _send_prompt(cmd)
                 return await cli.send_command(cmd)
             except Exception as exc:
@@ -1393,39 +1705,70 @@ class ZteGponBaseDriver(OltDriver):
             # teraplikasi sebagian di perangkat. SessionRefusedError
             # TIDAK lewat sini: penolakan sesi adalah sinyal tunda
             # tanpa penalti bagi worker, bukan kegagalan urutan ini.
+            # Pesan tidak menjanjikan percobaan berikutnya
+            # (putaran 384): driver tidak tahu sisa attempt job,
+            # dan kelas sekali-percobaan (reboot/reset,
+            # max_attempts 1) memang tidak diulang. Hasil
+            # perintah ini tidak diketahui apa adanya.
             return _done(
                 False,
                 f"CLI transport failed while sending "
                 f"'{redact_secrets(cmd)}': {redact_secrets(str(exc))} — "
-                "commands already sent were partially applied on the "
-                "device; the next attempt repeats this "
-                "idempotent sequence",
+                "the result of this command is unknown and commands "
+                "already sent may have been partially applied on the "
+                "device; check the device state before retrying",
                 transient=True,
                 session_poisoned=bool(
                     getattr(exc, "session_poisoned", False)))
 
-        sent.append("configure terminal")
-        try:
-            first = await _send("configure terminal")
-        except SessionRefusedError:
-            raise
-        except DriverError as exc:
-            return _transport_done(exc, "configure terminal")
-        outputs.append(first)
-        if TRUNCATION_MARKER in first:
-            # Keluaran terpotong cap transport: %Error/prompt
-            # konfirmasi sesudah titik potong tidak terlihat, jadi
-            # hasil perintah tidak diketahui — bukan sukses
-            # (putaran 173 D2, pasangan penolakan marker jalur
-            # baca _read). Transient: urutan idempoten diulang.
-            return _done(
-                False,
-                "'configure terminal' output was truncated beyond the "
-                "size limit; command result is unknown — "
-                "the next attempt repeats this idempotent sequence",
-                transient=True)
-        if is_error_output(first, ZTE_ERROR_PATTERNS):
-            return _done(False, "OLT refused to enter configuration mode")
+        if enter_config:
+            sent.append("configure terminal")
+            try:
+                first = await _send("configure terminal")
+            except SessionRefusedError:
+                raise
+            except DriverError as exc:
+                return _transport_done(exc, "configure terminal")
+            outputs.append(first)
+            if output_truncated(first):
+                # Keluaran terpotong cap transport: %Error/prompt
+                # konfirmasi sesudah titik potong tidak terlihat, jadi
+                # hasil perintah tidak diketahui — bukan sukses
+                # (putaran 173 D2, pasangan penolakan marker jalur
+                # baca _read). Transient: urutan idempoten diulang.
+                return _done(
+                    False,
+                    "'configure terminal' output was truncated beyond the "
+                    "size limit; command result is unknown — "
+                    "check the device state before retrying",
+                    transient=True)
+            if has_confirmation_prompt(first.replace("configure terminal", "", 1)):
+                # Prompt konfirmasi pada keluaran configure terminal
+                # (putaran 293): tanpa cek ini perintah pertama daftar
+                # terkirim sebagai JAWABAN prompt itu, bukan sebagai
+                # perintah config, dan urutan berjalan di atas keadaan
+                # perangkat yang tidak diketahui. Batalkan seperti
+                # jalur per-perintah, jangan auto-"y".
+                try:
+                    outputs.append(await cli.send_command(
+                        confirmation_answer(first, affirmative=False)))
+                except asyncio.CancelledError:
+                    raise
+                except Exception:
+                    pass
+                return _done(
+                    False,
+                    "'configure terminal' is waiting for confirmation; "
+                    "cancelled, not reported as success")
+            if is_error_output(first, ZTE_ERROR_PATTERNS):
+                # Sesi sudah di mode config (prompt config
+                # menutup keluaran, putaran 473): "configure
+                # terminal" ditolak %Error 20200 pada C300,
+                # tetapi tujuan masuk config sudah tercapai —
+                # lanjutkan urutan, bukan gagal. Teks "(config"
+                # pada baris galat berprompt exec bukan bukti itu.
+                if not has_config_prompt(first):
+                    return _done(False, "OLT refused to enter configuration mode")
         prev_cmd = ""
         for cmd in commands:
             # Perintah dicatat terkirim SEBELUM dikirim: perintah yang
@@ -1439,7 +1782,7 @@ class ZteGponBaseDriver(OltDriver):
             except DriverError as exc:
                 return _transport_done(exc, cmd)
             outputs.append(out)
-            if TRUNCATION_MARKER in out:
+            if output_truncated(out):
                 # Sama seperti configure terminal di atas: hasil
                 # perintah ini tidak diketahui utuh, perintah
                 # sesudahnya tidak boleh dikirim di atasnya.
@@ -1448,8 +1791,8 @@ class ZteGponBaseDriver(OltDriver):
                     False,
                     f"Output of command '{redact_secrets(cmd)}' "
                     "output was truncated beyond the size limit; command "
-                    "result is unknown — the next attempt "
-                    "repeats this idempotent sequence",
+                    "result is unknown; check the device state "
+                    "before retrying",
                     transient=True)
             # Pembacaan timing bisa membuat %Error perintah sebelumnya
             # mendarat di keluaran `exit` berikutnya (terbukti live
@@ -1466,17 +1809,75 @@ class ZteGponBaseDriver(OltDriver):
             # dan tetap terdeteksi (putaran 86 D2).
             confirm_out = out.replace(cmd, "", 1) if cmd else out
             if has_confirmation_prompt(confirm_out):
-                # Batalkan, jangan auto-"y": konfirmasi destruktif tidak boleh
-                # dijawab oleh kode tanpa operator yang sedang menunggu.
-                try:
-                    outputs.append(await cli.send_command("n"))
-                except Exception:
-                    pass
-                await _leave_config()
-                return _done(
-                    False,
-                    f"Command '{redact_secrets(cmd)}' is waiting for confirmation; "
-                    "cancelled, not reported as success")
+                if cmd in preconfirmed:
+                    # Operator sudah mengonfirmasi aksi ini di
+                    # aplikasi sebelum job dibuat (reboot wajib
+                    # confirm=true): prompt perangkat adalah
+                    # pengulangan konfirmasi yang sama, dijawab
+                    # afirmatif sesuai bentuknya. Sukses hanya
+                    # bila jawaban itu kembali ke prompt tanpa
+                    # error dan tanpa prompt konfirmasi kedua.
+                    answer = confirmation_answer(
+                        confirm_out, affirmative=True)
+                    sent.append(answer)
+                    try:
+                        answer_out = await _send(answer)
+                    except SessionRefusedError:
+                        raise
+                    except DriverError as exc:
+                        return _transport_done(exc, cmd)
+                    outputs.append(answer_out)
+                    if output_truncated(answer_out):
+                        await _leave_config()
+                        return _done(
+                            False,
+                            f"Output of command '{redact_secrets(cmd)}' "
+                            "confirmation was truncated beyond the "
+                            "size limit; command result is unknown; "
+                            "check the device state before retrying",
+                            transient=True)
+                    if has_confirmation_prompt(answer_out):
+                        try:
+                            outputs.append(await cli.send_command(
+                                confirmation_answer(
+                                    answer_out, affirmative=False)))
+                        except asyncio.CancelledError:
+                            raise
+                        except Exception:
+                            pass
+                        await _leave_config()
+                        return _done(
+                            False,
+                            f"Command '{redact_secrets(cmd)}' is still "
+                            "waiting for confirmation after the "
+                            "operator-confirmed answer; cancelled, "
+                            "not reported as success")
+                    if is_error_output(answer_out, ZTE_ERROR_PATTERNS):
+                        await _leave_config()
+                        return _done(
+                            False,
+                            f"OLT rejected command "
+                            f"'{redact_secrets(cmd)}' after confirmation; "
+                            "commands after it were not sent")
+                    out = answer_out
+                else:
+                    # Batalkan, jangan auto-"y": konfirmasi destruktif tidak boleh
+                    # dijawab oleh kode tanpa operator yang sedang menunggu.
+                    # Jawaban batal mengikuti bentuk prompt (yes/no
+                    # dijawab "no", bukan "n").
+                    try:
+                        outputs.append(await cli.send_command(
+                            confirmation_answer(
+                                confirm_out, affirmative=False)))
+                    except asyncio.CancelledError:
+                        raise
+                    except Exception:
+                        pass
+                    await _leave_config()
+                    return _done(
+                        False,
+                        f"Command '{redact_secrets(cmd)}' is waiting for confirmation; "
+                        "cancelled, not reported as success")
             if is_error_output(out, ZTE_ERROR_PATTERNS):
                 if effective in absent_ok and is_absence_output(out):
                     # Target penghapusan sudah tidak ada (mis. percobaan
@@ -1490,13 +1891,27 @@ class ZteGponBaseDriver(OltDriver):
                     # catat, inti operasi tetap dinilai dari perintah lain.
                     skipped.append(effective)
                     continue
+                if effective in unsupported_ok\
+                        and _unsupported_rejection(out):
+                    # Penolakan ME ONT sendiri (lihat
+                    # _unsupported_rejection): perintahnya
+                    # dilewati, inti operasi tetap dinilai
+                    # dari perintah lain. Penolakan sintaks
+                    # (%Error/%Code lain) tetap menggagalkan
+                    # urutan seperti biasa.
+                    skipped.append(effective)
+                    continue
                 await _leave_config()
                 return _done(
                     False,
                     f"OLT rejected command '{redact_secrets(effective)}'; commands "
                     "after it were not sent")
+            if cmd.startswith(("pon-onu-mng ", "interface ")):
+                submode_open = True
+            elif cmd == "exit":
+                submode_open = False
         exit_out = await _leave_config()
-        if TRUNCATION_MARKER in exit_out:
+        if output_truncated(exit_out):
             # %Error telat perintah terakhir bisa bersembunyi
             # sesudah titik potong keluaran exit: hasil urutan
             # tidak diketahui, write sesudahnya tidak boleh
@@ -1504,8 +1919,8 @@ class ZteGponBaseDriver(OltDriver):
             return _done(
                 False,
                 "exit output was truncated beyond the size limit; "
-                "command result is unknown — the next attempt "
-                "repeats this idempotent sequence",
+                "command result is unknown; check the device "
+                "state before retrying",
                 transient=True)
         # Keluaran `exit` wajib diperiksa seperti perintah lain: pembacaan
         # timing bisa membuat %Error perintah terakhir mendarat terlambat
@@ -1517,7 +1932,9 @@ class ZteGponBaseDriver(OltDriver):
             last_cmd = next(
                 (c for c in reversed(commands) if c != "exit"),
                 commands[-1] if commands else "configure terminal")
-            if last_cmd in tolerated_ok:
+            if last_cmd in tolerated_ok or (
+                    last_cmd in unsupported_ok
+                    and _unsupported_rejection(exit_out)):
                 skipped.append(last_cmd)
             elif not (last_cmd in absent_ok and is_absence_output(exit_out)):
                 return _done(
@@ -1531,7 +1948,10 @@ class ZteGponBaseDriver(OltDriver):
             # "cancelled" tidak akurat dan perangkat tertinggal di
             # prompt konfirmasi sampai sesi ditutup disconnect.
             try:
-                outputs.append(await cli.send_command("n"))
+                outputs.append(await cli.send_command(
+                    confirmation_answer(exit_out, affirmative=False)))
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 pass
             return _done(
@@ -1613,6 +2033,15 @@ class ZteGponBaseDriver(OltDriver):
                 last_error = exc
                 continue
             if is_error_output(output, ZTE_ERROR_PATTERNS):
+                # Penolakan perintah adalah galat CLI terakhir
+                # (putaran 320 D2): tanpa catatan ini ketiga
+                # perintah yang semuanya %Error mengembalikan
+                # ("", None, None) seolah konfigurasi terbaca
+                # kosong, dan ensure membuat community baru di
+                # atas bukti yang tidak utuh. Perintah layak
+                # berikutnya tetap menang seperti sebelumnya.
+                last_error = DriverError(
+                    f"{command} rejected by device")
                 continue
             if command == "show running-config"\
                     and not _running_config_complete(output):
@@ -1697,13 +2126,16 @@ class ZteGponBaseDriver(OltDriver):
                 transport.bulkwalk(OID_SYS_DESCR),
                 transport.bulkwalk(OID_BOARD_NAME),
             )
+        except asyncio.CancelledError:
+            raise
         except Exception:
             return False
         return bool(descr_rows) and bool(board_rows)
 
     async def ensure_snmp_communities(
             self, snmp_port: int = 161,
-            snmp_version: str = "2c") -> tuple[str | None, str | None, bool, bool, bool | None]:
+            snmp_version: str = "2c",
+            allow_create: bool = True) -> tuple[str | None, str | None, bool, bool, bool | None]:
         """Community SNMP device: baca yang ada, buat bila belum ada.
 
         Mengembalikan (baca, tulis, dibuat, terverifikasi,
@@ -1736,6 +2168,10 @@ class ZteGponBaseDriver(OltDriver):
                 await self._read_snmp_config(cli))
             if read_community:
                 created = False
+            elif not allow_create:
+                # Beku tulis (putaran 300): jangan kirim perintah
+                # konfigurasi; pemanggil menjawab jujur.
+                return None, None, False, False, None
             else:
                 created = True
                 view = parse_snmp_view(config)
@@ -1895,6 +2331,8 @@ class ZteGponBaseDriver(OltDriver):
         try:
             async with self._open_cli() as cli:
                 raw_output = await self._read(cli, command)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             # Pesan galat domain (DriverError/AppError) memang untuk
             # operator; galat tak terduga hanya menyebut nama tipenya
@@ -1913,12 +2351,24 @@ class ZteGponBaseDriver(OltDriver):
                 # (putaran 263 D7; sisi SNMP fungsi ini sudah
                 # menuntut baris non-kosong).
                 cli_message = "CLI returned no output"
+            elif _parse_software_version(raw_output) is None:
+                # Keluaran non-kosong bukan bukti ZTE yang
+                # menjawab (putaran 291 D12): banner/echo
+                # perangkat lain sebelumnya lolos sebagai CLI
+                # sehat. Sisi SNMP fungsi ini menuntut walk
+                # papan ZTE; sisi CLI menuntut baris versi
+                # yang ter-parse, standar yang sama dengan
+                # gerbang cli_read fetch_health.
+                cli_message = ("CLI output did not contain a "
+                               "recognizable software version")
             else:
                 cli_ok, cli_message = True, "CLI responded"
 
         snmp_ok, snmp_message = False, ""
         try:
             rows = await self._snmp.bulkwalk(OID_SYS_UPTIME)
+        except asyncio.CancelledError:
+            raise
         except Exception as exc:
             detail = str(exc) if isinstance(exc, DriverError)\
                 else type(exc).__name__
@@ -1935,6 +2385,8 @@ class ZteGponBaseDriver(OltDriver):
                 # dengan verifikasi community probe.
                 try:
                     board_rows = await self._snmp.bulkwalk(OID_BOARD_NAME)
+                except asyncio.CancelledError:
+                    raise
                 except Exception as exc:
                     detail = str(exc) if isinstance(exc, DriverError)\
                         else type(exc).__name__
@@ -2010,12 +2462,22 @@ class ZteGponBaseDriver(OltDriver):
         # show card gagal/kosong: kartu kerangka dari show processor
         # saja tidak boleh menimpa data kartu baik di DB. Beban
         # CPU/RAM kartu kontrol tetap diambil dari processor.
-        cards = _merge_card_load(
-            parsed_cards,
-            _parse_processor(processor_out, max_slot=self.MAX_SLOT))\
-            if parsed_cards else []
+        load = _parse_processor(processor_out, max_slot=self.MAX_SLOT)
+        cards = _merge_card_load(parsed_cards, load) if parsed_cards else []
         software_version = _parse_software_version(version_out)
-        cli_read = cli_ok and bool(cards) and software_version is not None
+        # show processor yang menjawab tanpa penanda error tetapi
+        # tidak ter-parse menghasilkan satu pun beban (header saja,
+        # baris --%, slot berkonflik, persen di luar 0..100) sama
+        # tidak terbacanya dengan perintah yang gagal: tanpa gerbang
+        # ini cli_read maju dan cap health_cli_at segar padahal
+        # CPU/RAM yang tampil basi dan beban per kartu dikosongkan
+        # sinkron (putaran 407). Processor parsial tidak dinilai:
+        # belum ada transkrip yang membuktikan setiap kartu wajib
+        # muncul di show processor.
+        processor_read = any(
+            cpu is not None and ram is not None for cpu, ram in load.values())
+        cli_read = (cli_ok and bool(cards) and software_version is not None
+                    and processor_read)
         # CPU kartu kontrol: SENGAJA tidak diubah ke "kartu kontrol" berdasarkan tebakan
         # nama tipe (SCXN/dll) — tidak ada transkrip `show card` terverifikasi yang
         # membedakan kartu kontrol dari kartu layanan di repo ini, jadi menebak tipe
@@ -2023,7 +2485,6 @@ class ZteGponBaseDriver(OltDriver):
         # sampai ada transkrip yang membuktikan penandanya.
         main = next((c for c in cards if c.cpu_pct is not None), None)
         if main is None:
-            load = _parse_processor(processor_out, max_slot=self.MAX_SLOT)
             main_cpu, main_ram = next(
                 ((cpu, ram) for _slot, (cpu, ram) in sorted(load.items())
                  if cpu is not None), (None, None))
@@ -2055,13 +2516,30 @@ class ZteGponBaseDriver(OltDriver):
         )
 
     async def _list_uplink_ports(self) -> list[str]:
-        """Nama port uplink dari ifDescr (SNMP), bukan parsing CLI: tabel yang sama sudah
-        dipakai list_pon_ports, dan nama interface uplink ZTE berawalan gei/xgei.
+        """Nama port uplink dari SNMP, bukan parsing CLI.
+
+        ifName adalah sumber utama seperti jalur PON (putaran
+        291 D10): di produksi ifDescr port berisi deskripsi
+        operator ("Uplink utama"), bukan nama interface, jadi
+        daftar ifDescr-saja membuang port berdeskripsi dan
+        sinkron health menimpakan daftar parsial itu ke
+        olt.uplink_ports. ifDescr hanya cadangan bila ifName
+        kosong dan model ini menyatakan ifDescr-nya andal
+        (C300 IFDESCR_RELIABLE=False: daftar kosong jujur
+        mempertahankan daftar inventaris, bukan menimpanya).
         """
+        names = await self._uplink_names_from(OID_IF_NAME)
+        if not names and self.IFDESCR_RELIABLE:
+            names = await self._uplink_names_from(OID_IF_DESCR)
+        return sorted(names)
+
+    async def _uplink_names_from(self, oid: str) -> set[str]:
         try:
-            rows = await self._snmp.bulkwalk(OID_IF_DESCR)
+            rows = await self._snmp.bulkwalk(oid)
+        except asyncio.CancelledError:
+            raise
         except Exception:
-            return []
+            return set()
         # Normalisasi "-" -> "_" supaya daftar uplink yang tersimpan selalu cocok
         # dengan bentuk yang dikirim UI / dipakai perintah (validasi set_port_config
         # membandingkan bentuk ternormalisasi).
@@ -2072,7 +2550,7 @@ class ZteGponBaseDriver(OltDriver):
                     _snmp_text(v), max_slot=self.MAX_SLOT))
             except CommandValidationError:
                 continue
-        return sorted(names)
+        return names
 
     @staticmethod
     def _scalar_row_value(rows, oid: str):
@@ -2097,6 +2575,8 @@ class ZteGponBaseDriver(OltDriver):
         """
         try:
             rows = await self._snmp.bulkwalk(oid)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             return None
         # Teks melebihi lebar kolom sys_name/sys_location (255)
@@ -2112,6 +2592,8 @@ class ZteGponBaseDriver(OltDriver):
                                 scalar: bool = False) -> float | None:
         try:
             rows = await self._snmp.bulkwalk(oid)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             return None  # kesehatan bersifat best-effort: OID tak ada != job gagal
         # scalar=True (sysUpTime): hanya instance .0 yang sah.
@@ -2119,14 +2601,23 @@ class ZteGponBaseDriver(OltDriver):
         # baris pertama tetap dipakai seperti sebelumnya.
         raw = self._scalar_row_value(rows, oid) if scalar else (
             rows[0][1] if rows else None)
-        try:
-            value = float(str(raw)) if raw is not None else None
-        except ValueError:
+        # Desimal ASCII polos saja (putaran 307 D2): float()
+        # polos menerima notasi ilmiah ("1e2" menjadi 100.0),
+        # digit Unicode, dan garis bawah ("1_0" menjadi 10.0)
+        # dari agen rusak sebagai pengukuran karangan —
+        # disiplin yang sama dengan _snmp_temperature_c
+        # (236 D5) dan _as_float (305 D5). bool bukan bacaan
+        # agen (str(True) memang gagal regex, dinyatakan
+        # eksplisit seperti _snmp_int).
+        if raw is None or isinstance(raw, bool) or not re.fullmatch(
+                r"[-+]?[0-9]+(?:\.[0-9]+)?", str(raw).strip()):
             return None
-        # float("nan")/float("inf") lolos dari float(): NaN yang tersimpan
-        # ke kolom Numeric tampil sebagai angka rusak dan int(nan) pada
-        # uptime meledak. Non-finite = tidak terbaca.
-        return value if value is not None and math.isfinite(value) else None
+        value = float(str(raw).strip())
+        # Token digit raksasa menjadi inf lewat float(): NaN
+        # yang tersimpan ke kolom Numeric tampil sebagai angka
+        # rusak dan int(nan) pada uptime meledak. Non-finite
+        # = tidak terbaca.
+        return value if math.isfinite(value) else None
 
     async def _snmp_temperature_c(self) -> float | None:
         # Kolom suhu berindeks papan/sensor: baris pertama walk
@@ -2136,6 +2627,8 @@ class ZteGponBaseDriver(OltDriver):
         # 179 D11). Baris-baris sepakat satu nilai tetap sah.
         try:
             rows = await self._snmp.bulkwalk(OID_OLT_TEMPERATURE)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             return None
         values = set()
@@ -2149,21 +2642,49 @@ class ZteGponBaseDriver(OltDriver):
             # 0.00/Rx 0.00: sensor OLT yang bekerja tidak
             # pernah tepat 0 C, dan menerimanya menimpa
             # bacaan sah tersimpan.
-            if isinstance(raw, bool) or raw is None or not re.fullmatch(
-                    r"[-+]?\d+(?:\.\d+)?", str(raw).strip()):
-                continue
-            value = float(str(raw).strip())
+            if raw is None or (isinstance(raw, str)
+                               and not raw.strip()):
+                continue  # baris tanpa klaim nilai
+            # Disiplin tipe varbind (putaran 317 D4): nilai
+            # numerik sah adalah int/float ASN.1 (Integer32,
+            # Gauge32, dan kin) atau string numerik kanonis;
+            # regex atas str(raw) lama menerima OctetString
+            # berteks digit sebagai suhu, varbind bertipe
+            # salah dari agen rusak yang disimpan sebagai
+            # pengukuran. Desimal tetap sah (pin putaran
+            # 113/236: agen mengembalikan suhu pecahan).
+            if isinstance(raw, bool):
+                return None
+            parsed_int = _snmp_int(raw)
+            if parsed_int is not None:
+                value = float(parsed_int)
+            elif isinstance(raw, float) and math.isfinite(raw):
+                value = raw
+            elif isinstance(raw, str) and re.fullmatch(
+                    r"[-+]?[0-9]+(?:\.[0-9]+)?", raw.strip()):
+                value = float(raw.strip())
+            else:
+                # Baris hadir tetapi rusak adalah klaim
+                # mustahil, bukan ketiadaan klaim: himpunan
+                # sensor tidak terbukti sepakat, jadi suhu
+                # tidak terbaca (putaran 301 D6). Melewatinya
+                # diam-diam mengklaim nilai sensor lain
+                # sebagai suhu OLT.
+                return None
             if value == 0:
                 continue
             bounded = _bounded_float(value, MIN_TEMPERATURE_C,
                                      MAX_TEMPERATURE_C)
-            if bounded is not None:
-                values.add(bounded)
+            if bounded is None:
+                return None
+            values.add(bounded)
         return values.pop() if len(values) == 1 else None
 
     async def _snmp_uptime_seconds(self) -> int | None:
         try:
             rows = await self._snmp.bulkwalk(OID_SYS_UPTIME)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             return None
         # TimeTicks adalah bilangan bulat: string pecahan atau
@@ -2191,11 +2712,28 @@ class ZteGponBaseDriver(OltDriver):
         adalah keadaan tujuan yang tercapai, bukan kegagalan.
         """
         za.validate_vlan(vlan_id)
-        ports = {validate_uplink_name(name, max_slot=self.MAX_SLOT): mode
-                 for name, mode in ports.items()}
-        removed_ports = tuple(
+        canonical_ports: dict[str, str] = {}
+        for name, mode in ports.items():
+            canonical = validate_uplink_name(
+                name, max_slot=self.MAX_SLOT)
+            if canonical in canonical_ports \
+                    and canonical_ports[canonical] != mode:
+                # Dua ejaan port yang sama (gei-1/5/1 vs
+                # gei_1/5/1, beda huruf besar) runtuh ke satu
+                # nama kanonis: dict comprehension lama memilih
+                # mode terakhir diam-diam dan mode lain hilang
+                # tanpa tanda (putaran 305 D2). Mode sama boleh
+                # dedupe; mode bertentangan gagal sebelum sesi
+                # CLI dibuka.
+                raise CommandValidationError(
+                    f"Port {canonical} has conflicting VLAN modes: "
+                    f"{short_repr(canonical_ports[canonical])} and "
+                    f"{short_repr(mode)}")
+            canonical_ports[canonical] = mode
+        ports = canonical_ports
+        removed_ports = tuple(dict.fromkeys(
             validate_uplink_name(name, max_slot=self.MAX_SLOT)
-            for name in removed_ports)
+            for name in removed_ports))
         for port_name in removed_ports:
             if port_name in ports:
                 raise CommandValidationError(
@@ -2370,8 +2908,11 @@ class ZteGponBaseDriver(OltDriver):
                 _uplink_cache_key(self._host, self._cli_port), None)
         names, groups, discovered = await self._discover_uplinks()
         if names or groups:
-            _UPLINK_NAMES_CACHE[_uplink_cache_key(self._host, self._cli_port)] = (
-                time.monotonic(), list(names), list(groups))
+            _store_uplink_cache(
+                _UPLINK_NAMES_CACHE,
+                _uplink_cache_key(self._host, self._cli_port),
+                (time.monotonic(), list(names), list(groups)),
+                _UPLINK_NAMES_TTL_S)
         return await self._read_uplinks(names, groups, discovered, force=force)
 
     async def _port_status(self, cli, name: str) -> str:
@@ -2396,10 +2937,20 @@ class ZteGponBaseDriver(OltDriver):
         if show is not None:
             try:
                 return await show(command)
+            except asyncio.CancelledError:
+                # Pembatalan batas keras/shutdown bukan kegagalan
+                # prompt: menelannya membuka sesi CLI baru dan
+                # mengirim perintah lagi sesudah job dibatalkan
+                # (putaran 309 D1; disiplin yang sama dengan
+                # cabang inventaris yang sudah meneruskan
+                # CancelledError).
+                raise
             except Exception:
                 pass
         try:
             return await cli.send_command(command)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             async with self._open_cli() as fresh:
                 return await fresh.send_command(command)
@@ -2419,6 +2970,22 @@ class ZteGponBaseDriver(OltDriver):
         # mengembalikan daftar kosong yang sukses palsu (D-P5).
         _raise_on_cli_error("show card", card_out)
         cards = _parse_cards(card_out, max_slot=self.MAX_SLOT)
+        if _card_rows_unresolved(
+                card_out, {c.slot for c in cards},
+                max_slot=self.MAX_SLOT):
+            # Baris berbentuk kartu yang tidak ter-resolve
+            # parser (port mustahil, token bergeser, slot
+            # berkonflik) membuat daftar kartu parsial
+            # (putaran 320 D3, cermin fetch_health 209 D2):
+            # kartu uplink yang hilang dari daftar tidak
+            # pernah diprobe, lalu sinkron VLAN destruktif
+            # mengosongkan keanggotaannya dari himpunan
+            # parsial itu. Gagal jujur seperti probe
+            # unreadable di bawah.
+            raise DriverError(
+                "Uplink discovery could not resolve every card "
+                "row of show card; discovery aborted so VLAN "
+                "membership is not cleared from a partial reading")
         candidates: list[tuple[int, int]] = []
         for card in cards:
             if not card.port_count:
@@ -2533,13 +3100,42 @@ class ZteGponBaseDriver(OltDriver):
         groups: list[int] = []
 
         async def probe_groups(cli) -> None:
+            # Grup tidak terbaca bukan grup absen (putaran 291
+            # D9, pasangan probe_port/probe_extra): bentuk lama
+            # menelan semua exception dan menyamakan parse None
+            # (absen sah, baris konflik, keluaran rusak) menjadi
+            # absen, lalu penemuan parsial itu di-cache 10 menit
+            # sehingga grup hilang dari tab Uplink dan sinkron
+            # VLAN tertunda tiap siklus yang kebetulan timeout.
+            # Penolakan sesi diteruskan apa adanya supaya
+            # penundaan tanpa penalti worker tetap bekerja.
             for gid in range(1, _SMARTGROUP_PROBE_MAX + 1):
                 try:
                     out = await self._read(cli, f"show interface smartgroup{gid}")
-                except Exception:
-                    continue
+                except SessionRefusedError:
+                    raise
+                except DriverError as exc:
+                    raise DriverError(
+                        f"Uplink discovery could not read "
+                        f"smartgroup{gid}; discovery aborted so "
+                        f"group membership is not cleared from a "
+                        f"partial reading: {exc}") from exc
                 if _parse_smartgroup_state(out, gid) is not None:
                     groups.append(gid)
+                elif not (is_error_output(out, ZTE_ERROR_PATTERNS)
+                          and (is_absence_output(out)
+                               or "invalid input" in out.lower()
+                               # Penanda absen smartgroup GBB
+                               # "%Code 1001: Error, no such an
+                               # interface exist." tidak memuat
+                               # satu pun ABSENCE_MARKERS umum.
+                               or "no such an interface"
+                               in out.lower())):
+                    raise DriverError(
+                        f"Uplink discovery could not read "
+                        f"smartgroup{gid}; discovery aborted so "
+                        f"group membership is not cleared from a "
+                        f"partial reading")
 
         tasks: list = []
         for slot, ports in sorted(by_card.items()):
@@ -2595,6 +3191,8 @@ class ZteGponBaseDriver(OltDriver):
                            f"{prefix}_{rack}/{slot}/{first}-{last}")
                 try:
                     out = await self._read(cli, command)
+                except asyncio.CancelledError:
+                    raise
                 except Exception:
                     out = ""
                 for row in _parse_port_status(out, max_slot=self.MAX_SLOT):
@@ -2633,6 +3231,8 @@ class ZteGponBaseDriver(OltDriver):
             if hit is not None and time.monotonic() - hit[0] <= _UPLINK_STANZA_TTL_S:
                 stanzas = {k: dict(v) for k, v in hit[1].items()}
                 stanza_fresh = True
+            elif hit is not None:
+                _UPLINK_STANZA_CACHE.pop(cache_key, None)
         group_states: dict[int, tuple[str, str]] = {}
 
         async def read_statuses(cli) -> None:
@@ -2644,6 +3244,8 @@ class ZteGponBaseDriver(OltDriver):
             try:
                 text = await self._read(
                     cli, f"show running-config interface {name}")
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 return
             parsed = parse_uplink_config(
@@ -2655,6 +3257,8 @@ class ZteGponBaseDriver(OltDriver):
             name = f"smartgroup{gid}"
             try:
                 out = await self._read(cli, f"show interface {name}")
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 return
             state = _parse_smartgroup_state(out, gid)
@@ -2666,6 +3270,8 @@ class ZteGponBaseDriver(OltDriver):
             try:
                 text = await self._read(
                     cli, f"show running-config interface {name}")
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 return
             parsed = parse_uplink_config(
@@ -2708,8 +3314,11 @@ class ZteGponBaseDriver(OltDriver):
         speeds, _ = await gather_cancel_on_error(
             read_speeds(), self._run_cli_tasks(tasks))
         if not stanza_fresh and stanzas:
-            _UPLINK_STANZA_CACHE[cache_key] = (
-                time.monotonic(), {k: dict(v) for k, v in stanzas.items()})
+            _store_uplink_cache(
+                _UPLINK_STANZA_CACHE, cache_key,
+                (time.monotonic(),
+                 {k: dict(v) for k, v in stanzas.items()}),
+                _UPLINK_STANZA_TTL_S)
 
         out: list[InterfaceStatus] = []
         # Nama yang diminta (hasil penemuan/cache) tetapi
@@ -2767,11 +3376,19 @@ class ZteGponBaseDriver(OltDriver):
             group_row.stanza_read = (
                 f"smartgroup{gid}" in stanzas
                 and not stanza.get("vlan_unknown"))
-            active = [r.actual_speed_mbps for r in out
-                      if r.lacp_group == gid and r.link == "up"
-                      and r.actual_speed_mbps is not None]
-            if link == "up" and active:
-                group_row.actual_speed_mbps = sum(active)
+            # Kecepatan grup hanya terbukti bila SEMUA member
+            # up kecepatannya terbaca (putaran 287 D3):
+            # menjumlah subset yang terbaca menyajikan
+            # kapasitas sebagian sebagai kapasitas agregat
+            # utuh. Member up berkecepatan tidak diketahui
+            # membuat kecepatan grup tidak diketahui (None),
+            # pola jujur yang sama dengan field uplink lain.
+            up_members = [r for r in out
+                          if r.lacp_group == gid and r.link == "up"]
+            if link == "up" and up_members and all(
+                    r.actual_speed_mbps is not None for r in up_members):
+                group_row.actual_speed_mbps = sum(
+                    r.actual_speed_mbps for r in up_members)
             out.append(group_row)
         return out
 
@@ -2916,7 +3533,30 @@ class ZteGponBaseDriver(OltDriver):
                                 "to be read for serial verification")
                 serial, _onu_type = _parse_onu_baseinfo(baseinfo_out, max_slot=self.MAX_SLOT).get(
                     (req.slot, req.port, req.onu_id), (None, None))
-                if not serial or serial.upper() != req.serial_number.upper():
+                if not serial:
+                    # Serial posisi tidak ter-resolve (baris rusak,
+                    # dua serial berkonflik, atau posisi absen dari
+                    # keluaran): parser menandainya None = tidak
+                    # diketahui, bukan bukti serial lain. Kegagalan
+                    # baca sesaat seperti cabang %Error di atas —
+                    # transient supaya retry memverifikasi ulang,
+                    # bukan konflik permanen karangan (289 D2).
+                    # Penerapan tetap tidak dikirim: keamanan
+                    # terhadap ONU salah tidak berubah.
+                    return DriverResult(
+                        success=False, transient=True,
+                        raw_command=created.raw_command,
+                        raw_output=redact_secrets("\n".join(outputs)),
+                        message="ONU entry already exists but its serial "
+                                "could not be verified from baseinfo")
+                # Perbandingan ternormalisasi kedua sisi
+                # (putaran 291 D14): builder create men-strip
+                # serial sebelum validasi, jadi baris warisan
+                # ber-spasi tepi yang create-nya sukses tidak
+                # boleh gagal permanen "serial lain" di
+                # verifikasi ini pada tiap retry.
+                if normalize_serial(serial) != normalize_serial(
+                        req.serial_number):
                     return DriverResult(
                         success=False, raw_command=created.raw_command,
                         raw_output=redact_secrets("\n".join(outputs)),
@@ -2929,16 +3569,21 @@ class ZteGponBaseDriver(OltDriver):
             running = await self._read_onu_state(
                 cli, f"gpon-onu_1/{req.slot}/{req.port}:{req.onu_id}")
             outputs.append(running)
-            iface_state, _mng_state = parse_onu_running_state(
+            iface_state, mng_state = parse_onu_running_state(
                 running, expected=(req.slot, req.port, req.onu_id))
             if iface_state is None:
                 apply_cmds = build_authorize_apply_commands(req)
             else:
                 apply_cmds = build_authorize_apply_upsert(req, iface_state)
-            if not apply_cmds and not created.success:
+            if not apply_cmds and not created.success \
+                    and not (req.mgmt_mode == "inactive"
+                             or (req.mgmt_vlan and req.mgmt_profile)):
                 # Entry lama dan perangkat sudah persis seperti
                 # diminta. Tetap write: kecocokan ini bisa lahir dari
-                # percobaan sebelumnya yang write-nya gagal.
+                # percobaan sebelumnya yang write-nya gagal. Bila
+                # templat penuh diminta, kecocokan interface saja
+                # tidak membuktikan blok pon-onu-mng lengkap:
+                # lanjut ke pengiriman templat di bawah.
                 return await self._persist_running(
                     cli, "\n".join(outputs),
                     "Configuration already matches on the device; "
@@ -2953,6 +3598,57 @@ class ZteGponBaseDriver(OltDriver):
                 absent_ok=frozenset({"no service-port 1"}))
             outputs.append(applied.raw_output)
             sent.append(applied.raw_command)
+            if applied.success and req.vlan_id and (
+                    req.mgmt_mode == "inactive"
+                    or (req.mgmt_vlan and req.mgmt_profile)):
+                # Templat penuh (2026-12-11): authorize dan
+                # replace berakhir dengan konfigurasi manajemen
+                # + TR-069 lengkap seperti templat SmartOLT,
+                # bukan hanya tcont 1/service-port 1. Kegagalan
+                # templat adalah kegagalan authorize yang jujur
+                # (retry idempoten lewat bongkar-dulu builder),
+                # bukan sukses separuh yang menyembunyikan ONU
+                # tanpa jalur manajemen. security-mgmt LAN dan
+                # dhcp-ip ethuni di luar port fisik ONT hanya
+                # dilewati pada penolakan ME 63990.
+                template_cmds = za.build_onu_full_template(
+                    req.slot, req.port, req.onu_id,
+                    wan_vlan=req.vlan_id,
+                    mgmt_vlan=req.mgmt_vlan or req.vlan_id,
+                    mgmt_profile=req.mgmt_profile or "default",
+                    mgmt_mode=req.mgmt_mode,
+                    mgmt_ip=req.mgmt_ip,
+                    mgmt_subnet_mask=req.mgmt_subnet_mask,
+                    mgmt_gateway=req.mgmt_gateway,
+                    wan_remote=req.wan_remote,
+                    tr069_url=req.tr069_acs_url,
+                    tr069_username=req.tr069_username,
+                    tr069_password=req.tr069_password,
+                    tr069_priority=req.tr069_priority,
+                    eth_port_count=req.eth_port_count,
+                    # Keadaan terbaca yang sama dengan upsert
+                    # blok penerapan (blok itu tidak menyentuh
+                    # service-port 2/pon-onu-mng, jadi bacaan
+                    # ini masih berlaku): templat tidak
+                    # membongkar target yang terbukti belum
+                    # ada (putaran 378, job 232883 TGR C300).
+                    iface_state=iface_state, mng_state=mng_state)
+                templated = await self._send_config(
+                    cli, template_cmds, persist=True,
+                    absent_ok=frozenset(
+                        c for c in template_cmds
+                        if c.startswith("no ")),
+                    unsupported_ok=frozenset(
+                        c for c in template_cmds
+                        if c.startswith(("security-mgmt 998",
+                                         "security-mgmt 999",
+                                         "security-mgmt 1 ",
+                                         "security-mgmt 2 ",
+                                         "dhcp-ip ethuni"))))
+                outputs.append(templated.raw_output)
+                sent.append(templated.raw_command)
+                if not templated.success:
+                    applied = templated
             raw_command = " ; ".join(part for part in sent if part)
             if not applied.success:
                 result = DriverResult(
@@ -2964,8 +3660,13 @@ class ZteGponBaseDriver(OltDriver):
                     disconnect_incomplete=applied.disconnect_incomplete)
                 self._track_poisoned(cli, result)
                 return result
-            return DriverResult(success=True, raw_command=raw_command,
-                                raw_output=redact_secrets("\n".join(outputs)))
+            result = DriverResult(success=True, raw_command=raw_command,
+                                  raw_output=redact_secrets("\n".join(outputs)))
+            return await self._verify_onu_text_fields(
+                cli, self._onu_iface(req.slot, req.port, req.onu_id),
+                (req.slot, req.port, req.onu_id),
+                {"name": req.name, "description": req.description},
+                result)
 
     async def modify(self, req: ModifyRequest) -> DriverResult:
         # PRD 4.2: ZTE needs delete-then-recreate for active VLAN changes; plain attribute
@@ -3024,9 +3725,15 @@ class ZteGponBaseDriver(OltDriver):
                         "Configuration already matches on the device; "
                         "no commands sent")
                 commands = [f"interface {onu_iface}", *commands, "exit"]
-            return await self._send_config(cli, commands, persist=True)
+            result = await self._send_config(cli, commands, persist=True)
+            if not result.success:
+                return result
+            return await self._verify_onu_text_fields(
+                cli, onu_iface, (req.slot, req.port, req.onu_id),
+                {"name": req.name}, result)
 
-    async def delete(self, slot: int, port: int, onu_id: int) -> DriverResult:
+    async def delete(self, slot: int, port: int, onu_id: int,
+                     expected_serial: str | None = None) -> DriverResult:
         # Sintaks `no onu <id>` dari seksi produksi NEXFIBER-CLI-REFERENCE
         # "Ubah — Reboot dan hapus ONU"; jalur ini berjalan sebagai job
         # produksi (hapus operator + auto-hapus ONU hantu berpenjaga).
@@ -3034,6 +3741,31 @@ class ZteGponBaseDriver(OltDriver):
         iface = self._olt_iface(slot, port)
         commands = [f"interface {iface}", f"no onu {onu_id}", "exit"]
         async with self._open_cli() as cli:
+            if expected_serial is not None:
+                # Verifikasi serial posisi dalam sesi yang sama
+                # (2026-12-11): gerbang serial terpisah membuka
+                # sesi CLI kedua dan membaca baseinfo PON penuh,
+                # membuat hapus memakan sekitar 47 detik.
+                # Putusan mismatch/unverified gagal sebelum
+                # perintah tulis apa pun, sama seperti gerbang
+                # _require_position_serial di service.
+                output = await self._read(
+                    cli, f"show gpon onu baseinfo {iface}",
+                    read_timeout=120)
+                verdict = self._serial_verdict_from_baseinfo(
+                    output, slot, port, onu_id, expected_serial)
+                if verdict == "mismatch":
+                    from app.core.exceptions import DriverError
+                    raise DriverError(
+                        "The ONU serial at this position differs from "
+                        "the stored data; run an inventory sync to "
+                        "update the position")
+                if verdict not in ("ok", "absent"):
+                    from app.core.exceptions import DriverError
+                    raise DriverError(
+                        "The ONU serial at this position could not be "
+                        "read from the device; write commands are "
+                        "held until the position is verified")
             # absent_ok: layer service memang menganggap "sudah tidak
             # ada" sebagai sukses, tetapi tanpa toleransi di sini
             # _send_config berhenti pada error itu SEBELUM langkah
@@ -3115,22 +3847,32 @@ class ZteGponBaseDriver(OltDriver):
     async def reboot(self, slot: int, port: int, onu_id: int) -> DriverResult:
         """Reboot ONU lewat pon-onu-mng (job produksi reboot_onu).
 
-        Kode lama mengirim satu baris `pon-onu-mng <iface> reset` — bentuk itu
-        TIDAK ADA di NEXFIBER-CLI-REFERENCE (tidak ada subperintah `reset` yang
-        tercatat untuk `pon-onu-mng`), jadi diganti ke urutan referensi
-        "Ubah — Reboot dan hapus ONU":
-        `pon-onu-mng <iface>` / `reboot` / `exit`. Satu penyimpangan sadar dari
-        referensi: referensi menulis urutan itu TANPA `configure terminal`,
-        sedangkan transport repo ini selalu masuk `configure terminal` dulu untuk
-        semua perintah `pon-onu-mng` — dan jalur itu yang terbukti live untuk
-        eth/wifi/voip (ONU uji 2026-10-25), jadi reboot dikirim lewat
-        `_send_config` yang sama. Bukan tulis konfigurasi: tanpa `write`
-        (persist=False). Rack dari `za.onu_iface` (lihat RACK di sana).
+        `configure terminal` lalu `pon-onu-mng <iface>` / `reboot` /
+        `exit`, jawaban reboot ditunggu sampai 120 detik.
+        `pon-onu-mng` hanya sah di mode config pada keluarga ini:
+        semua jalur terbukti (authorize, aksi ONU) masuk mode itu
+        dulu, dan percobaan tanpa configure terminal ditolak live
+        di TGR C300 2026-12-13 (job 238185, item 6 terbuka lagi).
+        Urutan SmartOLT tanpa configure terminal bukan bukti:
+        reboot_onu SmartOLT mengembalikan sukses tanpa memeriksa
+        log sama sekali. Kegagalan awal job 233642 (timeout 30
+        detik membaca keluaran reboot) ditangani preconfirmed dan
+        timeout 120 detik di bawah, bukan dengan melepas mode
+        config.
+        Operator sudah mengonfirmasi reboot di aplikasi
+        (confirm=true, job sekali-percobaan), jadi prompt
+        konfirmasi perangkat dijawab afirmatif (preconfirmed);
+        sukses hanya bila prompt kembali tanpa error sesudahnya.
+        Bukan tulis konfigurasi: tanpa `write` (persist=False).
+        Rack dari `za.onu_iface` (lihat RACK di sana).
         """
         _require_position(slot, port, onu_id, max_slot=self.MAX_SLOT)
         commands = [f"pon-onu-mng {za.onu_iface(slot, port, onu_id)}", "reboot", "exit"]
         async with self._open_cli() as cli:
-            return await self._send_config(cli, commands, persist=False)
+            return await self._send_config(
+                cli, commands, persist=False, enter_config=True,
+                preconfirmed=frozenset({"reboot"}),
+                command_read_timeouts={"reboot": 120})
 
     async def set_tr069_profile(self, slot: int, port: int, onu_id: int, *,
                                 acs_url: str | None,
@@ -3571,6 +4313,10 @@ class ZteGponBaseDriver(OltDriver):
         # terbaca (None), bukan nilai terakhir menang.
         olt_rx_by_position: dict[tuple[int, int, int], float | None] = {}
         olt_rx_conflicted: set[tuple[int, int, int]] = set()
+        # Baris Rx OLT bernilai rusak (bukan sentinel eksplisit):
+        # tidak diketahui siklus ini, bukan tidak terukur
+        # (putaran 390 item 10, pola konflik putaran 295).
+        olt_rx_unknown_positions: set[tuple[int, int, int]] = set()
         # Posisi yang baris walk-nya rusak tetapi teratribusi
         # (putaran 212 D2, pola 209 D1): perangkat melaporkan
         # posisi itu, hanya bentuk barisnya yang tidak terparse.
@@ -3595,6 +4341,8 @@ class ZteGponBaseDriver(OltDriver):
                 continue
             o_key = (o_slot, o_port, suffix[1])
             decoded = _decode_olt_rx_dbm(value)
+            if decoded is None and not _olt_rx_sentinel(value):
+                olt_rx_unknown_positions.add(o_key)
             if o_key in olt_rx_conflicted:
                 continue
             if o_key in olt_rx_by_position\
@@ -3611,8 +4359,15 @@ class ZteGponBaseDriver(OltDriver):
         # sama) adalah ambigu dan posisi itu dikeluarkan, bukan
         # pasangan pertama menang diam-diam.
         seen_positions: dict[
-            tuple[int, int, int], tuple[float | None, float | None]] = {}
+            tuple[int, int, int],
+            tuple[float | None, float | None, bool, bool]] = {}
         ambiguous_positions: set[tuple[int, int, int]] = set()
+        # Posisi yang hanya membawa baris sub-indeks bukan 1
+        # (putaran 297): baris itu membuktikan posisi ada di
+        # walk Rx ONU tetapi bacaannya tidak terbaca, jadi
+        # posisi tanpa baris .1 tidak boleh jatuh ke sampel
+        # sentinel OLT-only yang mengosongkan Rx tersimpan.
+        subindex_positions: set[tuple[int, int, int]] = set()
         for oid, value in onu_rx_raw:
             suffix = _oid_suffix_ints(oid, OID_ONU_RX_POWER, 3)
             if suffix is None:
@@ -3630,6 +4385,14 @@ class ZteGponBaseDriver(OltDriver):
                 # Bentuk sah hanya "<pon_ifindex>.<onu_index>.1"; baris
                 # sub-index lain bukan bacaan Rx ONU ini dan tidak boleh
                 # menjadi sampel kedua untuk posisi yang sama.
+                # Posisinya dicatat: bila baris .1 tidak ada,
+                # posisi itu tidak diketahui siklus ini, bukan
+                # hilang dari walk (putaran 297).
+                sub_slot, sub_port = decode_optical_ifindex(suffix[0])
+                if _valid_position(sub_slot, sub_port, suffix[1],
+                                   max_slot=self.MAX_SLOT):
+                    subindex_positions.add(
+                        (sub_slot, sub_port, suffix[1]))
                 continue
             pon_ifindex, onu_index = suffix[0], suffix[1]
             row_slot, row_port = decode_optical_ifindex(pon_ifindex)
@@ -3638,8 +4401,21 @@ class ZteGponBaseDriver(OltDriver):
             if slot is not None and port is not None and (row_slot, row_port) != (slot, port):
                 continue
             pos_key = (row_slot, row_port, onu_index)
-            pair = (_decode_onu_rx_dbm(value),
-                    olt_rx_by_position.get(pos_key))
+            rx_decoded = _decode_onu_rx_dbm(value)
+            # None dari nilai rusak bukan sentinel: tidak
+            # diketahui siklus ini (putaran 390 item 10).
+            # Sentinel eksplisit tetap tidak terukur.
+            rx_unknown = rx_decoded is None\
+                and not _onu_rx_sentinel(value)
+            # Rx OLT berkonflik (putaran 295), barisnya hilang
+            # dari walk, atau nilainya rusak (putaran 390):
+            # tidak diketahui, bukan sentinel perangkat, dan
+            # tidak boleh mengosongkan Rx OLT tersimpan.
+            olt_rx_unknown = pos_key in olt_rx_conflicted\
+                or pos_key not in olt_rx_by_position\
+                or pos_key in olt_rx_unknown_positions
+            pair = (rx_decoded, olt_rx_by_position.get(pos_key),
+                    rx_unknown, olt_rx_unknown)
             if pos_key in seen_positions and seen_positions[pos_key] != pair:
                 ambiguous_positions.add(pos_key)
                 continue
@@ -3653,13 +4429,25 @@ class ZteGponBaseDriver(OltDriver):
                 serial_number=serials.get(pos_key, ""),
                 rx_power_dbm=pair[0],
                 olt_rx_power_dbm=pair[1],
+                rx_unknown=rx_unknown,
+                olt_rx_unknown=olt_rx_unknown,
             ))
+        # Posisi bersub-indeks tanpa baris .1 masuk himpunan
+        # rusak: dikeluarkan dari sampel sentinel dan sampel
+        # akhir, konsumen mempertahankan bacaan tersimpan.
+        # Baris .1 yang sah tidak dikonflikkan baris .2
+        # pendampingnya.
+        malformed_positions.update(
+            subindex_positions - set(seen_positions))
         # Posisi yang hanya ada di walk Rx OLT (baris Rx ONU hilang
-        # dari keluaran aneh): sampel sentinel Rx ONU None supaya
-        # konsumen menulis Rx OLT barunya dan membersihkan Rx ONU
-        # basi, bukan membiarkan nilai lama tanpa cap segar
-        # (putaran 104 D8). Posisi ber-Rx OLT konflik dikeluarkan:
-        # identitas posisinya sendiri ambigu.
+        # dari walk): konsumen menulis Rx OLT barunya, tetapi Rx
+        # ONU-nya tidak diketahui siklus ini, bukan sentinel
+        # tidak terukur, jadi Rx tersimpan tidak dikosongkan
+        # (putaran 390 item 10; bentuk lama putaran 104 D8
+        # mengosongkannya dan menghapus pengukuran sah ONU
+        # online yang baris walk-nya hilang sesaat). Posisi
+        # ber-Rx OLT konflik dikeluarkan: identitas posisinya
+        # sendiri ambigu.
         for pos_key, olt_rx in olt_rx_by_position.items():
             if pos_key in seen_positions or pos_key in olt_rx_conflicted\
                     or pos_key in malformed_positions:
@@ -3675,6 +4463,8 @@ class ZteGponBaseDriver(OltDriver):
                 serial_number=serials.get(pos_key, ""),
                 rx_power_dbm=None,
                 olt_rx_power_dbm=olt_rx,
+                rx_unknown=True,
+                olt_rx_unknown=pos_key in olt_rx_unknown_positions,
             ))
         if malformed_positions:
             logger.warning(
@@ -3801,8 +4591,33 @@ class ZteGponBaseDriver(OltDriver):
                 if entry is None:
                     continue
                 pos = (entry.slot, entry.port, entry.onu_id)
+                if not 1 <= suffix[2] <= 512:
+                    # Indeks tcont/gemport perangkat berbasis 1
+                    # (semua builder memakai 1/2): baris berindeks
+                    # 0 atau raksasa adalah baris agen rusak,
+                    # bukan referensi profil (putaran 322
+                    # D322-4). Tanpa batas domain ini indeks 0
+                    # menang sebagai profil pelanggan di
+                    # pick_profile dan cermin menautkan profil
+                    # karangan. Posisi menjadi korup/tidak
+                    # terbaca seperti baris rusak lain.
+                    corrupt_positions.add(pos)
+                    continue
+                # Referensi profil adalah Integer32 MIB: nilai
+                # lewat _snmp_int seperti konsumen numerik lain
+                # (putaran 317 D2). str(value) polos meresolusi
+                # OctetString berteks digit dari agen/proxy
+                # rusak menjadi nama profil katalog, mengarang
+                # tautan profil dari varbind bertipe salah.
+                # Nilai tak terbaca menjadi klaim None yang
+                # sudah ada semantiknya (picked None ->
+                # unresolved, cermin mempertahankan tautan
+                # lama).
+                parsed_ref = _snmp_int(value)
                 ref_claims.setdefault(pos, {}).setdefault(
-                    str(suffix[2]), set()).add(catalog[0].get(str(value)))
+                    str(suffix[2]), set()).add(
+                        catalog[0].get(str(parsed_ref))
+                        if parsed_ref is not None else None)
             for pos in corrupt_positions:
                 # Baris referensi rusak untuk posisi ini: profilnya
                 # tidak terbaca siklus ini walau baris sah lain ada —
@@ -3844,6 +4659,28 @@ class ZteGponBaseDriver(OltDriver):
             # walk mencapai ONU itu.
             _reach("vlan", suffix[0], suffix[1])
             vlan_id = decode_service_port_vlan(value)
+            # Indeks service-port perangkat berbasis 1 dengan
+            # batas builder 1..512 (MAX_SERVICE_PORT_INDEX):
+            # baris berindeks 0 atau di atas batas adalah baris
+            # agen rusak, bukan service-port yang meneruskan
+            # VLAN itu (putaran 482 D, pasangan indeks
+            # tcont/gemport putaran 322 dan parser indeks CLI).
+            # Tanpa saringan ini indeks 0 menang sebagai VLAN
+            # pertama daftar dan cermin mengadopsi VLAN
+            # karangan. Barisnya tidak terbaca: cabang vlan_id
+            # None di bawah menandai vlan_unresolved.
+            if not 1 <= suffix[2] <= za.MAX_SERVICE_PORT_INDEX:
+                vlan_id = None
+            # Index tabel memuat vlan_raw yang sama dengan
+            # nilainya (komentar OID: nilai = vlan_raw itu
+            # sendiri): index dan nilai yang tidak sepakat
+            # adalah baris agen rusak, bukan VLAN salah satu
+            # dari keduanya (putaran 291 D11). Baris seperti
+            # itu tidak terbaca (cabang vlan_id None di bawah
+            # menandai vlan_unresolved), bukan klaim karangan.
+            if vlan_id is not None and decode_service_port_vlan(
+                    suffix[3]) != vlan_id:
+                vlan_id = None
             entry = row(suffix[0], suffix[1])
             if entry is not None and vlan_id is None:
                 # Baris VLAN ada tetapi nilainya tidak ter-decode:
@@ -3920,12 +4757,23 @@ class ZteGponBaseDriver(OltDriver):
                   if pos not in vlan_conflicted],
             vlan_rows_decoded=vlan_rows_decoded,
             profile_ref_rows=profile_ref_rows,
-            walk_reach=walk_reach)
+            walk_reach=walk_reach,
+            profile_catalog_invalid_rows={
+                "upload": up_names[2] if len(up_names) > 2 else 0,
+                "download": dn_names[2] if len(dn_names) > 2 else 0,
+            })
 
     async def _snmp_profile_catalog(
         self, name_oid: str, kbps_oid: str, direction: str
-    ) -> tuple[dict[str, str], list[TrafficProfile]]:
-        """Katalog profil device satu arah: ({id_profil: nama}, daftar TrafficProfile)."""
+    ) -> tuple[dict[str, str], list[TrafficProfile], int]:
+        """Katalog profil device satu arah: ({id_profil: nama}, daftar
+        TrafficProfile, jumlah baris nama tidak sah).
+
+        Baris bersuffix sah dengan nama gagal validasi tetap tidak
+        masuk katalog, tetapi dihitung sebagai baris tidak sah
+        supaya kepartialan katalog arah ini tercatat di hasil
+        sinkron (putaran 305 D7), bukan hilang diam-diam.
+        """
         # Nama dan kbps sejajar (P1): dua walk bebas, engine per walk.
         name_raw, kbps_raw = await gather_cancel_on_error(
             self._snmp.bulkwalk(name_oid),
@@ -3933,6 +4781,7 @@ class ZteGponBaseDriver(OltDriver):
         )
         names: dict[str, str] = {}
         name_conflicted: set[str] = set()
+        invalid_rows = 0
         for oid, value in name_raw:
             suffix = _oid_suffix_ints(oid, name_oid, 1)
             if suffix is None:
@@ -3942,6 +4791,7 @@ class ZteGponBaseDriver(OltDriver):
             try:
                 name = za.validate_profile_name(_snmp_text(value))
             except CommandValidationError:
+                invalid_rows += 1
                 continue
             # Indeks sama bernama berbeda adalah konflik (putaran
             # 191 D1): bentuk lama menimpa dengan klaim terakhir,
@@ -3983,7 +4833,7 @@ class ZteGponBaseDriver(OltDriver):
         return names, _dedupe_profiles([
             TrafficProfile(name=name, direction=direction, kbps=kbps.get(index))
             for index, name in names.items()
-        ])
+        ]), invalid_rows
 
     async def backup_config(self) -> str:
         # Prompt-based seperti inventaris: backup terpotong tidak boleh
@@ -4106,25 +4956,39 @@ class ZteGponBaseDriver(OltDriver):
         # fetch_pon_oper_states).
         try:
             if_name_rows = await self._snmp.bulkwalk(OID_IF_NAME)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             if_name_rows = []  # SNMP gagal: jatuh ke fallback CLI (R4)
         for oid, value in if_name_rows:
-            m = _PON_IF_NAME_RE.match(_snmp_text(value).lower())
+            m = _PON_IF_NAME_RE.match((_snmp_text(value) or "").lower())
             if not m or _safe_int(m.group(1)) != 1:
                 continue
             slot, port = _safe_int(m.group(2)), _safe_int(m.group(3))
             if slot is None or port is None or not _valid_position(
                     slot, port, max_slot=self.MAX_SLOT):
                 continue
-            ports.append(PonPortInfo(slot=slot, port=port, ifindex=_ifindex_of(oid)))
+            # Baris bukan instance ifName persis (suffix lebih
+            # dalam, putaran 605) bukan klaim PON ini.
+            ifindex = _ifindex_of(oid, OID_IF_NAME)
+            if ifindex is None:
+                continue
+            ports.append(PonPortInfo(slot=slot, port=port, ifindex=ifindex))
         if ports:
             return _dedupe_pon_ports(ports)
         try:
             if_descr_rows = await self._snmp.bulkwalk(OID_IF_DESCR)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             if_descr_rows = []
         for oid, value in if_descr_rows:
-            descr = str(value)
+            # Normalisasi yang sama dengan jalur ifName (putaran
+            # 293): str() mentah peka huruf/spasi tepi menolak
+            # "GPON-OLT_1/2/1" dan nilai berspasi, lalu penemuan
+            # jatuh ke sesi CLI yang bisa ditolak sesi padahal
+            # SNMP terbaca.
+            descr = (_snmp_text(value) or "").strip().lower()
             if not descr.startswith("gpon-olt_"):
                 continue
             try:
@@ -4133,7 +4997,10 @@ class ZteGponBaseDriver(OltDriver):
                 continue  # ifDescr berawalan gpon-olt_ tapi bentuknya rusak: lewati
             if not _valid_position(slot, port, max_slot=self.MAX_SLOT):
                 continue
-            ports.append(PonPortInfo(slot=slot, port=port, ifindex=_ifindex_of(oid)))
+            ifindex = _ifindex_of(oid, OID_IF_DESCR)
+            if ifindex is None:
+                continue
+            ports.append(PonPortInfo(slot=slot, port=port, ifindex=ifindex))
         if ports:
             return _dedupe_pon_ports(ports)
         # BUG NYATA (OLT SBI C300, read-only 2026-10-24): seluruh ifDescr kosong, jadi
@@ -4169,6 +5036,8 @@ class ZteGponBaseDriver(OltDriver):
         try:
             name_rows = await self._snmp.bulkwalk(OID_IF_NAME)
             status_rows = await self._snmp.bulkwalk(status_oid)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             logger.warning("%s: walk SNMP gagal", label, exc_info=True)
             return {}
@@ -4176,6 +5045,8 @@ class ZteGponBaseDriver(OltDriver):
         if not out:
             try:
                 descr_rows = await self._snmp.bulkwalk(OID_IF_DESCR)
+            except asyncio.CancelledError:
+                raise
             except Exception:
                 descr_rows = []
             if descr_rows:
@@ -4188,14 +5059,14 @@ class ZteGponBaseDriver(OltDriver):
             )
         return out
 
-    async def fetch_pon_oper_states(self) -> dict[tuple[int, int], str]:
-        """ifOperStatus per PON: {(slot, port): up/down}."""
+    async def fetch_pon_oper_states(self) -> dict[tuple[int, int], str | None]:
+        """ifOperStatus per PON: {(slot, port): up/down/None tidak terbaca}."""
         return await self._fetch_pon_states(
             OID_IF_OPER_STATUS, _parse_pon_oper_states,
             "fetch_pon_oper_states")
 
-    async def fetch_pon_admin_states(self) -> dict[tuple[int, int], str]:
-        """ifAdminStatus per PON: {(slot, port): enabled/disabled}."""
+    async def fetch_pon_admin_states(self) -> dict[tuple[int, int], str | None]:
+        """ifAdminStatus per PON: {(slot, port): enabled/disabled/None}."""
         return await self._fetch_pon_states(
             OID_IF_ADMIN_STATUS, _parse_pon_admin_states,
             "fetch_pon_admin_states")
@@ -4225,6 +5096,18 @@ class ZteGponBaseDriver(OltDriver):
         command = f"show gpon onu baseinfo {self._olt_iface(slot, port)}"
         async with self._open_cli() as cli:
             output = await self._read(cli, command, read_timeout=120)
+        return self._serial_verdict_from_baseinfo(
+            output, slot, port, onu_id, expected_serial)
+
+    def _serial_verdict_from_baseinfo(
+            self, output: str, slot: int, port: int, onu_id: int,
+            expected_serial: str) -> str:
+        """Putusan serial dari keluaran baseinfo yang sudah dibaca.
+
+        Dipisah dari verify_onu_serial supaya delete bisa
+        memverifikasi dan menghapus dalam satu sesi CLI
+        (2026-12-11: dua sesi terpisah membuat hapus ONU
+        memakan sekitar 47 detik di TGR)."""
         if is_error_output(output, ZTE_ERROR_PATTERNS):
             return "unverified"
         lines = output.splitlines()
@@ -4338,7 +5221,28 @@ class ZteGponBaseDriver(OltDriver):
             raise DriverError(
                 f"{command} output could not be parsed: header "
                 f"interface gpon-olt_1/{slot}/{port} not found")
-        for line in lines:
+        # Hanya baris di dalam stanza PON yang ditanyakan yang
+        # dinilai (putaran 348 D1, kelas atribusi 345 D2):
+        # keluaran bergeser/tergabung yang memuat stanza PON
+        # lain sesudahnya sebelumnya mengatribusikan id ONU
+        # PON itu ke PON ini, dan stanza PON ini yang kosong
+        # terbaca berisi. Badan stanza berindentasi; baris tak
+        # berindentasi pertama (header interface lain, "!"/"end",
+        # stanza tingkat atas lain) mengakhiri segmen, pola
+        # parse_uplink_config putaran 333.
+        segment: list[str] = []
+        in_stanza = False
+        for raw in output.splitlines():
+            stripped = raw.strip()
+            if stripped == f"interface gpon-olt_1/{slot}/{port}":
+                in_stanza = True
+                continue
+            if in_stanza and stripped and raw[:1] not in (" ", "\t")\
+                    and not stripped.startswith("onu "):
+                in_stanza = False
+            if in_stanza:
+                segment.append(stripped)
+        for line in segment:
             if not line.startswith("onu "):
                 continue
             parts = line.split()
@@ -4351,7 +5255,7 @@ class ZteGponBaseDriver(OltDriver):
                 raise DriverError(
                     f"{command} output could not be parsed: row "
                     f"{redact_secrets(line)[:120]!r}")
-        return _parse_onu_ids(output)
+        return _parse_onu_ids("\n".join(segment))
 
     # --- Detail ONU (PRD 3.4.6) ---------------------------------------------------
 
@@ -4547,16 +5451,32 @@ class ZteGponBaseDriver(OltDriver):
         """
         iface = self._onu_iface(slot, port, onu_id)
         commands = [
+            f"show gpon onu detail-info {iface}",
             f"show gpon remote-onu equip {iface}",
             f"show gpon remote-onu capability {iface}",
         ]
         async with self._open_cli() as cli:
-            equip = await self._read(cli, commands[0])
-            capability = await self._read(cli, commands[1])
+            detail = await self._read(cli, commands[0])
+            equip = await self._read(cli, commands[1])
+            capability = await self._read(cli, commands[2])
+        # detail-info adalah blok identitas laporan ini (putaran
+        # 275 D1): tanpa serial posisinya, verdict layanan jatuh
+        # ke "legacy" dan equip/capability ONU pengganti di
+        # posisi yang sama tampil sebagai laporan ONU baris DB
+        # ini — jendela pertukaran yang sudah ditutup laporan
+        # Status dan Running config (104 D1). SN pada equip
+        # tidak dipakai sebagai pengganti: serial pabrik sebagian
+        # model (F660) tidak berhubungan dengan serial GPON.
+        # %Error detail-info adalah kegagalan baca jujur, bukan
+        # laporan sukses berblok error.
+        if is_error_output(detail, ZTE_ERROR_PATTERNS):
+            raise DriverError(
+                f"{commands[0]} rejected by device (%Error)")
         return OnuReport(
             view="software",
             output=onu_report.software_report(equip=equip, capability=capability),
             raw_command=" ; ".join(commands),
+            serial_number=onu_report.parse_detail_serial(detail),
         )
 
     async def set_onu_vlan(self, slot: int, port: int, onu_id: int, old_vlan: int | None,
@@ -4761,20 +5681,195 @@ class ZteGponBaseDriver(OltDriver):
                     cli, running,
                     "Management IP already matches on the device; "
                     "no commands sent")
-            # Hanya aturan telnet yang ditoleransi: sebagian ONT
+            # Hanya aturan telnet yang ditoleransi penuh: sebagian ONT
             # menolak security-mgmt telnet (terbukti ONU 633)
             # sedangkan aturan web indeks 1 adalah inti Akses
             # Remote WAN — penolakannya yang ditoleransi membuat
             # job sukses dan DB mengklaim akses WAN sesuai
             # permintaan tanpa bukti perangkat (putaran 179 D5).
+            # Pengecualian sempit: ONT yang menolak ME security-mgmt
+            # itu sendiri (63990, terbukti FiberHome HG6045F3
+            # 2026-12-11) mengatur akses web lewat ACL TR-069,
+            # jadi penolakan 63990 pada aturan web dilewati dan
+            # dicatat, bukan menggagalkan IP manajemen yang sudah
+            # terpasang; penolakan sintaks tetap gagal.
             tolerated = frozenset(
                 c for c in commands
                 if c.startswith("security-mgmt")
                 and "protocol telnet" in c)
+            unsupported = frozenset(
+                c for c in commands
+                if c.startswith("security-mgmt")
+                and "protocol web" in c)
             absent = frozenset(c for c in commands if c.startswith("no "))
             return await self._send_config(
                 cli, commands, persist=True, absent_ok=absent,
-                tolerated_ok=tolerated)
+                tolerated_ok=tolerated, unsupported_ok=unsupported)
+
+    async def _restore_attached_vlans(
+            self, cli, iface: str, slot: int, port: int, onu_id: int,
+            current_map: dict[int, int], management_vlans,
+            result: DriverResult) -> DriverResult:
+        """Pulihkan peta asal sesudah attached-VLAN gagal (item 9).
+
+        Penolakan di tengah urutan bisa sudah menghapus
+        service-port lama: bentuk lama langsung mengembalikan
+        gagal dan DB tetap mengklaim daftar lama success padahal
+        internet perangkat hilang. Di sini keadaan aktual dibaca
+        ulang; utuh berarti gagal jujur tanpa perubahan, berubah
+        berarti rencana pemulihan ke peta asal dikirim dan
+        diverifikasi. Pemulihan tidak terbukti ditandai
+        attached_partial dengan peta aktual supaya service
+        menulis keadaan sebenarnya dan config_state failed.
+        """
+        def actual_map(out: str):
+            state, _ = parse_onu_running_state(
+                out, expected=(slot, port, onu_id))
+            if state is None:
+                return None
+            return {idx: entry["vlan"]
+                    for idx, entry in state["service_port"].items()}
+
+        try:
+            actual = actual_map(await self._read_onu_state(cli, iface))
+        except Exception:
+            actual = None
+        if actual is None:
+            result.attached_partial = True
+            result.message = (
+                (result.message or "Attached VLANs failed")
+                + "; the device state could not be read back, "
+                "sync the OLT then check this ONU")
+            return result
+        if actual == current_map:
+            result.attached_service_ports = dict(current_map)
+            return result
+        mgmt = set(management_vlans or ())
+        wanted = sorted({v for v in current_map.values() if v not in mgmt})
+        try:
+            commands, _final = za.attached_vlans_plan(
+                slot, port, onu_id, wanted, current_map=actual,
+                management_vlans=management_vlans)
+            if commands:
+                absent = frozenset(
+                    c for c in commands if c.startswith("no "))
+                restore = await self._send_config(
+                    cli, commands, persist=True, absent_ok=absent)
+                if not restore.success:
+                    raise DriverError(restore.message or "restore rejected")
+            verified = actual_map(await self._read_onu_state(cli, iface))
+        except Exception:
+            verified = None
+        if verified == current_map:
+            result.attached_service_ports = dict(current_map)
+            result.message = (
+                (result.message or "Attached VLANs failed")
+                + "; the original service-ports were restored")
+            return result
+        result.attached_service_ports = verified if verified is not None \
+            else actual
+        result.attached_partial = True
+        result.message = (
+            (result.message or "Attached VLANs failed")
+            + "; the original service-ports could not be restored, "
+            "resync this ONU")
+        return result
+
+    async def set_attached_vlans(self, slot: int, port: int, onu_id: int, *,
+                                 vlans: list[int],
+                                 management_vlans=None) -> DriverResult:
+        """Attached-VLAN upsert terhadap keadaan perangkat (putaran 295).
+
+        Bentuk lama menulis ulang service-port urut 1..N dari
+        daftar VLAN terurut: pada ONU ber-IP Manajemen
+        (service-port 2 vport 2 VLAN manajemen), simpan modal
+        attached-VLAN menukar ikatan vport WAN dan manajemen
+        lalu memutus internet dan jalur TR-069 sekaligus.
+        Di sini keadaan interface dibaca dulu: indeks yang
+        VLAN-nya manajemen tidak disentuh, VLAN terpasang
+        mempertahankan indeksnya, VLAN baru memakai ulang indeks
+        yang dibebaskan/lubang terkecil (item 9). Keadaan tidak terbaca ditolak
+        jujur (DriverError sesaat): tanpa peta perangkat tidak
+        ada cara membuktikan indeks mana milik manajemen, dan
+        tulis ulang buta persis cacatnya. Sesudah kirim,
+        keadaan dibaca ulang dan peta akhir diverifikasi.
+        """
+        iface = self._onu_iface(slot, port, onu_id)
+        async with self._open_cli() as cli:
+            running = await self._read_onu_state(cli, iface)
+            iface_state, _mng_state = parse_onu_running_state(
+                running, expected=(slot, port, onu_id))
+            if iface_state is None:
+                raise DriverError(
+                    "ONU interface state could not be read; attached "
+                    "VLANs were not changed, sync the OLT and try again")
+            current_map = {
+                idx: entry["vlan"]
+                for idx, entry in iface_state["service_port"].items()}
+            commands, final = za.attached_vlans_plan(
+                slot, port, onu_id, vlans, current_map=current_map,
+                management_vlans=management_vlans)
+            if not commands:
+                result = await self._persist_running(
+                    cli, running,
+                    "Attached VLANs already match on the device; "
+                    "no commands sent")
+                result.attached_service_ports = final
+                return result
+            absent = frozenset(c for c in commands if c.startswith("no "))
+            result = await self._send_config(
+                cli, commands, persist=True, absent_ok=absent)
+            if not result.success:
+                return await self._restore_attached_vlans(
+                    cli, iface, slot, port, onu_id, current_map,
+                    management_vlans, result)
+            # Verifikasi peta akhir: perintah diterima prompt
+            # belum membuktikan service-port terpasang seperti
+            # rencana (mis. indeks ditolak diam-diam firmware).
+            verify_out = await self._read_onu_state(cli, iface)
+            verify_state, _ = parse_onu_running_state(
+                verify_out, expected=(slot, port, onu_id))
+            if verify_state is None:
+                # Baca-ulang tidak terparse bukan bukti peta
+                # akhir cocok (putaran 297): bentuk lama
+                # melewati perbandingan dan melaporkan sukses
+                # dengan peta rencana, persis sukses palsu
+                # yang verifikasi ini ada untuk mencegahnya.
+                # Gagal transient seperti _verify_wan_vlan_
+                # installed: retry membaca ulang keadaan.
+                return DriverResult(
+                    success=False,
+                    raw_command=result.raw_command,
+                    raw_output=result.raw_output,
+                    message=(
+                        "Attached VLANs could not be verified: the "
+                        "final device state could not be read; "
+                        "the job will be retried"),
+                    transient=True)
+            actual = {
+                idx: entry["vlan"]
+                for idx, entry in verify_state["service_port"].items()}
+            if actual != final:
+                # Peta akhir menyimpang dari rencana: pulihkan
+                # asal atau laporkan sebagian jujur (item 9),
+                # bukan gagal transient yang membiarkan DB
+                # mengklaim daftar lama.
+                mismatch = DriverResult(
+                    success=False,
+                    raw_command=result.raw_command,
+                    raw_output=result.raw_output,
+                    message=(
+                        "Attached VLANs did not settle as planned "
+                        f"(device {actual}, planned {final})"),
+                    transient=True)
+                restored = await self._restore_attached_vlans(
+                    cli, iface, slot, port, onu_id, current_map,
+                    management_vlans, mismatch)
+                if not restored.attached_partial:
+                    restored.transient = False
+                return restored
+            result.attached_service_ports = final
+            return result
 
     async def set_onu_mode_omci(self, slot: int, port: int, onu_id: int, *,
                                 onu_mode: str, wan_mode: str,
@@ -4822,10 +5917,16 @@ class ZteGponBaseDriver(OltDriver):
                     "ONU mode already matches on the device; "
                     "no commands sent")
             # Toleransi security-mgmt hanya untuk telnet, sama
-            # seperti set_mgmt_ip_host (putaran 179 D5).
+            # seperti set_mgmt_ip_host (putaran 179 D5); aturan
+            # web hanya dilewati pada penolakan ME 63990 ONT
+            # (FiberHome HG6045F3, akses web via ACL TR-069).
             tolerated = {c for c in commands
                          if c.startswith("security-mgmt")
                          and "protocol telnet" in c}
+            unsupported = frozenset(
+                c for c in commands
+                if c.startswith("security-mgmt")
+                and "protocol web" in c)
             if full:
                 # Urutan penuh tidak tahu entri yang sudah ada: duplikat
                 # flow/vlan-filter adalah keadaan tujuan, bukan gagal.
@@ -4835,7 +5936,8 @@ class ZteGponBaseDriver(OltDriver):
             absent = frozenset(c for c in commands if c.startswith("no "))
             result = await self._send_config(
                 cli, commands, persist=True, absent_ok=absent,
-                tolerated_ok=frozenset(tolerated))
+                tolerated_ok=frozenset(tolerated),
+                unsupported_ok=unsupported)
             if result.success and full:
                 # Toleransi duplikat flow/vlan-filter di atas hanya
                 # sah bila entri tujuan benar-benar terpasang
@@ -4892,6 +5994,57 @@ class ZteGponBaseDriver(OltDriver):
                     cli, commands, result)
             return result
 
+    async def _verify_onu_text_fields(
+            self, cli, iface: str, position: tuple[int, int, int],
+            expected: dict[str, str | None],
+            result: DriverResult) -> DriverResult:
+        """Buktikan name/description terpasang utuh sesudah tulis.
+
+        Keluarga perangkat ini bisa memotong nilai WORD diam-diam
+        tanpa %Error (preseden 257 D2 pada SSID): name/description
+        yang dikirim tanpa baca-ulang bisa mengaku sukses selagi
+        perangkat menyimpan teks terpotong, lalu sinkron inventaris
+        menimpa DB dengan teks terpotong itu (putaran 305 D4).
+        Batas perangkat tidak ditebak; baca-ulang stanza interface
+        posisi ini membandingkan nilai terpasang dengan nilai yang
+        dikirim. Berbeda berarti gagal jujur; tidak terbaca
+        berarti transient karena retry upsert bisa membuktikan
+        ulang keadaan akhirnya.
+        """
+        wanted = {
+            field: za.validate_cli_text(value, "ONU Name"
+                                        if field == "name"
+                                        else "ONU Description").strip()
+            for field, value in expected.items() if value}
+        if not wanted:
+            return result
+
+        def _unproven(verify_out: str, transient: bool = False) -> DriverResult:
+            return DriverResult(
+                success=False, transient=transient,
+                raw_command=result.raw_command,
+                raw_output=redact_secrets(
+                    (result.raw_output or "") + "\n" + verify_out),
+                message=(
+                    "Commands sent, but final-state verification did "
+                    "not prove the requested ONU name/description "
+                    "installed as-is on the device (the OLT may have "
+                    "truncated it); sync the OLT then check this ONU"))
+
+        try:
+            verify_out = await self._read_onu_state(cli, iface)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            return _unproven("", transient=True)
+        v_iface, _v_mng = parse_onu_running_state(
+            verify_out, expected=position)
+        if v_iface is None:
+            return _unproven(verify_out, transient=True)
+        verified = all(v_iface.get(field) == value
+                       for field, value in wanted.items())
+        return result if verified else _unproven(verify_out)
+
     async def _verify_space_ssids(self, cli, commands: list[str],
                                   result: DriverResult) -> DriverResult:
         """Buktikan SSID ber-spasi terpasang utuh di perangkat.
@@ -4945,6 +6098,8 @@ class ZteGponBaseDriver(OltDriver):
             return _unproven("")
         try:
             verify_out = await self._read_onu_state(cli, iface)
+        except asyncio.CancelledError:
+            raise
         except Exception:
             # Perintah sudah terkirim dan terpersist sebelum
             # baca-ulang ini: kegagalan baca adalah keadaan
@@ -5056,6 +6211,13 @@ def parse_pon_admin_stanza(config_text: str, slot: int | None = None,
 _PON_OPER_STATE_RE = re.compile(r"line protocol is (up|down)\b", re.I)
 _PON_SHOW_HEADER_RE = re.compile(
     r"^\s*gpon-olt_(\d+)/(\d+)/(\d+)\b", re.M | re.I)
+# Header seksi `show interface` interface apa pun (uplink
+# xgei/gei, smartgroup, PON lain): segmen port yang ditanyakan
+# berakhir di header berikutnya jenis apa pun, bukan hanya
+# header gpon-olt berikutnya (putaran 345 D2).
+_IFACE_SHOW_HEADER_RE = re.compile(
+    r"^\s*\S+\s+is\s+(?:up|down|activate|deactivate)\b",
+    re.M | re.I)
 
 
 def parse_pon_oper_state(show_text: str, slot: int | None = None,
@@ -5093,6 +6255,20 @@ def parse_pon_oper_state(show_text: str, slot: int | None = None,
                 continue
             end = headers[i + 1].start() if i + 1 < len(headers)\
                 else len(text)
+            # Segmen juga berakhir di header seksi interface
+            # lain (putaran 345 D2): keluaran bergeser yang
+            # memuat seksi uplink/smartgroup sesudah header PON
+            # ini sebelumnya mengatribusikan "line protocol"
+            # interface itu ke port PON ini, atau menenggelamkan
+            # klaim PON sendiri menjadi konflik. Pencarian
+            # mulai sesudah baris header PON ini sendiri, yang
+            # juga cocok pola header interface.
+            line_end = text.find("\n", header.start())
+            search_from = len(text) if line_end < 0 else line_end + 1
+            following = _IFACE_SHOW_HEADER_RE.search(
+                text, search_from, end)
+            if following is not None:
+                end = following.start()
             segments.append(text[header.start():end])
         if not segments:
             return None
@@ -5259,7 +6435,10 @@ def _actual_speeds_from_snmp(highspeed_rows, oper_rows,
     oper: dict[tuple[int, int], int] = {}
     oper_conflicted: set[tuple[int, int]] = set()
     for oid, value in oper_rows or []:
-        pos = _decode_uplink_ifindex(_snmp_int(_oid_suffix(oid)), max_slot=max_slot)
+        # Instance persis kolomnya saja (putaran 605): suffix
+        # lebih dalam bukan bacaan port dari komponen terakhir.
+        pos = _decode_uplink_ifindex(
+            _ifindex_of(oid, OID_IF_OPER_STATUS), max_slot=max_slot)
         state = _snmp_int(value)
         if pos is None or state is None or pos in oper_conflicted:
             continue
@@ -5271,7 +6450,8 @@ def _actual_speeds_from_snmp(highspeed_rows, oper_rows,
     speeds: dict[tuple[int, int], int] = {}
     speed_conflicted: set[tuple[int, int]] = set()
     for oid, value in highspeed_rows or []:
-        pos = _decode_uplink_ifindex(_snmp_int(_oid_suffix(oid)), max_slot=max_slot)
+        pos = _decode_uplink_ifindex(
+            _ifindex_of(oid, OID_IF_HIGH_SPEED), max_slot=max_slot)
         speed = _bounded_int(
             _snmp_int(value), 1, MAX_UPLINK_SPEED_MBPS)
         if pos is None or speed is None or pos in speed_conflicted:
@@ -5283,11 +6463,6 @@ def _actual_speeds_from_snmp(highspeed_rows, oper_rows,
             speeds[pos] = speed
     return {pos: speed for pos, speed in speeds.items()
             if oper.get(pos) == 1}
-
-
-def _oid_suffix(oid: object) -> str:
-    """Komponen terakhir OID sebagai teks (indeks ifTable)."""
-    return str(oid).rsplit(".", 1)[-1]
 
 
 def _uplink_sort_key(name: str) -> tuple:
@@ -5407,7 +6582,16 @@ def build_authorize_create_commands(req: AuthorizeRequest) -> list[str]:
     # divalidasi bentuk GPON ketat yang sama dengan builder replace-sn,
     # bukan pola nama profil yang longgar: serial cacat harus gagal di
     # builder, bukan ditolak perangkat sesudah entry lama terhapus.
-    sn = req.serial_number.strip().upper()
+    # normalize_serial, bukan strip().upper() (putaran 662, pola
+    # 654): upper() memetakan ß menjadi SS dan sekeluarganya,
+    # sehingga serial non-ASCII berubah menjadi serial sah lain
+    # yang tidak pernah diketik operator lalu lolos regex di
+    # bawah. Bukan-teks juga gagal di sini sebagai
+    # CommandValidationError, bukan AttributeError mentah.
+    if not isinstance(req.serial_number, str):
+        raise CommandValidationError(
+            f"Invalid serial number: {short_repr(req.serial_number)}")
+    sn = normalize_serial(req.serial_number)
     if not re.match(r"^[A-Z0-9]{8,20}$", sn):
         raise CommandValidationError(f"Invalid serial number: {short_repr(req.serial_number)}")
     _require_position(req.slot, req.port, req.onu_id)
@@ -5556,11 +6740,29 @@ def _parse_slot_port(iface: str) -> tuple[int, int]:
     return slot, port
 
 
-def _ifindex_of(oid: str) -> int | None:
-    try:
-        value = _safe_int(str(oid).rstrip(".").rsplit(".", 1)[1])
-    except IndexError:
+def _ifindex_of(oid: object,
+                base_oids: str | tuple[str, ...]) -> int | None:
+    """ifIndex baris walk kolom ifTable, atau None.
+
+    Instance kolom ifTable (ifName/ifDescr/ifOperStatus/
+    ifAdminStatus/ifHighSpeed) adalah tepat satu subidentifier
+    sesudah OID kolomnya. Bentuk lama mengambil komponen
+    terakhir OID apa pun, jadi baris bersuffix lebih dalam
+    dari agen/proxy rusak (mis. ifOperStatus.999.<idx>)
+    dinilai instance <idx> dan status/kecepatan/ifindex-nya
+    menempel ke port yang tidak pernah melaporkannya
+    (putaran 605). Suffix dinilai persis satu komponen
+    terhadap OID kolom yang dikenal pemanggil, pola
+    _oid_suffix_ints tabel ONU."""
+    if not isinstance(oid, str):
         return None
+    bases = (base_oids,) if isinstance(base_oids, str) else base_oids
+    value = None
+    for base in bases:
+        suffix = _oid_suffix_ints(oid, base, 1)
+        if suffix is not None:
+            value = suffix[0]
+            break
     # ifIndex SNMP adalah int32 positif; subidentifier di atas
     # 2^31-1 dari agen rusak meledakkan kolom Integer pon_ports.
     if value is None or not 1 <= value <= 2_147_483_647:
@@ -5615,11 +6817,16 @@ def _pon_ifindex_map(name_rows,
     pon_by_ifindex: dict[int, tuple[int, int]] = {}
     conflicted_ifindex: set[int] = set()
     for oid, value in name_rows:
-        name = str(value).strip().strip("'\"").lower()
+        # _snmp_text seperti jalur ifName list_pon_ports
+        # (putaran 293): str() mentah OctetString mendekode
+        # latin-1 dan mempertahankan karakter kontrol.
+        name = (_snmp_text(value) or "").strip().strip("'\"").lower()
         m = _PON_IF_NAME_RE.match(name)
         if not m:
             continue
-        idx = _ifindex_of(oid)
+        # Nama datang dari kolom ifName atau cadangan ifDescr;
+        # instance persis salah satu kolom itu saja (605).
+        idx = _ifindex_of(oid, (OID_IF_NAME, OID_IF_DESCR))
         if _safe_int(m.group(1)) != 1:
             continue
         slot, port = _safe_int(m.group(2)), _safe_int(m.group(3))
@@ -5635,20 +6842,28 @@ def _pon_ifindex_map(name_rows,
 
 
 def _parse_pon_states(name_rows, status_rows, value_map: dict[int, str],
-                      enum_words: str,
-                      max_slot: int = MAX_SLOT) -> dict[tuple[int, int], str]:
+                      enum_words: str, status_oid: str,
+                      max_slot: int = MAX_SLOT) -> dict[tuple[int, int], str | None]:
     """Petakan walk nama + status SNMP menjadi {(slot, port): keadaan}.
 
     Nilai status boleh "1", "up(1)", atau integer 1; bentuk rusak
-    dilewati, bukan ditebak. Dua ifindex terpetakan ke PON sama
-    dengan keadaan bertentangan mengeluarkan PON itu: tidak
-    diketahui jujur, bukan baris terakhir menang.
+    tidak ditebak. PON yang ada di peta nama dan punya baris
+    status tetapi nilainya tidak terparse/di luar peta (mis.
+    ifOperStatus 6 notPresent sesudah kartu dicabut) ditandai
+    None = tidak terbaca (putaran 303 D6): tanpa penanda itu
+    refresh tidak menulis apa pun dan keadaan lama ("up")
+    bertahan selamanya sebagai fakta basi. PON tanpa baris
+    status tetap absen dari hasil (nilai lama dipertahankan:
+    walk parsial bukan bukti PON berubah). Dua ifindex
+    terpetakan ke PON sama dengan keadaan bertentangan juga
+    None: tidak diketahui jujur, bukan baris terakhir menang.
     """
     pon_by_ifindex = _pon_ifindex_map(name_rows, max_slot=max_slot)
-    out: dict[tuple[int, int], str] = {}
+    out: dict[tuple[int, int], str | None] = {}
     conflicted_pon: set[tuple[int, int]] = set()
+    unreadable_pon: set[tuple[int, int]] = set()
     for oid, value in status_rows:
-        idx = _ifindex_of(oid)
+        idx = _ifindex_of(oid, status_oid)
         key = pon_by_ifindex.get(idx) if idx is not None else None
         if key is None:
             continue
@@ -5672,9 +6887,11 @@ def _parse_pon_states(name_rows, status_rows, value_map: dict[int, str],
                 if expected is None or parsed != expected:
                     parsed = None
         if parsed is None:
+            unreadable_pon.add(key)
             continue
         state = value_map.get(parsed)
         if state is None:
+            unreadable_pon.add(key)
             continue
         if key in out and out[key] != state:
             conflicted_pon.add(key)
@@ -5682,35 +6899,53 @@ def _parse_pon_states(name_rows, status_rows, value_map: dict[int, str],
             out[key] = state
     for key in conflicted_pon:
         out.pop(key, None)
+        unreadable_pon.add(key)
+    for key in unreadable_pon:
+        # Baris terbaca sah untuk PON yang sama (ifindex lain)
+        # tetap menang atas baris rusak: keadaan terbukti dari
+        # baris sah, baris rusak tidak membatalkannya.
+        out.setdefault(key, None)
     return out
 
 
 def _parse_pon_oper_states(name_rows, oper_rows,
-                           max_slot: int = MAX_SLOT) -> dict[tuple[int, int], str]:
+                           max_slot: int = MAX_SLOT) -> dict[tuple[int, int], str | None]:
     """Petakan hasil walk nama interface + ifOperStatus menjadi {(slot, port): up/down}.
 
     1=up, 2=down, 7=lowerLayerDown; 3 testing / 4 unknown /
-    5 dormant / 6 notPresent bukan down: dilewati supaya NULL
-    tetap berarti belum diketahui (D16).
+    5 dormant / 6 notPresent bukan down: ditandai None (tidak
+    terbaca, 303 D6) supaya refresh menulis NULL dan keadaan
+    lama tidak bertahan sebagai fakta basi (D16).
     """
     return _parse_pon_states(
         name_rows, oper_rows, {1: "up", 2: "down", 7: "down"},
         "up|down|testing|unknown|dormant|notPresent|lowerLayerDown",
-        max_slot=max_slot)
+        OID_IF_OPER_STATUS, max_slot=max_slot)
 
 
 def _parse_pon_admin_states(name_rows, admin_rows,
-                            max_slot: int = MAX_SLOT) -> dict[tuple[int, int], str]:
+                            max_slot: int = MAX_SLOT) -> dict[tuple[int, int], str | None]:
     """Petakan walk nama + ifAdminStatus menjadi {(slot, port): enabled/disabled}.
 
-    1=up (enabled), 2=down (disabled), 3=testing dilewati:
-    keadaan admin tidak diketahui jujur, bukan tebakan.
+    1=up (enabled), 2=down (disabled), 3=testing ditandai
+    None (303 D6): keadaan admin tidak diketahui jujur,
+    bukan tebakan dan bukan keadaan lama yang basi.
     """
     return _parse_pon_states(
         name_rows, admin_rows, {1: "enabled", 2: "disabled"},
-        "up|down|testing", max_slot=max_slot)
+        "up|down|testing", OID_IF_ADMIN_STATUS, max_slot=max_slot)
 
-_UNCFG_ROW_RE = re.compile(r"(?:gpon-onu_)?(\d+/\d+/\d+):\d+\s+(\S+)(?:\s+(\S+))?")
+# (?<!\d) di kedua regex uncfg (putaran 410): pencarian tidak
+# berjangkar di dalam rentetan digit raksasa backtracking
+# kuadratik (tiap posisi awal di dalam rentetan mengulang
+# pemindaian \d+ sampai ujungnya; baris 50 ribu digit terukur
+# belasan detik di kedua parser). Posisi baris sah selalu
+# diawali awal rentetan digitnya: digit yang menempel di
+# depannya adalah bagian komponen rack itu sendiri, dan
+# prefiks gpon-onu_ yang didahului digit tetap tertangkap
+# lewat komponen posisinya yang berawalan garis bawah.
+_UNCFG_ROW_RE = re.compile(
+    r"(?<!\d)(?:gpon-onu_)?(\d+/\d+/\d+):\d+\s+(\S+)(?:\s+(\S+))?")
 # Format asli (verifikasi live, driver SmartOLT): "gpon-onu_1/2/1:1  <SN>  <type>" —
 # prefiks "gpon-onu_", bukan "gpon-olt_" seperti dugaan lama (parser lama tidak pernah
 # match apa pun dari device nyata; Rx tidak ada di baris ini, ONU belum punya SNMP index).
@@ -5738,10 +6973,16 @@ def _parse_unconfigured(output: str, max_slot: int = MAX_SLOT) -> list[Unconfigu
                     or not _valid_position(slot, port, max_slot=max_slot):
                 continue  # posisi karangan dari baris rusak: jangan buat pending palsu
             serial = normalize_serial(m.group(2))
-            if not is_valid_serial(serial):
-                # Token kedua bukan serial (baris terpotong/kolom bergeser):
-                # pending berserial karangan tidak akan pernah bisa
-                # diotorisasi dan mengotori daftar Unconfigured.
+            if not _GPON_SERIAL_RE.match(serial):
+                # Token kedua bukan serial GPON utuh (baris
+                # terpotong/kolom bergeser/tipe bergeser ke posisi
+                # serial): bentuk longgar 8-20 alfanumerik membaca
+                # fragmen terpotong sebagai serial sah, scan
+                # mengaku utuh, lalu sinkron menghapus pending
+                # asli dan memasukkan pending karangan (putaran
+                # 322 D322-1). Satu definisi bentuk serial GPON
+                # dengan baseinfo/decoder SNMP; baris ini menjadi
+                # tak ter-resolve di akuntansi kelengkapan.
                 continue
             # Tipe di luar bentuk/width kolom katalog atau fragmen
             # wrap berakhir tanda hubung: tidak terbaca, serial
@@ -5768,7 +7009,7 @@ def _parse_unconfigured(output: str, max_slot: int = MAX_SLOT) -> list[Unconfigu
 # ONU di baris mana pun, token serial sesudahnya bila ada. Baris
 # terpotong sesudah posisi tetap berbentuk baris perangkat.
 _UNCFG_SHAPED_RE = re.compile(
-    r"(?:gpon-onu_)?(\d+)/(\d+)/(\d+):(\d+)(?:[ \t]+(\S+))?")
+    r"(?<!\d)(?:gpon-onu_)?(\d+)/(\d+)/(\d+):(\d+)(?:[ \t]+(\S+))?")
 
 
 def _uncfg_unresolved(output: str, rows: list[UnconfiguredOnu],
@@ -5801,7 +7042,7 @@ def _uncfg_unresolved(output: str, rows: list[UnconfiguredOnu],
             unresolved += 1
             continue
         serial = normalize_serial(serial_token)
-        if not is_valid_serial(serial)\
+        if not _GPON_SERIAL_RE.match(serial)\
                 or (pos[0], pos[1], serial) not in resolved:
             unresolved += 1
     return unresolved
@@ -5989,7 +7230,7 @@ def _raise_on_cli_error(command: str, output: str) -> None:
     """Keluaran %Error pada perintah baca adalah kegagalan jujur (D2),
     bukan hasil kosong yang sukses: snapshot parsial ber-%Error yang
     diparse sebagai utuh meng-auto-hapus ONU nyata."""
-    if TRUNCATION_MARKER in (output or ""):
+    if output_truncated(output):
         # Keluaran terpotong cap transport tidak pernah snapshot utuh:
         # tanpa cek ini state terpotong terhitung unresolved=0 dan
         # auto-hapus ONU nyata terbuka.
@@ -6044,7 +7285,10 @@ def _parse_onu_state(output: str, max_slot: int = MAX_SLOT) -> list[OnuSnapshot]
 # Fragmen nama tipe baseinfo: charset nama tipe nyata (ALL-ONT,
 # HG8145V5, ONU-type-eth-4-pots-2-catv-0, ZTE-F660V5.0). Fragmen di
 # luar charset itu bukan lanjutan tipe (D14-13).
-_BASEINFO_TYPE_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+# \Z bukan $ (putaran 357 D1, kelas 353): $ cocok sebelum newline
+# penutup, jadi "F660\n" lolos _bounded_onu_type dan tersimpan
+# mentah mengalir ke perintah CLI authorize.
+_BASEINFO_TYPE_RE = re.compile(r"^[A-Za-z0-9._-]+\Z")
 # Batas panjang tipe hasil gabungan: lebar kolom onus.onu_type dan
 # batas skema katalog. Melebihi itu tipe tidak terbaca (None), serial
 # tetap ter-resolve; katalog tidak dibuat dari potongan sampah.
@@ -6076,17 +7320,39 @@ def _parse_onu_baseinfo(
             continue
         type_col = m.start(5)
         cont_re = re.compile(rf"^ {{{type_col}}}([A-Za-z0-9._-]+)\s*$")
+        type_suspect = False
         for cont in lines[i + 1:]:
             cm = cont_re.match(cont)
-            if not cm:
-                break
-            onu_type += cm.group(1)
+            if cm:
+                onu_type += cm.group(1)
+                continue
+            indent = len(cont) - len(cont.lstrip(" "))
+            if indent >= type_col - 1 and cont.strip() \
+                    and not _ONU_BASEINFO_ROW_RE.match(cont):
+                # Baris sesudah baris induk yang mulai di
+                # sekitar/sesudah kolom Type tetapi bukan
+                # lanjutan sah sejajar persis adalah fragmen
+                # wrap yang gagal pola persis (bergeser ke
+                # kanan, dua token, token berkarakter asing):
+                # bentuk lama hanya mencurigai geseran tepat
+                # satu spasi satu token, sehingga lanjutan
+                # rusak bentuk lain menyimpan fragmen induk
+                # (mis. "ONU-type-et") sebagai tipe utuh dan
+                # katalog tipe dibuat dari potongan itu
+                # (putaran 322 D322-2, memperluas 305 D3).
+                # Sampah berindentasi jauh di kiri kolom Type
+                # bukan fragmen (D14-13), dan baris tak
+                # berindentasi (baris ONU berikutnya, prompt,
+                # pemisah) serta baris kosong bukan fragmen:
+                # tipe induk berdiri sendiri.
+                type_suspect = True
+            break
         # Bentuk tidak sah, melebihi lebar katalog, atau fragmen
         # wrap berakhir tanda hubung (mis. "FIBERHOME-"): tipe
         # tidak terbaca supaya katalog tidak dibuat dari potongan
         # dan string lama tidak ditimpa fragmen; serial tetap
         # ter-resolve. Satu definisi _bounded_onu_type.
-        onu_type = _bounded_onu_type(onu_type)
+        onu_type = None if type_suspect else _bounded_onu_type(onu_type)
         # Serial perangkat bisa berhuruf campuran; bentuk kanonis
         # (huruf besar) adalah satu-satunya bentuk yang disimpan dan
         # dicari, jadi kanonikkan sejak parser.
@@ -6392,18 +7658,31 @@ def parse_snmp_community_lists(
     write_list: list[str] = []
     # Mode ro/rw tidak selalu tepat sesudah nama: perangkat nyata
     # menulis `snmp-server community <nama> view allview rw`
-    # (terbukti OLT WNG 2026-12-05), jadi mode dicari sebagai token
-    # ro/rw pertama sesudah nama pada baris yang sama. Token mode
-    # wajib berdiri sendiri (bukan bagian nama view/acl bertanda
-    # hubung seperti `rw-list` atau `ro-view`): \b saja menghitung
-    # "rw" pada `acl rw-list ro` sebagai mode tulis padahal mode
-    # baris itu ro.
-    for match in re.finditer(
-            r"^[ \t]*snmp-server\s+community\s+(?!encrypt\b)(\S+)"
-            r"[^\n]*?(?<![\w-])(ro|rw)(?![\w-])",
-            output or "", re.IGNORECASE | re.MULTILINE):
-        name, mode = match.group(1), match.group(2).lower()
-        target = write_list if mode == "rw" else read_list
+    # (terbukti OLT WNG 2026-12-05), jadi mode dicari sebagai
+    # token ro/rw berdiri sendiri sesudah nama pada baris yang
+    # sama (bukan bagian nama view/acl bertanda hubung seperti
+    # `rw-list` atau `ro-view`). Baris dinilai per token
+    # (putaran 322 D322-6): regex malas lama menyelesaikan dua
+    # klaim mode bertentangan ("ro rw") dengan token pertama
+    # dan membaca kata kunci struktur pada posisi nama
+    # ("community view allview ro") sebagai nama community
+    # karangan. Tepat satu token mode sah; selain itu baris
+    # tidak terbaca. Nama pada himpunan kata kunci struktur
+    # berarti nama hilang/bergeser, bukan community.
+    for line in (output or "").splitlines():
+        tokens = line.split()
+        if len(tokens) < 4 \
+                or tokens[0].lower() != "snmp-server" \
+                or tokens[1].lower() != "community":
+            continue
+        name = tokens[2]
+        if name.lower() in ("view", "acl", "ro", "rw", "encrypt"):
+            continue
+        modes = [t.lower() for t in tokens[3:]
+                 if t.lower() in ("ro", "rw")]
+        if len(modes) != 1:
+            continue
+        target = write_list if modes[0] == "rw" else read_list
         if name not in target:
             target.append(name)
     return read_list, write_list
@@ -6416,7 +7695,10 @@ OID_SYS_DESCR = "1.3.6.1.2.1.1.1"
 OID_BOARD_NAME = "1.3.6.1.4.1.3902.1015.2.1.1.3.1.4"
 
 
-_SNMP_VIEW_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*$")
+# \Z bukan $ (putaran 357 D1): nama view diinterpolasi mentah ke
+# perintah community, dan "allview\n" lolos $ menjadi dua baris
+# perintah di device.
+_SNMP_VIEW_NAME_RE = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_.-]*\Z")
 
 
 # Subtree yang wajib terlihat view community Nexfiber: MIB-2
@@ -6496,6 +7778,12 @@ def _generate_community() -> str:
     return "".join(secrets.choice(alphabet) for _ in range(20))
 
 
+# \Z bukan $ (putaran 357 D1): community diinterpolasi mentah ke
+# perintah config, dan "roComm\n" lolos $ menjadi dua baris
+# perintah, menembus validasi builder putaran 297.
+_SNMP_COMMUNITY_RE = re.compile(r"^[A-Za-z0-9]{1,64}\Z")
+
+
 def build_snmp_community_commands(
         read_community: str, write_community: str,
         view: str | None) -> list[str]:
@@ -6504,7 +7792,17 @@ def build_snmp_community_commands(
     View dibuat hanya bila belum ada yang mencakup 1.3; community
     selalu merujuk view itu supaya Nexfiber bisa membaca seluruh
     MIB yang dibutuhkannya, bukan view bawaan yang sempit.
+    Community divalidasi token alfanumerik di builder
+    (putaran 297): pemanggil produksi hanya generator acak,
+    tetapi builder publik yang menginterpolasi mentah
+    membuka injeksi CLI bagi pemanggil masa depan yang
+    meneruskan community dari sumber lain.
     """
+    for community in (read_community, write_community):
+        if not isinstance(community, str)\
+                or not _SNMP_COMMUNITY_RE.match(community):
+            raise CommandValidationError(
+                "SNMP community must be an alphanumeric token")
     commands: list[str] = []
     if view is None or not _SNMP_VIEW_NAME_RE.match(view):
         view = "allview"
@@ -6518,7 +7816,7 @@ def build_snmp_community_commands(
 
 def _parse_onu_management_ips(
     output: str, max_slot: int = MAX_SLOT,
-) -> dict[tuple[int, int, int], list[tuple[int, str, str | None]]]:
+) -> dict[tuple[int, int, int], list[tuple[int, str, str | None, str | None, str | None, str | None]]]:
     """Semua kandidat flow ber-ip-host; pemilihan VLAN management dilakukan saat sync.
 
     Stanza terbaca tetapi parse ambigu (bentuk ip-host tidak dikenal) -> posisi
@@ -6581,32 +7879,41 @@ def _stanza_position(match) -> tuple[int, int, int] | None:
 # persis peta-peta di bawah membuat keadaan mng tidak terbaca,
 # bukan entri yang tidak ada. Pola persis cermin findall peta
 # masing-masing supaya baris yang terparse tidak pernah ditandai.
+# Pola persis memakai digit ASCII [0-9] sedangkan pola berbentuk
+# tetap \d (putaran 307 D6): baris berdigit Unicode cocok pola
+# berbentuk tetapi gagal persis sehingga terbaca tidak terbaca,
+# bukan ketiadaan entri yang membuat builder melewatkan
+# pencabutan.
 _MNG_SHAPED_PAIRS = (
     (re.compile(r"^\s*flow\s+\d+(?:\s+(?:pri|vlan)\b|\s*$)", re.I),
-     re.compile(r"^\s*flow\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)", re.I)),
+     re.compile(r"^\s*flow\s+([0-9]+)\s+pri\s+([0-9]+)\s+vlan\s+([0-9]+)", re.I)),
     (re.compile(r"^\s*vlan-filter\s+iphost\s+\d+\b", re.I),
-     re.compile(r"^\s*vlan-filter\s+iphost\s+(\d+)\s+pri\s+(\d+)\s+vlan\s+(\d+)", re.I)),
+     re.compile(r"^\s*vlan-filter\s+iphost\s+([0-9]+)\s+pri\s+([0-9]+)\s+vlan\s+([0-9]+)", re.I)),
     (re.compile(r"^\s*flow\s+\d+\s+switch\b", re.I),
-     re.compile(r"^\s*flow\s+(\d+)\s+switch\s+(\S+)", re.I)),
+     re.compile(r"^\s*flow\s+([0-9]+)\s+switch\s+(\S+)", re.I)),
     (re.compile(r"^\s*flow\s+mode\s+\d+\b", re.I),
-     re.compile(r"^\s*flow\s+mode\s+(\d+)\s+(.*)$", re.I)),
+     re.compile(r"^\s*flow\s+mode\s+([0-9]+)\s+(.*)$", re.I)),
     (re.compile(r"^\s*gemport\s+\d+\s+flow\b", re.I),
-     re.compile(r"^\s*gemport\s+(\d+)\s+flow\s+(\d+)", re.I)),
+     re.compile(r"^\s*gemport\s+([0-9]+)\s+flow\s+([0-9]+)", re.I)),
     (re.compile(r"^\s*switchport-bind\s+\S+\s+iphost\b", re.I),
-     re.compile(r"^\s*switchport-bind\s+(\S+)\s+iphost\s+(\d+)", re.I)),
+     re.compile(r"^\s*switchport-bind\s+(\S+)\s+iphost\s+([0-9]+)", re.I)),
     (re.compile(r"^\s*vlan-filter-mode\s+iphost\s+\d+\b", re.I),
-     re.compile(r"^\s*vlan-filter-mode\s+iphost\s+(\d+)\s+(.*)$", re.I)),
+     re.compile(r"^\s*vlan-filter-mode\s+iphost\s+([0-9]+)\s+(.*)$", re.I)),
     # ingress-type lan (aturan LAN indeks 998/999) adalah baris
     # security-mgmt yang utuh walau peta security di bawah hanya
     # memuat aturan WAN: pola persis pasangan ini menerimanya
     # supaya stanza sehat beraturan LAN tidak jatuh ke urutan
     # penuh hanya karena baris LAN-nya.
     (re.compile(r"^\s*security-mgmt\s+\d+\s+state\b", re.I),
-     re.compile(r"^\s*security-mgmt\s+(\d+)\s+state\s+(enable|disable)"
+     re.compile(r"^\s*security-mgmt\s+([0-9]+)\s+state\s+(enable|disable)"
                 r"(?:\s+mode\s+(forward|discard))?"
-                r"(?:\s+ingress-type\s+(?:wan|lan))?\s+protocol", re.I)),
+                # Kata protocol menuntut batas token + token
+                # protokol sesudahnya (putaran 322 D322-9):
+                # "protocolx" dan baris terpotong berakhir di
+                # "protocol" bukan aturan utuh.
+                r"(?:\s+ingress-type\s+(?:wan|lan))?\s+protocol\s+\S+", re.I)),
     (re.compile(r"^\s*ip-host\s+\d", re.I),
-     re.compile(r"^\s*ip-host\s+(\d+)\s+(.*)$", re.I)),
+     re.compile(r"^\s*ip-host\s+([0-9]+)\s+(.*)$", re.I)),
 )
 
 # Pasangan shaped stanza interface gpon-onu (putaran 236 D2):
@@ -6621,17 +7928,17 @@ _MNG_SHAPED_PAIRS = (
 # sebagai nilai karangan (profil "tcont"/"gemport").
 _IFACE_SHAPED_PAIRS = (
     (re.compile(r"^[ \t]*tcont[ \t]+\d+\b", re.I),
-     re.compile(r"^[ \t]*tcont[ \t]+(\d+)[ \t]+profile[ \t]+(\S+)", re.I)),
+     re.compile(r"^[ \t]*tcont[ \t]+([0-9]+)[ \t]+profile[ \t]+(\S+)", re.I)),
     (re.compile(r"^[ \t]*gemport[ \t]+\d+[ \t]+tcont\b", re.I),
-     re.compile(r"^[ \t]*gemport[ \t]+(\d+)[ \t]+tcont[ \t]+(\d+)[ \t]*$",
+     re.compile(r"^[ \t]*gemport[ \t]+([0-9]+)[ \t]+tcont[ \t]+([0-9]+)[ \t]*$",
                 re.I)),
     (re.compile(r"^[ \t]*gemport[ \t]+\d+[ \t]+traffic-limit[ \t]+"
                 r"downstream\b", re.I),
-     re.compile(r"^[ \t]*gemport[ \t]+(\d+)[ \t]+traffic-limit[ \t]+"
+     re.compile(r"^[ \t]*gemport[ \t]+([0-9]+)[ \t]+traffic-limit[ \t]+"
                 r"downstream[ \t]+(\S+)", re.I)),
     (re.compile(r"^[ \t]*service-port[ \t]+\d+\b", re.I),
-     re.compile(r"^[ \t]*service-port[ \t]+(\d+)[ \t]+vport[ \t]+(\d+)"
-                r"[ \t]+user-vlan[ \t]+(\d+)[ \t]+vlan[ \t]+(\d+)", re.I)),
+     re.compile(r"^[ \t]*service-port[ \t]+([0-9]+)[ \t]+vport[ \t]+([0-9]+)"
+                r"[ \t]+user-vlan[ \t]+([0-9]+)[ \t]+vlan[ \t]+([0-9]+)", re.I)),
     (re.compile(r"^[ \t]+name\b", re.I), _ONU_CFG_NAME_RE),
     (re.compile(r"^[ \t]+description\b", re.I), _ONU_CFG_DESCR_RE),
 )
@@ -6711,16 +8018,47 @@ def parse_onu_running_state(
                     r"downstream[ \t]+(\S+)",
                     body, re.M)
                 if (n := _safe_int(i)) is not None)
-            service_port = _unique_or_none(
-                (n, {"vport": vp_n, "user_vlan": uv_n, "vlan": v_n})
-                for i, vp, uv, v in re.findall(
+            # Domain entri service-port sama dengan builder dan
+            # pembaca lain (putaran 651, cermin batas flow/
+            # vlan-filter mng putaran 158): indeks dan vport
+            # 1..512 (MAX_SERVICE_PORT_INDEX builder; vport
+            # tabel MAC onu_report), user-vlan/vlan 1..4094.
+            # Entri di luar domain adalah baris korup (keluaran
+            # bergeser/wrap): meneruskannya membuat
+            # attached_vlans_plan menolak peta perangkat sebagai
+            # CommandValidationError permanen dan perbandingan
+            # upsert memperlakukannya sebagai fakta, padahal
+            # keadaan yang benar adalah tidak terbaca (None di
+            # bawah) supaya pemanggil jatuh ke urutan penuh atau
+            # gagal transient. Entri korup tidak cukup dilewati:
+            # peta parsial mengaku lengkap dan pencabutannya
+            # dilewatkan builder. Token yang tidak terparse sama
+            # sekali (digit raksasa >10 digit) tetap dilewati
+            # seperti semula (kontrak ketahanan parser putaran
+            # 29): yang membuat tidak terbaca hanya nilai
+            # terparse yang mustahil di domainnya.
+            service_port_pairs = []
+            service_port_unreadable = False
+            for i, vp, uv, v in re.findall(
                     r"^[ \t]*service-port[ \t]+(\d+)[ \t]+vport[ \t]+(\d+)"
                     r"[ \t]+user-vlan[ \t]+(\d+)[ \t]+vlan[ \t]+(\d+)",
-                    body, re.M)
-                if (n := _safe_int(i)) is not None
-                and (vp_n := _safe_int(vp)) is not None
-                and (uv_n := _safe_int(uv)) is not None
-                and (v_n := _safe_int(v)) is not None)
+                    body, re.M):
+                raw = (_safe_int(i), _safe_int(vp),
+                       _safe_int(uv), _safe_int(v))
+                if any(x is None for x in raw):
+                    continue
+                n = _bounded_int(raw[0], 1, 512)
+                vp_n = _bounded_int(raw[1], 1, 512)
+                uv_n = _bounded_int(raw[2], 1, 4094)
+                v_n = _bounded_int(raw[3], 1, 4094)
+                if n is None or vp_n is None or uv_n is None\
+                        or v_n is None:
+                    service_port_unreadable = True
+                    continue
+                service_port_pairs.append(
+                    (n, {"vport": vp_n, "user_vlan": uv_n, "vlan": v_n}))
+            service_port = None if service_port_unreadable else \
+                _unique_or_none(service_port_pairs)
             iface_shaped_unresolved = any(
                 onu_report.has_shaped_unresolved_line(body, shaped, strict)
                 for shaped, strict in _IFACE_SHAPED_PAIRS)
@@ -6962,7 +8300,9 @@ def _parse_onu_wan_remote(
             for m in re.finditer(
                 r"security-mgmt\s+1\s+state\s+(enable|disable)"
                 r"(?:\s+mode\s+(forward|discard))?"
-                r"(?:\s+ingress-type\s+wan)?\s+protocol", body, re.I)
+                # Batas token + token protokol wajib (putaran
+                # 322 D322-9, pasangan pola shaped di atas).
+                r"(?:\s+ingress-type\s+wan)?\s+protocol\s+\S+", body, re.I)
         }
         if len(values) == 1:
             rows[(slot, port, onu_id)] = values.pop()
@@ -6985,43 +8325,87 @@ def _parse_vlan_summary(output: str) -> list[int]:
     # kedua yang berbeda membatalkan daftar, bukan kalah oleh
     # kemunculan pertama yang kebetulan cocok dengan daftar
     # terurai. Hitungan ganda yang sama tetap satu bukti.
-    declared_values = {
-        _safe_int(m.group(1))
-        for m in re.finditer(r"All created vlan num:\s*(\d+)",
-                             output or "", re.I)}
+    declared_values = set()
+    for m in re.finditer(r"All created vlan num:\s*(\S+)",
+                         output or "", re.I):
+        token = m.group(1)
+        value = _safe_int(token)
+        if value is None or not re.fullmatch(r"[0-9]+", token):
+            # Baris hitungan hadir tetapi tokennya bukan angka
+            # ASCII sah (digit Unicode, raksasa): bukti
+            # kelengkapan tidak terbaca, bukan ketiadaan bukti
+            # yang membiarkan daftar parsial mengaku lengkap
+            # (putaran 305 D6).
+            return []
+        declared_values.add(value)
     if len(declared_values) > 1:
         return []
     declared = declared_values.pop() if declared_values else None
     vlans: set[int] = set()
+    corrupt = False
     for line in output.splitlines():
         line = line.strip()
         if not line or ":" in line or line.startswith("%") or line.endswith("#"):
             continue
-        if not re.fullmatch(r"[\d,\s-]+", line):
+        if not re.fullmatch(r"[0-9,\s-]+", line):
+            if any(ch.isdigit() for ch in line) \
+                    and ("," in line or "-" in line):
+                # Baris berbentuk daftar (digit + separator)
+                # tetapi gagal pola daftar: baris itu klaim
+                # daftar yang rusak, bukan sampah asing.
+                # Melewatinya membuat baris sah sebelumnya
+                # mengaku daftar utuh (putaran 305 D6).
+                corrupt = True
             continue
         for token in line.replace(" ", "").split(","):
             if not token:
                 continue
             if "-" in token:
-                lo, _, hi = token.partition("-")
+                parts = token.split("-")
+                if len(parts) != 2:
+                    # Rentang berbentuk "2-3-4": partition lama
+                    # menghasilkan hi "3-4" yang tidak terparse
+                    # lalu token gugur diam-diam (305 D6).
+                    corrupt = True
+                    continue
+                lo, hi = parts
                 lo_v, hi_v = _safe_int(lo), _safe_int(hi)
                 # Rentang di luar 1..4094 atau terbalik adalah token
                 # korup, bukan rentang yang boleh di-clamp: clamp
                 # mengarang VLAN yang tidak dinyatakan perangkat
                 # ("1-99999999" menjadi 1..4094 seluruhnya) dan
                 # adopsi membuatkan baris master untuk tiap vid
-                # karangan itu. Token korup dilewati seperti
-                # _vlan_list_cell menolak rentang mustahil
-                # (putaran 149 D2). Rentang sah tetap terbatas
-                # 4094 anggota, jadi set raksasa tidak mungkin.
-                if lo_v is not None and hi_v is not None\
-                        and 1 <= lo_v <= hi_v <= 4094:
-                    vlans.update(range(lo_v, hi_v + 1))
+                # karangan itu. Token terparse tetapi mustahil
+                # menandai daftar tidak utuh (289 D6): melewatinya
+                # diam-diam membuat daftar parsial mengaku lengkap
+                # persis pada keluaran tanpa baris hitungan yang
+                # tidak punya bukti kelengkapan lain. Token yang
+                # tidak terparse sama sekali (digit raksasa di luar
+                # batas int) bukan vid perangkat yang korup,
+                # melainkan sampah yang dilewati seperti semula
+                # (kontrak ketahanan parser putaran 11). Rentang
+                # sah tetap terbatas 4094 anggota, jadi set
+                # raksasa tidak mungkin.
+                if lo_v is not None and hi_v is not None:
+                    if 1 <= lo_v <= hi_v <= 4094:
+                        vlans.update(range(lo_v, hi_v + 1))
+                    else:
+                        corrupt = True
+                elif not lo or not hi:
+                    # Rentang berujung kosong ("-5", "5-", "-"):
+                    # token berbentuk rentang yang rusak, bukan
+                    # sampah digit raksasa yang dilewati di atas.
+                    corrupt = True
             else:
                 value = _safe_int(token)
                 if value is not None:
-                    vlans.add(value)
-    parsed = sorted(v for v in vlans if 1 <= v <= 4094)
+                    if 1 <= value <= 4094:
+                        vlans.add(value)
+                    else:
+                        corrupt = True
+    if corrupt:
+        return []
+    parsed = sorted(vlans)
     if declared is not None and declared != len(parsed):
         return []
     return parsed
@@ -7088,7 +8472,15 @@ def _dedupe_profiles(profiles: list[TrafficProfile]) -> list[TrafficProfile]:
     by_key: dict[tuple[str, str], TrafficProfile] = {}
     conflicted: set[tuple[str, str]] = set()
     for profile in profiles:
-        key = (profile.name, profile.direction)
+        # Identitas nama tidak peka huruf (putaran 433 D):
+        # indeks unik master lower(name), merge_profiles
+        # membandingkan lower(), peta profil device
+        # onu_service memakai upper(). Kunci apa adanya
+        # meloloskan "PAKET20_UP" dan "paket20_up" sebagai
+        # dua profil dan konsumen memilih kbps salah satu
+        # diam-diam (yang pertama di merge, yang terakhir
+        # di peta upper()).
+        key = (profile.name.upper(), profile.direction)
         if key in conflicted:
             continue
         existing = by_key.get(key)
@@ -7241,13 +8633,37 @@ def _parse_gpon_tcont_profiles(output: str) -> list[TrafficProfile]:
             continue
         row = _GPON_TCONT_ROW_RE.match(line)
         if row and name is not None:
+            # Token Type dinilai (putaran 322 D322-5): T-CONT
+            # sah hanya 1..5, jadi baris ber-Type 99 adalah
+            # baris bergeser/rusak dan kbps-nya tidak terbaca,
+            # bukan nilai MBW karangan. Pola baris tidak
+            # terbaca 317 D3 di bawah.
+            if _bounded_int(_safe_int(row.group(1)), 1, 5) is None:
+                rows.append(None)
+                continue
             # _safe_int, bukan int() polos: token digit ribuan dari
             # keluaran rusak melewati batas konversi int Python dan
             # menggagalkan sinkron profil setiap siklus.
             fbw, abw, mbw = (_safe_int(row.group(2)), _safe_int(row.group(3)),
                              _safe_int(row.group(4)))
-            rows.append(_bounded_int(mbw or abw or fbw, 64,
-                                     MAX_PROFILE_KBPS))
+            # Token kandidat pertama yang hadir tetapi tidak
+            # terbaca (None dari _safe_int: digit raksasa/
+            # Unicode) membuat baris tidak terbaca, bukan
+            # jatuh ke kandidat berikutnya (putaran 317 D3):
+            # MBW rusak yang diganti ABW mengarang kbps
+            # maksimum pelanggan dari kolom assured. Token 0
+            # berarti tidak berlaku dan lanjut ke kandidat
+            # berikutnya seperti semula; token positif
+            # pertama menang.
+            picked = None
+            for candidate in (mbw, abw, fbw):
+                if candidate is None or candidate < 0:
+                    picked = None
+                    break
+                if candidate > 0:
+                    picked = candidate
+                    break
+            rows.append(_bounded_int(picked, 64, MAX_PROFILE_KBPS))
     _flush()
     return profiles
 
@@ -7280,8 +8696,16 @@ def _parse_gpon_traffic_profiles(output: str) -> list[TrafficProfile]:
             continue
         row = _GPON_TRAFFIC_ROW_RE.match(line)
         if row and name is not None:
-            rows.append(_bounded_int(_safe_int(row.group(2)), 64,
-                                     MAX_PROFILE_KBPS))
+            # Token SIR dinilai (putaran 322 D322-5): SIR yang
+            # tidak terparse atau melebihi PIR mustahil secara
+            # definisi (baris bergeser), jadi kbps baris ini
+            # tidak terbaca, bukan PIR karangan.
+            sir = _safe_int(row.group(1))
+            pir = _safe_int(row.group(2))
+            if sir is None or pir is None or sir > pir:
+                rows.append(None)
+            else:
+                rows.append(_bounded_int(pir, 64, MAX_PROFILE_KBPS))
     _flush()
     return profiles
 
@@ -7315,10 +8739,15 @@ def _parse_traffic_profiles(output: str) -> list[TrafficProfile]:
 # punya sumber verifikasi kedua, tetap toleran: baris yang tak cocok dilewati saja.
 
 def _as_float(token: str) -> float | None:
-    try:
-        value = float(token.rstrip("%"))
-    except ValueError:
+    # float() polos menerima digit Unicode dan garis bawah
+    # ("٥٠" menjadi 50.0, "1_0" menjadi 10.0): token rusak
+    # perangkat terbaca sebagai pengukuran sah, melanggar
+    # disiplin token ASCII _snmp_int/_safe_int (putaran 305
+    # D5). Bentuk sah hanya desimal ASCII polos.
+    text = token.rstrip("%")
+    if not re.fullmatch(r"[-+]?[0-9]+(?:\.[0-9]+)?", text):
         return None
+    value = float(text)
     return value if math.isfinite(value) else None
 
 
@@ -7403,8 +8832,11 @@ def _parse_cards(output: str, max_slot: int = MAX_SLOT) -> list[OltCard]:
         # dua token hadir: satu token tidak bisa dibedakan hardware
         # atau software, tiga token atau lebih bentuknya tidak dikenal.
         # Selain tepat dua, keduanya kosong jujur.
-        hardware_version = _bounded_text(versions[0], 50) if len(versions) == 2 else None
-        software_version = _bounded_text(versions[1], 50) if len(versions) == 2 else None
+        # Sentinel versi kartu (N/A, --, unknown) adalah laporan
+        # "tidak ada", bukan versi: helper yang sama dengan jalur
+        # ONU menolaknya (289 D4, sisa kelas 287 D5).
+        hardware_version = _hardware_text(versions[0]) if len(versions) == 2 else None
+        software_version = _version_text(versions[1]) if len(versions) == 2 else None
         card = OltCard(
             slot=slot_i, cfg_type=cfg_type, real_type=real_type,
             port_count=port_count, hardware_version=hardware_version,
@@ -7446,7 +8878,11 @@ def _card_rows_unresolved(output: str, parsed_slots: set[int],
     return False
 
 _PROCESSOR_ROW_RE = re.compile(
-    r"^\s*(\d+)\s+(\d+)\s+(\d+)\s+(\d+)%\s+(\d+)%\s+(\d+)%\s+(\d+)\s+(\d+)%"
+    # Jangkar akhir baris (putaran 322 D322-7): tanpa jangkar
+    # token persen rusak "50%9" dan sisa token sesudah persen
+    # terakhir terbaca pengukuran sah. Spasi tepi ditoleransi,
+    # pola _CARD_ROW_RE.
+    r"^\s*([0-9]+)\s+([0-9]+)\s+([0-9]+)\s+([0-9]+)%\s+([0-9]+)%\s+([0-9]+)%\s+([0-9]+)\s+([0-9]+)%\s*$"
 )
 # Transkrip nyata (OLT SBI, 2026-10-24, read-only): Rack Shelf Slot CPU(5s) CPU(1m)
 # CPU(5m) PhyMem(MB) Memory(%) — CPU "sekarang" = CPU(5s), RAM = kolom Memory terakhir.
@@ -7513,7 +8949,7 @@ def _parse_software_version(output: str) -> str | None:
                 and parts[2].upper() == "MVR"]
     if any(re.fullmatch(r"\d{4}-\d{2}-\d{2}", p[3]) for p in mvr_rows):
         return None
-    mvr_tags = {p[3] for p in mvr_rows}
+    mvr_tags = {p[3] for p in mvr_rows if _is_version_claim(p[3])}
     if len(mvr_tags) == 1:
         # Versi melebihi lebar kolom tidak terbaca, bukan
         # fragmen 100 karakter yang mengaku versi utuh
@@ -7536,7 +8972,23 @@ def _parse_software_version(output: str) -> str | None:
             continue
         if "version" in lowered or stripped.startswith("ZXA10"):
             value = stripped.split(":", 1)[1].strip() if ":" in stripped else stripped
-            if value:
+            if stripped.startswith("ZXA10") and ":" not in stripped \
+                    and not any(re.match(r"(?i)v?\d+\.\d+", tok)
+                                for tok in stripped.split()[2:]):
+                # Banner produk "ZXA10 C320" bukan versi: digit
+                # model menyamar sebagai digit versi di
+                # _is_version_claim dan banner menimpa
+                # software_version DB (putaran 322 D322-8).
+                # Cabang ZXA10 tanpa label menuntut token versi
+                # (V2.1.0/5.10.50.30) sesudah token model.
+                continue
+            # Versi perangkat selalu memuat digit (V2.1.0,
+            # 5.10.50.30): kalimat sentinel bukan versi dan
+            # tidak boleh tersimpan sebagai software_version
+            # (287 D5), termasuk frasa sentinel berdigit di
+            # ekornya seperti "not available (error 404)"
+            # (289 D4) — satu definisi _is_version_claim.
+            if value and _is_version_claim(value):
                 candidates.add(value)
     return _bounded_text(next(iter(candidates)), 100)\
         if len(candidates) == 1 else None
@@ -7565,13 +9017,18 @@ def _first_token(value: str) -> str:
     # "(dbm)" saja menghasilkan "" (bukan IndexError), dan angka yang
     # muncul sesudah teks lain tidak ditebak sebagai nilai field ini.
     # Token harus utuh (putaran 179 D6): sisa sesudah angka hanya
-    # satuan huruf/kurung atau spasi; "2.5e1" dan "-22.11.99"
-    # adalah token rusak, bukan 2.5 dan -22.11.
+    # satuan atau spasi; "2.5e1" dan "-22.11.99" adalah token
+    # rusak, bukan 2.5 dan -22.11. Satuan dibatasi himpunan
+    # nyata pemanggil fungsi ini (dbm/db, m/km, c, v; putaran
+    # 333 D1): akhiran huruf apa pun sebelumnya menerima token
+    # rusak "45abc" sebagai suhu 45 dan "1.83mkm" sebagai
+    # jarak 1830 m.
     m = _NUMBER_PREFIX_RE.match(value or "")
     if not m:
         return ""
     rest = (value or "")[m.end():].strip()
-    if rest and not re.fullmatch(r"[A-Za-z()]+", rest):
+    if rest and not re.fullmatch(
+            r"\(?(?:dbm|db|km|m|c|v)\)?|°[cf]", rest, re.I):
         return ""
     return m.group(1)
 
@@ -7747,9 +9204,9 @@ def _parse_onu_detail_info(output: str) -> OnuLiveDetail:
         elif label in ("onu distance", "distance", "fiber length"):
             offer("distance_m", _meters(value))
         elif "hardware version" in label:
-            offer("hardware_version", _bounded_text(value, 50))
+            offer("hardware_version", _hardware_text(value))
         elif "software version" in label:
-            offer("software_version", _bounded_text(value, 50))
+            offer("software_version", _version_text(value))
     for label in ("phase state", "onu state", "run state"):
         if label in phase_seen:
             if label in phase_by_label:
@@ -7818,16 +9275,25 @@ def _parse_equip(output: str, hardware: str | None,
         if pair is None:
             continue
         label, value = pair
+        # Nilai sentinel versi (N/A dkk.) bukan klaim versi:
+        # dilewati sebelum offer supaya tidak mengkonflikkan
+        # nilai sah dari label lain dan tidak tersimpan
+        # sebagai versi (putaran 287 D5).
         if "standby" in label and "version" in label:
-            offer("standby", value)
+            if _is_version_claim(value):
+                offer("standby", value)
         elif ("active" in label or "running" in label) and "version" in label:
-            offer("active_specific", value)
+            if _is_version_claim(value):
+                offer("active_specific", value)
         elif label in ("software version", "sw version", "version"):
-            offer("active_generic", value)
+            if _is_version_claim(value):
+                offer("active_generic", value)
         elif "hardware version" in label or label == "hw version":
-            offer("hardware_label", value)
+            if _hardware_text(value) is not None:
+                offer("hardware_label", value)
         elif label == "model":
-            offer("model", value)
+            if _hardware_text(value) is not None:
+                offer("model", value)
     # Kelompok spesifik yang konflik bukan kelompok absen
     # (putaran 197 D4, pasangan fase di _parse_onu_detail_info):
     # jatuh ke label generik/model menyembunyikan konflik dua
@@ -7911,14 +9377,20 @@ def invert_uplink_stanzas(
             if group is not None:
                 tagged = sorted(set(tagged) | set(_vlan_ids_of(group.get("tagged_vlans"))))
                 untagged = sorted(set(untagged) | set(_vlan_ids_of(group.get("untagged_vlans"))))
+        if set(tagged) & set(untagged):
+            # VLAN yang sama diklaim bertag sekaligus tanpa tag
+            # pada port yang sama (stanza sendiri atau gabungan
+            # anggota+grup) adalah klaim bertentangan (putaran
+            # 293): port fisik tidak bisa keduanya, dan memilih
+            # salah satu diam-diam membuat sinkron menulis mode
+            # yang tidak terbukti lalu set_vlan_ports bekerja di
+            # atasnya. Sama seperti vlan_unknown: inversi tidak
+            # terbaca, sinkron tidak mengosongkan apa pun.
+            return None
         for vid in tagged:
             mapping.setdefault(vid, {})[name] = "tagged"
         for vid in untagged:
-            # Port yang sama tidak bisa bertag dan tanpa tag
-            # untuk VLAN yang sama di perangkat; bila stanza
-            # menyebut keduanya, bertag menang (baris tag
-            # eksplisit perangkat).
-            mapping.setdefault(vid, {}).setdefault(name, "untagged")
+            mapping.setdefault(vid, {})[name] = "untagged"
     return mapping, sorted(physical)
 
 
@@ -7989,6 +9461,18 @@ def parse_uplink_config(config_text: str, *, max_slot: int = MAX_SLOT) -> dict[s
         prev_was_description = False
         for line in block.splitlines():
             stripped = line.strip()
+            if stripped and line[:1] not in (" ", "\t"):
+                # Baris tak berindentasi pertama mengakhiri stanza
+                # (putaran 333 D2): batas blok lama hanya header
+                # uplink berikutnya, jadi stanza non-uplink
+                # sesudahnya (interface vlan100 dan kawan-kawannya)
+                # terserap ke port uplink ini — description, mtu,
+                # dan switchport vlan milik stanza lain tercatat
+                # sebagai milik port ini dan inversi VLAN
+                # mengklaim port membawa VLAN yang salah. Badan
+                # stanza perangkat selalu berindentasi; exit/!
+                # tak berindentasi juga berakhir di sini.
+                break
             if prev_was_description and stripped:
                 # Lanjutan wrap deskripsi (token pertama bukan kata
                 # kunci uplink): deskripsi terpotong, kosong jujur.
@@ -8037,6 +9521,19 @@ def parse_uplink_config(config_text: str, *, max_slot: int = MAX_SLOT) -> dict[s
             elif (sg_lb := _SMARTGROUP_LB_RE.match(stripped)) is not None:
                 claim("lacp_load_balance",
                       _bounded_text(sg_lb.group(1).lower(), 50))
+            elif stripped.split(None, 1)[0].lower().startswith("smartgroup") \
+                    if stripped else False:
+                # Baris berbentuk subperintah smartgroup yang
+                # gagal ketiga pola persis di atas (mode
+                # terpotong, token ekstra, id bukan angka):
+                # keanggotaan LACP port ini tidak terbaca,
+                # bukan "bukan anggota" (putaran 322 D322-3).
+                # Tanpa akuntansi shaped ini inversi VLAN
+                # mengklaim port tidak membawa VLAN apa pun
+                # dan sinkron mengosongkan keanggotaannya di
+                # DB. vlan_unknown membuat inversi menjawab
+                # None dan stanza_read False.
+                vlan_unknown = True
             elif stripped.startswith("switchport default vlan "):
                 # PVID hanya dari baris default vlan; daftar untag bukan
                 # PVID (port hybrid bisa punya beberapa VLAN untagged).
@@ -8110,9 +9607,3 @@ def parse_uplink_config(config_text: str, *, max_slot: int = MAX_SLOT) -> dict[s
     return out
 
 
-class ZteC320Driver(ZteGponBaseDriver):
-    """ZTE ZXA10 C320: ifDescr SNMP terisi nama port uplink."""
-
-    MODEL_NAME = "C320"
-    model = "C320"
-    IFDESCR_RELIABLE = True

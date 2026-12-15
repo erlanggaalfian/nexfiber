@@ -1,23 +1,24 @@
 import { HardDrives, MagnifyingGlass, Plus } from "@phosphor-icons/react";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, Fragment, useEffect, useRef } from "react";
 import { useForm, type Resolver } from "react-hook-form";
-import { Link, Navigate, useNavigate } from "react-router";
+import { Link, Navigate, useNavigate, useSearchParams } from "react-router";
 import * as z from "zod";
-import { masterName } from "../../lib/formSchemas";
-import { Bar, NoticeBanner, PageTitle, PairedTime, TempValue, dashSr, fmt1, fmtAgo, fmtDateTime, nf, orDashSr, pluralUnit, vendorLabel } from "../../components/data";
+import { liveRowById, masterName, snapshotConflict, withinCodePoints } from "../../lib/formSchemas";
+import { Bar, MasterListNote, NoticeBanner, PageTitle, PairedTime, TempValue, dashSr, fmt1, fmtAgo, fmtDateTime, nf, oltNameOf, oltOptionLabel, orDashSr, pluralUnit, vendorLabel, isManagerRole, roleIs, oltStatusIs } from "../../components/data";
 /* Status koneksi OLT memakai kapsul ui/StatusBadge yang sama dengan
    Daftar OLT Dashboard: bentuk teks polos data.tsx lama membuat status
    OLT yang sama terbaca dua bahasa antarhalaman (putaran 138). */
 import { ActivePill, StatusBadge } from "../../components/ui/StatusBadge";
-import { CheckField, Drawer, Field, MetaSegments, MobileCard, MobileCardHead, SearchField, TableCard, cardActions, cardMetaFirst, cardMetaNext, checkboxClass, focusFirstVisible, formGrid2, input, monoInput, wrapCenterRow, monoNowrap, toolbarRowCenter, monoRight, mutedText, mutedTextXs, strongBreak, titleSm, errorText, hoverTransition } from "../../components/crud";
+import { CheckField, Drawer, Field, JobTrace, MetaSegments, MobileCard, MobileCardHead, SearchField, TableCard, blockBreak, cardActions, cardMetaFirst, cardMetaNext, cellSubMono, checkboxClass, focusFirstVisible, retryRestoringFocus, formGrid2, input, monoInput, wrapCenterRow, monoNowrap, toolbarRowCenter, monoRight, mutedText, mutedTextXs, strongBreak, titleSm, errorText, hoverTransition } from "../../components/crud";
+import { jobIsDone } from "../../lib/jobs";
 import { ConfirmShell, Help, PasswordInput } from "../../components/onu/modals/ModalShell";
 import { OltSyncProgressRow } from "../../components/OltSyncProgress";
 import { Button } from "../../components/ui/button";
 import { PageFooter, Pagination } from "../../components/ui/Pagination";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
-import { api, qs, type Olt, type OltRow } from "../../lib/api";
+import { api, apiList, qs, type Job, type Olt, type OltRow } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
 import { shouldAutoFocus } from "../../lib/desktopFocus";
 
@@ -39,7 +40,7 @@ const isOltHost = (v: string) => {
    diterima persis selama tidak berubah: edit nama saja pada
    OLT seperti itu lama terkunci validasi host padahal backend
    hanya menilai host bila dikirim (putaran 272). */
-const schema = z.object({
+const makeSchema = (edit: OltRow | null) => z.object({
   name: masterName(),
   host: z.string().min(1, "Required").refine(isOltHost, "Enter a valid unicast IPv4 address"),
   model: masterName(50),
@@ -50,14 +51,14 @@ const schema = z.object({
   // kewajiban diisi diperiksa pada submit karena skema tidak tahu mode.
   // Spasi di tengah ditolak backend (_cli_username): token ber-spasi
   // tersimpan lalu setiap login CLI gagal menyesatkan (putaran 266).
-  /* Batas 100 dinilai pada nilai mentah seperti max_length
-     skema backend: trim().max(100) lama meloloskan nilai 101+
-     karakter ber-spasi tepi menjadi 422 umum (putaran 274,
-     pola masterName). Kontrol dinilai mentah (clean_name),
-     spasi tengah dinilai sesudah strip (_cli_username). */
-  cli_username: z.string().max(100, "Maximum 100 characters")
+  /* Batas 100, kontrol, dan spasi tengah dinilai pada nilai
+     ter-trim, karena nilai terkirim memang hasil trim skema ini
+     dan max_length/_cli_username backend menilai nilai terkirim
+     itu: username sah ber-spasi tepi hasil tempelan lama ditolak
+     galat isian padahal bentuk terkirimnya diterima backend
+     (putaran 314, pola Name Setup putaran 313). */
+  cli_username: z.string().trim().refine(withinCodePoints(100), "Maximum 100 characters")
     .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "CLI username must not contain control characters")
-    .trim()
     .refine((v) => !/\s/.test(v), "CLI username must not contain spaces"),
   /* Batas backend: password CLI 1024, community 255 sesudah
      strip. Batas 128 lama menolak kredensial sah yang backend
@@ -67,25 +68,39 @@ const schema = z.object({
      clean_community (tanpa kontrol, spasi tepi dibuang
      backend sehingga nilai ber-spasi tepi tersimpan berbeda
      dari ketikan, spasi di tengah tetap sah). */
-  cli_password: z.string().max(1024, "Maximum 1024 characters")
+  /* Karakter kontrol ditolak backend di skema dan service
+     (putaran 288): kata sandi dimasukkan per baris di prompt
+     login, newline di dalamnya tidak pernah bisa cocok apa
+     adanya. Spasi tetap sah dan nilai tidak di-strip, jadi
+     yang dinilai hanya karakter kontrolnya pada nilai
+     mentah. */
+  cli_password: z.string().refine(withinCodePoints(1024), "Maximum 1024 characters")
+    .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "CLI password must not contain control characters")
     .refine((v) => v === "" || v.trim() !== "", "Must not be only spaces"),
   snmp_port: inRange(1, 65535),
   snmp_version: z.enum(["1", "2c"]),
-  snmp_community: z.string().max(255, "Maximum 255 characters")
+  snmp_community: z.string().refine(withinCodePoints(255), "Maximum 255 characters")
     .refine((v) => v === "" || (v.trim() !== "" && v === v.trim() && !/[\u0000-\u001f\u007f]/.test(v)),
       "Must not contain control characters or leading/trailing spaces"),
-  snmp_community_rw: z.string().max(255, "Maximum 255 characters")
+  snmp_community_rw: z.string().refine(withinCodePoints(255), "Maximum 255 characters")
     .refine((v) => v === "" || (v.trim() !== "" && v === v.trim() && !/[\u0000-\u001f\u007f]/.test(v)),
       "Must not contain control characters or leading/trailing spaces"),
   max_onu_per_port: inRange(1, 256),
   /* Location dikirim ter-trim: spasi-saja lama tersimpan
-     sebagai nilai tak terlihat (putaran 272). */
-  location: z.string().max(255, "Maximum 255 characters")
-    .refine((v) => !/[\u0000-\u001f\u007f]/.test(v), "Must not contain control characters or line breaks")
-    .trim(),
+     sebagai nilai tak terlihat (putaran 272). Gerbang backend
+     location hanya menolak NUL dan >255, jadi lokasi warisan
+     berbaris baru bisa tersimpan lewat API; nilai tersimpan
+     persis lewat apa adanya dan tidak dikirim saat tak berubah
+     supaya suntingan field lain tidak terkunci (putaran 278). */
+  /* Batas dan kontrol dinilai pada nilai ter-trim seperti
+     terkirimnya; nilai tersimpan warisan dibandingkan ter-trim
+     pula supaya lokasi berbaris baru yang tidak berubah tetap
+     lewat apa adanya (putaran 314, pola masterName). */
+  location: z.string().trim().refine(withinCodePoints(255), "Maximum 255 characters")
+    .refine((v) => v === (edit?.location ?? "").trim() || !/[\u0000-\u001f\u007f]/.test(v), "Must not contain control characters or line breaks"),
   is_active: z.boolean(),
 });
-type Form = z.infer<typeof schema>;
+type Form = z.infer<ReturnType<typeof makeSchema>>;
 
 /** Kredensial tidak pernah dikirim balik, jadi field rahasia selalu mulai kosong (PRD 3.4.8). */
 const defaults = (edit: OltRow | null): Form => ({
@@ -114,7 +129,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
        berubah; mengubahnya tetap wajib IPv4 sah
        (putaran 272). */
     resolver: (async (values, context, options) => {
-      const result = await zodResolver(schema)(values, context, options);
+      const result = await zodResolver(makeSchema(edit))(values, context, options);
       if (legacyHost && values.host === legacyHost && result.errors.host) {
         const { host: _hostError, ...rest } = result.errors;
         return { values: result.values, errors: rest };
@@ -153,21 +168,47 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
      untuk menahannya di isian IP; duplikat milik tenant lain
      di luar daftar terlihat tetap dijaga backend dengan pesan
      spesifiknya (putaran 270). */
+  /* Daftar ini juga sumber baris hidup drawer: konflik
+     suntingan bersamaan dinilai dari baris server kini, bukan
+     snapshot saat drawer dibuka (putaran 288, pola konflik
+     profil TR-069 putaran 285). Penyegaran 15 detik selagi
+     drawer edit terbuka supaya baris hidupnya tidak membeku. */
   const oltList = useQuery({
     queryKey: ["olts"],
-    queryFn: () => api<Olt[]>("/api/olts"),
+    queryFn: () => apiList<Olt>("/api/olts"),
+    /* Mode buat ikut menyegar (putaran 298): penilaian
+       pasangan host+port duplikat membaca daftar yang sama. */
+    refetchInterval: 15_000,
   });
+  const live = edit ? (oltList.data?.items ?? []).find((o) => o.id === edit.id) ?? null : null;
   const watchedHost = watch("host");
   const watchedCliPort = watch("cli_port");
-  const hostPortBlock = oltList.isSuccess && isOltHost(watchedHost)
-    && /^\d+$/.test(watchedCliPort)
-    && (oltList.data ?? []).some((o) => o.id !== edit?.id
-      && o.host === watchedHost && o.cli_port === Number(watchedCliPort))
-    ? "An OLT with this IP address and CLI port already exists. Change the IP address or CLI port."
+  /* Pasangan yang dinilai hanya yang berubah dari baris edit
+     (buat selalu dinilai): pasangan tak berubah milik baris
+     ini sendiri tidak perlu pemeriksaan duplikat, sama seperti
+     indeks unik parsial backend. Daftar terpotong, gagal,
+     atau belum termuat menahan pasangan berubah dengan sebab
+     jujur, pola tabrakan host drawer Detail OLT putaran 285:
+     bentuk lama hanya menahan pada duplikat yang terlihat di
+     daftar termuat, jadi duplikat di luar potongan lolos
+     menjadi konflik umum sesudah kirim (putaran 300). */
+  const hostPortChanged = !edit || watchedHost !== edit.host
+    || (/^\d+$/.test(watchedCliPort) && Number(watchedCliPort) !== edit.cli_port);
+  const hostPortBlock = isOltHost(watchedHost) && /^\d+$/.test(watchedCliPort) && hostPortChanged
+    ? oltList.isSuccess && (oltList.data?.items ?? []).some((o) => o.id !== edit?.id
+        && o.host === watchedHost && o.cli_port === Number(watchedCliPort))
+      ? "An OLT with this IP address and CLI port already exists. Change the IP address or CLI port."
+      : oltList.data?.truncated
+        ? `The OLT list is incomplete (first ${nf.format(oltList.data.items.length)} of ${nf.format(oltList.data.total ?? 0)} loaded), so this IP address and CLI port cannot be checked for duplicates yet.`
+        : !oltList.data
+          ? oltList.isError
+            ? "The OLT list failed to load, so this IP address and CLI port cannot be checked for duplicates yet."
+            : "The OLT list has not loaded yet, so this IP address and CLI port cannot be checked for duplicates yet."
+          : undefined
     : undefined;
 
   const nameDup = oltList.isSuccess && watchedName.trim() !== ""
-    ? (oltList.data ?? []).find((o) => o.id !== edit?.id && o.name === watchedName.trim())
+    ? (oltList.data?.items ?? []).find((o) => o.id !== edit?.id && o.name === watchedName.trim())
     : undefined;
   const body = (f: Form) => {
     const out: Record<string, unknown> = {
@@ -179,23 +220,40 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
     /* Host warisan tak berubah tidak dikirim: backend hanya
        menilai host bila dikirim (putaran 272). */
     if (!(legacyHost && f.host === legacyHost)) out.host = f.host;
+    /* PATCH hanya field yang berubah (OltUpdate PatchModel):
+       kiriman penuh lama menilai ulang nilai tersimpan dan
+       menimpa suntingan bersamaan; location dibandingkan
+       ter-trim supaya lokasi warisan berbaris baru yang tidak
+       disentuh tidak terkirim (putaran 278). */
+    if (edit) {
+      if (out.name === edit.name) delete out.name;
+      if (out.cli_protocol === edit.cli_protocol) delete out.cli_protocol;
+      if (out.cli_port === edit.cli_port) delete out.cli_port;
+      if (out.snmp_port === edit.snmp_port) delete out.snmp_port;
+      if (out.snmp_version === edit.snmp_version) delete out.snmp_version;
+      if (out.max_onu_per_port === edit.max_onu_per_port) delete out.max_onu_per_port;
+      if (f.location === (edit.location ?? "").trim()) delete out.location;
+      if (f.host === edit.host) delete out.host;
+    }
     // Username CLI hanya dikirim bila diisi: daftar OLT kini
     // memaskernya, jadi nilai daftar tidak boleh menjadi isian awal.
     if (f.cli_username.trim()) out.cli_username = f.cli_username.trim();
     // Model menentukan driver per model dan bisa dikoreksi saat
     // edit (backend memvalidasi pasangan vendor/model seperti
     // buat, lalu sinkron ulang dengan driver yang benar).
-    // Vendor bukan ZTE: model tak berubah tidak dikirim supaya
-    // pasangan vendor/model warisan tidak dinilai ulang menjadi
-    // 501 pada simpan field lain (putaran 272).
-    if (!(edit && edit.vendor !== "zte" && f.model === edit.model)) out.model = f.model;
+    // Model tak berubah tidak dikirim untuk vendor apa pun:
+    // pengisian tanpa syarat lama (penghapusnya berjalan sebelum
+    // model terisi) menilai ulang model warisan di luar registry
+    // menjadi 501 pada simpan field lain (putaran 282, melengkapi
+    // penjaga vendor non-ZTE putaran 272).
+    if (!(edit && f.model === edit.model)) out.model = f.model;
     // Rahasia hanya dikirim bila diisi; kosong saat edit = kredensial lama dipertahankan.
     for (const k of ["cli_password", "snmp_community", "snmp_community_rw"] as const) {
       if (f[k]) out[k] = f[k];
     }
-    // Aktif hanya dikirim saat edit (OLT baru selalu aktif); menonaktifkan menghentikan
+    // Aktif hanya dikirim saat edit dan berubah (OLT baru selalu aktif); menonaktifkan menghentikan
     // sinkron, mengaktifkan kembali memulai ulang rantai sinkron di backend.
-    if (edit) out.is_active = f.is_active;
+    if (edit && f.is_active !== edit.is_active) out.is_active = f.is_active;
     return out;
   };
 
@@ -229,10 +287,19 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
      menjawab adalah peringatan yang menuntut pemeriksaan ACL,
      bukan keberhasilan hijau (putaran 126). */
   const [probeNote, setProbeNote] = useState<{ text: string; warn: boolean } | null>(null);
+  /* Penanda percobaan deteksi (putaran 292, pola GPS Authorize
+     putaran 290): probe.reset() hanya melepas observer dan
+     tidak menghentikan onSuccess mutasi yang sedang berjalan,
+     jadi hasil deteksi untuk host/kredensial lama tetap
+     menimpa isian sesudah operator mengubahnya selagi deteksi
+     berjalan. Suntingan isian yang dinilai deteksi dan isian
+     community manual menaikkan penandanya; hasil basi dibuang. */
+  const probeAttemptRef = useRef(0);
   const probe = useMutation({
-    mutationFn: () => {
+    mutationFn: async () => {
+      const attempt = ++probeAttemptRef.current;
       const f = getValues();
-      return api<{ community: string; community_rw: string | null; created: boolean; verified: boolean; verified_rw: boolean | null }>("/api/olts/probe-snmp-community", {
+      const r = await api<{ community: string; community_rw: string | null; created: boolean; verified: boolean; verified_rw: boolean | null }>("/api/olts/probe-snmp-community", {
         method: "POST",
         json: {
           host: f.host, vendor: edit?.vendor ?? "zte", model: f.model,
@@ -241,8 +308,10 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           snmp_port: Number(f.snmp_port), snmp_version: f.snmp_version,
         },
       });
+      return { r, attempt };
     },
-    onSuccess: (r) => {
+    onSuccess: ({ r, attempt }) => {
+      if (attempt !== probeAttemptRef.current) return;
       /* Hasil deteksi baru membatalkan hasil cek koneksi lama:
          community yang dicek sudah berganti. */
       test.reset();
@@ -286,9 +355,15 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       }
       if (name === "host" || name === "model" || name === "cli_protocol" || name === "cli_port"
         || name === "cli_username" || name === "cli_password" || name === "snmp_port" || name === "snmp_version") {
+        probeAttemptRef.current += 1;
         probeRef.current.reset();
         setProbeNote(null);
       }
+      /* Koreksi manual community ditangani di onChange
+         PasswordInput-nya (putaran 292), bukan di langganan
+         ini: setValue hasil deteksi sendiri melewati
+         langganan yang sama dan akan menghapus nota
+         keberhasilannya sendiri. */
     });
     return () => sub.unsubscribe();
   }, [watch]);
@@ -303,13 +378,87 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
     });
   };
 
+  /* Dirty dinilai dari body efektif terkirim, bukan teks mentah
+     RHF: port "022", nama ber-spasi tepi, dan community sama
+     dengan simpanan lama menyalakan Save untuk PATCH kosong yang
+     tertutup seolah tersimpan (putaran 282, pola body efektif
+     F281-22). Nilai dinilai ter-trim seperti hasil parse skema
+     saat kirim. */
+  const watchedValues = watch();
+  const effectiveDirty = edit
+    ? Object.keys(body({ ...watchedValues, name: watchedValues.name.trim(), location: watchedValues.location.trim(), cli_username: watchedValues.cli_username.trim() })).length > 0
+    : formState.isDirty;
+  /* Konflik suntingan bersamaan (putaran 288): field dalam
+     payload efektif yang juga berubah di server sejak drawer
+     dibuka dinyatakan, bukan ditimpa diam-diam. Kredensial
+     write-only dan termasker tidak dibandingkan. */
+  const oltStr = (o: Olt) => ({
+    name: o.name, host: o.host, model: o.model,
+    cli_protocol: o.cli_protocol, cli_port: String(o.cli_port),
+    snmp_port: String(o.snmp_port), snmp_version: o.snmp_version,
+    max_onu_per_port: String(o.max_onu_per_port),
+    location: (o.location ?? "").trim(), is_active: String(o.is_active),
+  });
+  const conflict = (() => {
+    if (!edit || !live) return false;
+    const trimmed = { ...watchedValues, name: watchedValues.name.trim(), location: watchedValues.location.trim(), cli_username: watchedValues.cli_username.trim() };
+    const payloadKeys = Object.keys(body(trimmed));
+    const numStr = (v: string) => (/^\d+$/.test(v.trim()) ? String(Number(v.trim())) : v.trim());
+    return snapshotConflict(oltStr(edit), {
+      name: trimmed.name, host: watchedValues.host, model: watchedValues.model,
+      cli_protocol: watchedValues.cli_protocol, cli_port: numStr(watchedValues.cli_port),
+      snmp_port: numStr(watchedValues.snmp_port), snmp_version: watchedValues.snmp_version,
+      max_onu_per_port: numStr(watchedValues.max_onu_per_port),
+      location: trimmed.location, is_active: String(watchedValues.is_active),
+    }, oltStr(live), (k) => payloadKeys.includes(k));
+  })();
+
+  /* Baris edit yang hilang dari daftar penuh (dihapus dari
+     tempat lain selagi drawer terbuka) dinyatakan dan menahan
+     simpan: bentuk lama PATCH baris yang sudah tidak ada dan
+     berakhir galat umum di kaki drawer, tanpa banner konflik
+     karena baris hidupnya kosong (putaran 294, pola dialog
+     hapus putaran 290). Daftar terpotong tidak menilai hilang:
+     baris di luar potongan memang tidak terlihat. */
+  const editGone = !!edit && oltList.isSuccess && !oltList.data?.truncated && !live;
+  const goneBlock = editGone
+    ? "This OLT no longer appears in the list. Close this drawer and check the list again."
+    : undefined;
+  /* Baris edit yang belum bisa dinilai hidupnya (daftar
+     belum termuat, gagal, atau terpotong tanpa baris ini)
+     menahan simpan field apa pun (putaran 300): penjaga
+     host+port hanya menilai pasangan berubah, jadi edit
+     nama/lokasi/kredensial lama lolos PATCH ke baris yang
+     mungkin sudah terhapus atau berubah tanpa banner
+     konflik. Baris hidup yang ditemukan di daftar terpotong
+     tetap terverifikasi. */
+  const editUnverified = !!edit && !live && !editGone
+    && (oltList.isPending || oltList.isError || !!oltList.data?.truncated);
+  /* Sebab kaki hanya yang belum tampil (putaran 590, pola
+     speed profile putaran 589): baris hilang dan belum
+     terverifikasi tampil sebagai banner, duplikat host+port
+     sebagai galat isian IP Address, jadi kaki tinggal
+     keadaan belum berubah. Penahan Save tetap rantai penuh
+     goneBlock, unverifiedBlock, dan hostPortBlock. */
+  const footerBlock = edit && !effectiveDirty ? "No changes to save yet." : undefined;
+  const unverifiedBlock = editUnverified
+    ? oltList.isError
+      ? "The OLT list failed to load, so this OLT could not be verified yet. Retry loading it before saving."
+      : oltList.data?.truncated
+        ? "The OLT list is incomplete and this OLT is not in the loaded rows, so it could not be verified yet."
+        : "The OLT list has not loaded yet, so this OLT could not be verified yet."
+    : undefined;
+
   return (
     <Drawer
-      title={edit ? `Edit ${edit.name}` : "Add OLT"}
+      /* Nama OLT boleh berulang (host yang membedakan): judul
+         drawer OLT senama berhost seperti pemilih OLT lain
+         (putaran 324, pola label berhost putaran 318). */
+      title={edit ? `Edit ${oltOptionLabel(oltList.data?.items ?? [], edit, !!oltList.data?.truncated)}` : "Add OLT"}
       onClose={onClose}
-      dirty={formState.isDirty}
-      disabled={(edit ? !formState.isDirty : false) || !!hostPortBlock}
-      disabledReason={hostPortBlock}
+      dirty={effectiveDirty}
+      disabled={(edit ? !effectiveDirty : false) || !!goneBlock || !!unverifiedBlock || !!hostPortBlock}
+      disabledReason={footerBlock}
       onSubmit={handleSubmit(async (f) => {
         // Secret wajib saat create (backend min 1), opsional saat edit
         // (kosong = kredensial lama dipertahankan) — Zod tidak tahu mode edit.
@@ -324,7 +473,15 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
           // gagal deteksi menghentikan simpan dengan sebabnya tampil
           // di panel community (operator bisa beralih manual).
           try {
-            const r = await probe.mutateAsync();
+            const { r, attempt } = await probe.mutateAsync();
+            /* Isian berubah selagi deteksi simpan berjalan:
+               community hasil deteksi menilai isian lama,
+               jadi simpan berhenti dan operator meninjau
+               ulang formulirnya (putaran 292). */
+            if (attempt !== probeAttemptRef.current) {
+              setProbeNote({ text: "The form changed while detection was running, so the detected community was not applied. Review the form and save again.", warn: true });
+              return;
+            }
             f = { ...f, snmp_community: r.community, snmp_community_rw: r.community_rw ?? f.snmp_community_rw };
           } catch {
             return;
@@ -336,18 +493,40 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         save.mutate(f);
       })}
       busy={save.isPending || probe.isPending}
+      /* Sibuk drawer ini dua fase: deteksi community (tombol
+         Detect mandiri, atau fase deteksi di awal Save mode
+         otomatis) dan simpan itu sendiri. Label bawaan
+         DrawerShell Saving… membuat deteksi mandiri terbaca
+         seolah OLT sedang disimpan padahal belum ada yang
+         terkirim ke server aplikasi, jadi fase deteksi
+         menyebut dirinya Detecting… seperti tombol Detect
+         di badan drawer (putaran 387). */
+      busyLabel={save.isPending ? "Saving…" : "Detecting…"}
       error={save.error?.message}
     >
+      {editGone && <NoticeBanner tone="warn" role="status" className="mb-4">This OLT no longer appears in the list. It may have been deleted while you were editing; close this drawer and check the list again.</NoticeBanner>}
+      {editUnverified && (
+        <NoticeBanner tone="warn" role="status" flex className="mb-4">
+          {unverifiedBlock}
+          <Button size="sm" variant="secondary" aria-label="Try Again loading the OLT list" onClick={(e) => void retryRestoringFocus(() => oltList.refetch(), e.currentTarget.closest('form, [role="dialog"]'))} busy={oltList.isFetching}>Try Again</Button>
+        </NoticeBanner>
+      )}
+      {conflict && <NoticeBanner tone="warn" role="status" className="mb-4">This OLT changed on the server while you were editing. Saving sends only your changed fields and overwrites the same fields; review before saving.</NoticeBanner>}
       <Field label="Name" required error={formState.errors.name?.message}
              hint={nameDup ? `Another OLT already uses this name (${nameDup.host}). Names can repeat; the host tells them apart.` : undefined}>
-        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" spellCheck={false} placeholder="Example: WNG" {...register("name")} />
+        <input className={input} autoFocus={shouldAutoFocus()} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" placeholder="Example: WNG" {...register("name")} />
       </Field>
+      {/* Pemeriksaan duplikat nama dan host+port di atas menilai
+          daftar OLT termuat; daftar terpotong plafon master
+          (putaran 286) tidak boleh mengaku pemeriksaan itu
+          menilai seluruh OLT. Backend tetap penegak terakhir. */}
+      <MasterListNote list={oltList.data} noun="OLTs" hint="Saving a changed IP address or CLI port waits until the full OLT list loads, so duplicates beyond the loaded rows are not missed." variant="inline" className="mb-3.5" />
       <Field label="Location" error={formState.errors.location?.message}>
         <input className={input} autoComplete="off" placeholder="Example: Wonogiri" {...register("location")} />
       </Field>
       <Field label="IP Address" required error={formState.errors.host?.message ?? hostPortBlock}
              hint={legacyHost && watchedHost === legacyHost ? "This saved host is not an IPv4 address. It stays unchanged unless you replace it with a valid IPv4 address." : undefined}>
-        <input className={monoInput} autoComplete="off" spellCheck={false} inputMode="decimal" placeholder="Example: 192.168.1.2" {...register("host")} />
+        <input className={monoInput} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" inputMode="decimal" placeholder="Example: 192.168.1.2" {...register("host")} />
       </Field>
       {/* Enam isian berpasangan dua kolom: Port CLI tidak lagi sendirian
           separuh lebar dengan sel kosong di sebelahnya. */}
@@ -406,7 +585,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         {/* Mono seperti isian username Users: ID masuk CLI
             adalah kode, sans lama membuatnya terbaca kata
             (putaran 152). */}
-        <input className={monoInput} autoComplete="off" spellCheck={false} placeholder={edit ? "Saved, not shown" : "Example: admin"} {...register("cli_username")} />
+        <input className={monoInput} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" placeholder={edit ? "Saved, not shown" : "Example: admin"} {...register("cli_username")} />
       </Field>
       {/* shouldDirty wajib pada setValue password: tanpa itu RHF tidak
           menandai form kotor, Simpan tetap mati dan guard buang perubahan
@@ -421,7 +600,7 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
         <SegmentedControl
           label="How to enter the SNMP community"
           value={communityMode}
-          onChange={(m) => { setCommunityMode(m); setProbeNote(null); probe.reset(); }}
+          onChange={(m) => { probeAttemptRef.current += 1; setCommunityMode(m); setProbeNote(null); probe.reset(); }}
           /* Label segmen pendek: "Otomatis dari device" nowrap
              meluber dari separuh segmen di ponsel kecil; penjelasan
              lengkapnya paragraf di bawah kontrol ini. */
@@ -448,12 +627,25 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
                   memindahkan fokus ke isian pertama yang kurang
                   (pola Baca dari OLT Speed Profile); petunjuk di
                   bawah tetap tampil sebelum klik pertama. */}
+              {/* Sebab terhalang vendor/host tidak sah masuk nama
+                  aksesibel (putaran 331): petunjuk di bawah hanya
+                  menampung isian kosong, jadi tombol terhalang
+                  vendor non-ZTE atau host terisi tetapi tidak sah
+                  lama bernama polos tanpa sebab, satu-satunya
+                  tombol blocked rute fokus tanpa kualifikasi. */}
               <Button blocked={!!vendorBlock || !isOltHost(watch("host")) || !watch("cli_username") || !watch("cli_password")}
+                      aria-label={probe.isPending ? "Detecting… (Detect from device)" : vendorBlock ? `Detect from device (${vendorBlock})` : watch("host") && !isOltHost(watch("host")) ? "Detect from device (enter a valid IPv4 address first)" : undefined}
                       aria-describedby={!probe.isPending && (!watch("host") || !watch("cli_username") || !watch("cli_password")) ? "olt-probe-hint" : undefined}
                       disabled={probe.isPending} busy={probe.isPending}
                       onClick={async () => {
                         const f = getValues();
-                        if (vendorBlock) { setProbeNote({ text: vendorBlock, warn: true }); return; }
+                        /* Sebab vendor sudah petunjuk isian OLT
+                           Type, nota deteksi yang sama persis
+                           menduplikasinya (putaran 596): klik
+                           menandai isian itu seperti Check
+                           connection di bawah, galatnya
+                           menggantikan petunjuknya. */
+                        if (vendorBlock) { setError("model", { message: vendorBlock }); focusFirstInvalid(); return; }
                         if (!isOltHost(f.host)) { setError("host", { message: "Detection needs a valid IPv4 address; this saved host is not IPv4." }); focusFirstInvalid(); return; }
                         const missing = [
                           !f.host.trim() ? "host" : null,
@@ -470,11 +662,12 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
                         }
                         /* Nilai terisi tetapi tidak sah (host bukan
                            unicast, port di luar rentang, username
-                           ber-spasi) dinilai skema dulu: deteksi lama
-                           mengirimnya apa adanya menjadi galat 422
-                           umum yang tidak menunjuk isiannya
-                           (putaran 266). */
-                        if (!(await trigger(["host", "cli_port", "snmp_port", "cli_username", "model"]))) {
+                           ber-spasi, kata sandi CLI berkarakter
+                           kontrol putaran 288) dinilai skema dulu:
+                           deteksi lama mengirimnya apa adanya
+                           menjadi galat 422 umum yang tidak
+                           menunjuk isiannya (putaran 266). */
+                        if (!(await trigger(["host", "cli_port", "snmp_port", "cli_username", "cli_password", "model"]))) {
                           focusFirstInvalid();
                           return;
                         }
@@ -514,13 +707,15 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
              required={!edit && communityMode === "manual"} error={formState.errors.snmp_community?.message}>
         <PasswordInput label="SNMP Community (read)" value={watch("snmp_community") ?? ""}
                        placeholder={communityMode === "auto" ? (edit ? "Filled in after Detect" : "Filled in on Save or Detect") : undefined}
-                       onChange={(v) => setValue("snmp_community", v, { shouldValidate: true, shouldDirty: true })} />
+                       /* Koreksi manual membatalkan deteksi berjalan
+                          dan nota deteksi sebelumnya (putaran 292). */
+                       onChange={(v) => { probeAttemptRef.current += 1; setProbeNote(null); setValue("snmp_community", v, { shouldValidate: true, shouldDirty: true }); }} />
       </Field>
       <Field label={edit ? "SNMP Community (write) (leave empty to keep)" : "SNMP Community (write)"}
              error={formState.errors.snmp_community_rw?.message}>
         <PasswordInput label="SNMP Community (write)" value={watch("snmp_community_rw") ?? ""}
                        placeholder={communityMode === "auto" ? (edit ? "Filled in after Detect" : "Filled in on Save or Detect") : undefined}
-                       onChange={(v) => setValue("snmp_community_rw", v, { shouldValidate: true, shouldDirty: true })} />
+                       onChange={(v) => { probeAttemptRef.current += 1; setProbeNote(null); setValue("snmp_community_rw", v, { shouldValidate: true, shouldDirty: true }); }} />
       </Field>
       {/* Pemilik utama hanya ditampilkan sebagai teks statis, bukan field yang
           bisa diedit. Akses OLT per user diatur Superadmin di
@@ -548,7 +743,9 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
       <div className={wrapCenterRow}>
         {/* Terhalang, bukan mati diam: klik tanpa community menandai
             isian community dengan sebabnya (pola Deteksi di atas). */}
-        <Button blocked={!!vendorBlock || !isOltHost(watch("host")) || !watch("snmp_community")} aria-describedby={!watch("snmp_community") ? "olt-test-hint" : undefined} disabled={test.isPending} busy={test.isPending}
+        {/* Sebab terhalang vendor/host tidak sah masuk nama
+            aksesibel seperti Deteksi di atas (putaran 331). */}
+        <Button blocked={!!vendorBlock || !isOltHost(watch("host")) || !watch("snmp_community")} aria-label={test.isPending ? "Checking… (Check connection)" : vendorBlock ? `Check connection (${vendorBlock})` : watch("host") && !isOltHost(watch("host")) ? "Check connection (enter a valid IPv4 address first)" : undefined} aria-describedby={!watch("snmp_community") ? "olt-test-hint" : undefined} disabled={test.isPending} busy={test.isPending}
                 onClick={async () => {
                   if (vendorBlock) { setError("model", { message: vendorBlock }); focusFirstInvalid(); return; }
                   if (!isOltHost(getValues("host"))) { setError("host", { message: "The connection test needs a valid IPv4 address; this saved host is not IPv4." }); focusFirstInvalid(); return; }
@@ -589,8 +786,12 @@ function OltDrawer({ edit, onClose }: { edit: OltRow | null; onClose: () => void
   );
 }
 
-/** Hapus: diblok bila masih ada ONU kecuali nama OLT diketik ulang (PRD 3.4.8). */
-function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
+/** Hapus: diblok bila masih ada ONU kecuali nama OLT diketik ulang (PRD 3.4.8).
+ *  `olt` adalah baris hidup daftar (putaran 290): nama yang
+ *  diketik dan kebutuhan ketik-nama dinilai dari nama serta
+ *  hitungan ONU terkini, bukan potret klik; `gone` berarti
+ *  barisnya sudah tidak ada di daftar hidup. */
+function DeleteDialog({ olt, label, gone, onClose }: { olt: OltRow; label: string; gone: boolean; onClose: () => void }) {
   const qc = useQueryClient();
   const [typed, setTyped] = useState("");
   const needsName = olt.onu_count > 0;
@@ -608,8 +809,13 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
   });
   return (
     <ConfirmShell
-      title={`Delete ${olt.name}?`}
-      body={needsName
+      /* Judul berhost untuk OLT senama: ketik-nama di bawah
+         menilai nama polos, jadi judulnya yang memastikan
+         OLT mana yang akan dihapus (putaran 324). */
+      title={`Delete ${label}?`}
+      body={gone
+        ? "This OLT no longer appears in the list. Close this dialog and check the list again."
+        : needsName
         ? `${nf.format(olt.onu_count)} ${pluralUnit("ONU", olt.onu_count)} will also be deactivated in the application; the device is not touched.`
         : "The OLT will be deleted from the application; the device is not touched."}
       action="Delete" dirty={needsName && typed !== ""}
@@ -617,10 +823,12 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
       onClose={onClose}
       error={del.isError ? del.error.message : undefined}
       busy={del.isPending}
-      disabled={needsName && typed !== olt.name}
-      disabledReason={needsName && typed !== olt.name ? `Type "${olt.name}" exactly to enable the Delete button.` : undefined}
+      /* Baris hilang sudah kalimat badan dan ketik nama sudah
+         petunjuk serta galat isiannya, sebab kaki yang sama
+         dibuang (putaran 594). */
+      disabled={gone || (needsName && typed !== olt.name)}
     >
-      {needsName && (
+      {needsName && !gone && (
         <div className="mt-4">
           {/* Tombol Hapus mati sampai nama sama persis: sebabnya
               dinyatakan di isian, bukan dibiarkan operator menebak
@@ -636,6 +844,7 @@ function DeleteDialog({ olt, onClose }: { olt: OltRow; onClose: () => void }) {
               className={input}
               autoFocus={shouldAutoFocus()}
               autoComplete="off"
+              spellCheck={false} autoCapitalize="none" autoCorrect="off"
               value={typed}
               onChange={(e) => { if (del.isError) del.reset(); setTyped(e.target.value); }}
             />
@@ -650,7 +859,42 @@ export function OltManagement() {
   const { me } = useAuth();
   const qc = useQueryClient();
   const navigate = useNavigate();
-  const [q, setQ] = useState("");
+  /* Pencarian hidup di alamat seperti Unconfigured (putaran 272):
+     kembali dari Detail OLT dan refresh lama membuang pencarian,
+     dan daftar tersaring tidak bisa di-deep-link. Batas backend
+     /api/olts/rows: search maksimal 100 karakter per code point;
+     q berkarakter kontrol dibuang per karakter seperti sanitasi
+     q Configured/Logs (putaran 280). */
+  const [params, setParams] = useSearchParams();
+  const rawQ = params.get("q") ?? "";
+  const q = [...rawQ].filter((c) => !/[\u0000-\u001f\u007f]/.test(c)).slice(0, 100).join("");
+  /* Halaman ikut hidup di alamat (whitelist {q, page}):
+     kembali dari Detail OLT dan refresh lama mengembalikan ke
+     halaman 1 walau pencariannya bertahan (putaran 282). */
+  const rawPage = Number(params.get("page"));
+  const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(10000, Math.floor(rawPage)) : 1;
+  const setPage = (v: number) => {
+    const p = new URLSearchParams();
+    if (q !== "") p.set("q", q);
+    if (v > 1) p.set("page", String(v));
+    setParams(p, { replace: true });
+  };
+  const setQ = (v: string) => {
+    const p = new URLSearchParams();
+    if (v !== "") p.set("q", v);
+    setParams(p, { replace: true });
+  };
+  /* Alamat dibangun ulang dari whitelist {q, page} saja: kunci
+     asing dan duplikat ikut dibuang supaya alamat tidak mengaku
+     saringan yang tidak diterapkan halaman (putaran 276, pola
+     Graph Data putaran 275). */
+  useEffect(() => {
+    const clean = new URLSearchParams();
+    if (q !== "") clean.set("q", q);
+    if (params.get("page") !== null) clean.set("page", String(page));
+    if (clean.toString() !== params.toString()) setParams(clean, { replace: true });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params]);
   // Kotak cari controlled + debounce 300ms seperti Configured:
   // pencarian menyaring di server, tiap ketikan tanpa debounce
   // adalah satu permintaan API.
@@ -664,41 +908,140 @@ export function OltManagement() {
   }, [searchText]);
   const [drawer, setDrawer] = useState<{ edit: OltRow | null } | null>(null);
   const [remove, setRemove] = useState<OltRow | null>(null);
-  const isSuper = me.role === "superadmin";
-  const allowed = me.role !== "user";
+  const openRemove = (o: OltRow) => setRemove(o);
+  const isSuper = roleIs(me.role, "superadmin");
+  const allowed = isManagerRole(me.role);
   const olts = useQuery({
     queryKey: ["olts", "rows", q.trim()],
-    queryFn: () => api<OltRow[]>(`/api/olts/rows${qs({ search: q.trim() })}`),
+    /* apiList, bukan api polos (putaran 300): /api/olts/rows
+       berplafon MASTER_LIST_MAX sejak putaran 296 backend dan
+       totalnya di header X-Total-Count; bentuk polos lama
+       membuang total itu sehingga hitungan judul membaca
+       baris termuat sebagai seluruh daftar dan dialog hapus
+       memvonis hilang dari daftar yang mungkin terpotong. */
+    queryFn: () => apiList<OltRow>(`/api/olts/rows${qs({ search: q.trim() })}`),
     enabled: allowed,
+    /* Daftar menyegar semenit (putaran 300): status koneksi
+       dan hitungan online lama membeku sampai fokus jendela;
+       dialog hapus mempercepatnya ke 15 detik. */
+    refetchInterval: remove ? 15_000 : 60_000,
   });
+  /* Try Again TableCard yang berhasil melepas keadaan galat
+     atau banner basi dari DOM bersama tombol yang terfokus,
+     jadi fokus jatuh ke body tepat saat daftar pulih; pindah
+     ke isian cari, kontrol pertama halaman yang sama dengan
+     tujuan Clear search, ditunda satu frame; Try Again yang
+     gagal lagi tetap dipulihkan Button ke tombolnya sendiri
+     (pola Speed Profile putaran 506). */
+  const retryOlts = async () => {
+    const r = await olts.refetch();
+    if (!r.isError) requestAnimationFrame(() => focusFirstVisible('main input[type="search"]'));
+  };
+  const removeLive = remove ? liveRowById(olts.data?.items, remove.id) : undefined;
+  /* Vonis hilang dinilai dari daftar tak tersaring, bukan
+     daftar pencarian (putaran 300): OLT yang diganti namanya
+     operator lain hingga keluar dari saringan pencarian
+     lama terbaca hilang padahal masih ada. Daftar pencarian
+     tetap sumber hitungan dialog; vonis hanya dari daftar
+     utuh tak tersaring yang menyegar selagi dialog terbuka. */
+  const oltsAll = useQuery({
+    queryKey: ["olts"],
+    queryFn: () => apiList<Olt>("/api/olts"),
+    enabled: allowed && !!remove,
+    refetchInterval: remove ? 15_000 : false,
+  });
+  const removeGone = !!remove && oltsAll.isSuccess && !oltsAll.data?.truncated
+    && !(oltsAll.data?.items ?? []).some((o) => o.id === remove.id);
+  const removeShown = removeLive ?? remove;
   // Cek koneksi per baris = job ke worker (DESIGN 13: aksi ke OLT tidak pernah sinkron).
   // Target baris yang diklik disimpan supaya label tombolnya saja yang berubah
   // menjadi "Mengecek…" — tombol baris lain tetap mati selama mutasi bersama
   // berjalan (mencegah dua job bersamaan), tapi tidak lagi mati tanpa penjelasan.
   const [recheckTarget, setRecheckTarget] = useState<number | null>(null);
+  /* Job cek koneksi ditelusuri (putaran 292, pola push Speed
+     Profile putaran 282): bentuk lama hanya menandai tombol
+     selagi POST pembuatan job berjalan, lalu tombol menyala
+     lagi tanpa jejak apa pun selagi jobnya berjalan di OLT,
+     sehingga klik kedua mengantrekan job ganda dan hasil job
+     pertama tidak pernah terlihat di halaman ini. */
+  /* Jejak cek ditambahkan, bukan digantikan (putaran 294,
+     pola jejak pindai Unconfigured putaran 272): bentuk satu
+     job lama membuat cek OLT kedua melepas JobTrace job
+     pertama dari DOM dan menyalakan lagi tombol OLT pertama
+     selagi jobnya masih berjalan, sehingga klik berikutnya
+     mengantrekan cek ganda. Status berjalan dibaca dari cache
+     query job yang sama dengan JobTrace (kunci ["jobs", id]). */
+  const [recheckJobs, setRecheckJobs] = useState<{ jobId: number; oltId: number }[]>([]);
   const recheck = useMutation({
     mutationFn: (olt: OltRow) => api<{ job_id: number }>(`/api/olts/${olt.id}/test`, { method: "POST" }),
-    onSuccess: () => { setRecheckTarget(null); qc.invalidateQueries({ queryKey: ["olts"] }); },
+    onSuccess: (r, olt) => { setRecheckTarget(null); setRecheckJobs((prev) => [...prev.filter((s) => s.jobId !== r.job_id), { jobId: r.job_id, oltId: olt.id }]); qc.invalidateQueries({ queryKey: ["olts"] }); },
     onError: () => setRecheckTarget(null),
   });
+  const recheckJobStates = useQueries({
+    queries: recheckJobs.map((s) => ({
+      queryKey: ["jobs", s.jobId],
+      queryFn: () => api<Job>(`/api/jobs/${s.jobId}`),
+      retry: false,
+      refetchInterval: (q: { state: { error: unknown; data?: Job } }) =>
+        q.state.error || (q.state.data && jobIsDone(q.state.data.status)) ? false as const : 3000,
+    })),
+  });
+  /* Status job yang gagal dibaca bukan bukti job selesai
+     (putaran 300): bentuk lama mengecualikan isError dari
+     penilaian berjalan sehingga tombol menyala lagi dan klik
+     kedua mengantrekan cek ganda selagi job lama mungkin
+     masih berjalan; JobTrace-nya sendiri menyatakan galat
+     dengan Try Again. */
+  const recheckRunningFor = (oltId: number) => recheckJobs.some((s, i) =>
+    s.oltId === oltId && !(recheckJobStates[i]?.data && jobIsDone(recheckJobStates[i].data.status)));
+  const recheckUnknownFor = (oltId: number) => recheckJobs.some((s, i) =>
+    s.oltId === oltId && recheckJobStates[i]?.isError && !(recheckJobStates[i]?.data && jobIsDone(recheckJobStates[i].data.status)));
+  /* Jejak dibatasi enam hanya dengan membuang job yang
+     sudah DONE tertua (putaran 300): slice(-6) lama membuang
+     jejak tertua apa pun statusnya, jadi cek ketujuh melepas
+     JobTrace job yang masih berjalan dan menyalakan lagi
+     tombol OLT-nya. */
+  useEffect(() => {
+    if (recheckJobs.length <= 6) return;
+    const doneIdx = recheckJobs.findIndex((_s, i) => recheckJobStates[i]?.data && jobIsDone(recheckJobStates[i].data.status));
+    if (doneIdx >= 0) setRecheckJobs((prev) => prev.filter((_, i) => i !== doneIdx));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [recheckJobs, recheckJobStates]);
+  const recheckBusyFor = (o: OltRow) =>
+    (recheckTarget === o.id && recheck.isPending) || recheckRunningFor(o.id);
   const recheckLabel = (o: OltRow) =>
-    recheckTarget === o.id && recheck.isPending ? "Checking…" : "Check connection";
+    recheckBusyFor(o) ? "Checking…" : "Check connection";
+  /* Label identitas OLT berhost bila senama (putaran 324):
+     nama OLT boleh berulang dan host yang membedakannya
+     (petunjuk drawer), jadi nama aksesibel tombol, kartu,
+     tautan baris, banner, dan dialog hapus memakai label
+     yang sama dengan pemilih OLT halaman lain; teks nama
+     terlihat tetap polos karena kolom IP di sebelahnya. */
+  const oltLabelOf = (o: OltRow) => oltOptionLabel(olts.data?.items ?? [], o, !!olts.data?.truncated);
   /* OLT nonaktif ditolak backend untuk antre job manual
      (get_olt_for_action): tombolnya terhalang beralasan, bukan
      mengirim job yang pasti konflik (putaran 266). */
-  const recheckAria = (o: OltRow) => !o.is_active
-    ? `Check connection for ${o.name} (OLT is inactive; enable it first)`
-    : recheck.isPending && recheckTarget !== o.id
-      ? `Check connection for ${o.name} (waiting for another OLT connection check to finish)`
-      : `Check connection for ${o.name}`;
+  /* Sibuk diawali Checking… seperti teks terlihatnya, sasaran
+     OLT tetap ikut (putaran 353). */
+  const recheckAria = (o: OltRow) => recheckBusyFor(o)
+    ? `Checking… connection for ${oltLabelOf(o)}`
+    : !o.is_active
+    ? `Check connection for ${oltLabelOf(o)} (OLT is inactive; enable it first)`
+    : recheckUnknownFor(o.id)
+      ? `Check connection for ${oltLabelOf(o)} (the previous check status could not be read; retry reading it first)`
+      : recheckRunningFor(o.id)
+      ? `Check connection for ${oltLabelOf(o)} (a connection check is already running)`
+      : recheck.isPending && recheckTarget !== o.id
+        ? `Check connection for ${oltLabelOf(o)} (waiting for another OLT connection check to finish)`
+        : `Check connection for ${oltLabelOf(o)}`;
   // Lebar persen total 100 seperti tabel lain (audit 2026-12-03): layout
   // auto membuat kolom renggang mengikuti isi terpanjang. Pemilik hanya
   // untuk superadmin, jadi lebar Nama OLT menyesuaikan.
   const columns = [
     { label: "OLT Name", className: isSuper ? "w-[8%] 2xl:w-[7%]" : "w-[10%] xl:w-[9%]" },
-    { label: "IP Address", className: isSuper ? "w-[10%] text-right" : "w-[11%] text-right" },
-    { label: "Type", className: isSuper ? "hidden w-[8%] xl:table-cell 2xl:w-[7%]" : "hidden w-[10%] xl:table-cell 2xl:w-[9%]" },
-    ...(isSuper ? [{ label: "Owner", className: "w-[9%] xl:w-[8%] 2xl:w-[7%]" }] : []),
+    { label: "IP Address", className: isSuper ? "w-[10%] text-right 2xl:w-[9%]" : "w-[11%] text-right 2xl:w-[10%]" },
+    { label: "Type", className: isSuper ? "hidden w-[8%] xl:table-cell 2xl:w-[5%]" : "hidden w-[10%] xl:table-cell 2xl:w-[7%]" },
+    ...(isSuper ? [{ label: "Owner", className: "w-[9%] xl:w-[8%] 2xl:w-[6%]" }] : []),
     /* Connection Status 12/13% tanpa nowrap (putaran 248):
        kepala Inggris "CONNECTION STATUS" butuh ±129px teks +
        28px bantalan sel = ±157px satu baris; nowrap lama hanya
@@ -723,8 +1066,25 @@ export function OltManagement() {
        putaran 134). Di 2xl kini 15/16% (putaran 274): tabel
        ±1356px pada layar 1600px memberi ±203/217px, tetap di
        atas kebutuhan isi ±185px, dan 1%nya membiayai Actions
-       2xl 20% di bawah. */
-    { label: "ONUs Online", className: isSuper ? "w-[14%] text-right 2xl:w-[15%]" : "w-[16%] text-right 2xl:w-[16%]" },
+       2xl 20% di bawah. Di 2xl kini 14/15% (putaran 275):
+       tangkapan sesudah 274 membuktikan Actions 20% masih
+       menurunkan Delete ke baris kedua di 1600px, jadi 1%
+       lagi dari kolom ini (segmen LOS tetap bisa turun baris
+       jujur lewat flex-wrap selnya) dan 1% dari Type 2xl
+       membiayai Actions 22% di bawah. Di 2xl kini 17% kedua
+       peran (putaran 417): probe DOM 1600px membuktikan sel
+       14% superadmin hanya 190px kolom dan 162px isi sesudah
+       bantalan 28px, di bawah kebutuhan bar 36px + celah +
+       hitungan ribuan "1,923/2,089" + celah + "19 LOS"
+       sekitar 194px, jadi segmen LOS OLT terbesar selalu
+       turun baris dan tinggi baris tidak seragam (tangkapan
+       417); taksiran lama membandingkan kebutuhan isi dengan
+       lebar kolom tanpa bantalan. Dananya IP 2xl -1% (isi IP
+       12 karakter mono muat di 9/10%), Type 2xl -1% (isi
+       ZTE/model memang membungkus dua baris), dan Owner 2xl
+       -1% superadmin (nama pemilik membungkus apa adanya);
+       jumlah 2xl tetap 100% kedua peran. */
+    { label: "ONUs Online", className: isSuper ? "w-[14%] text-right 2xl:w-[17%]" : "w-[16%] text-right 2xl:w-[17%]" },
     /* Temperature 10% mulai xl (putaran 244): kepala "TEMPERATURE"
        11px uppercase ber-tracking butuh ±83px teks + 28px bantalan
        sel = ±111px; 6/7% lama (±76-85px pada tabel 1264-1424px)
@@ -746,8 +1106,9 @@ export function OltManagement() {
        "10 Dec 2026," / "01:11" di desktop 1600px (tangkapan
        sebelum 252) sehingga selnya tiga baris dan tidak sejajar
        tabel tanggal lain. 13% memberi ±176px. Dananya dari
-       Temperature 2xl 9% di atas dan Type superadmin 2xl 7%
-       (±95px, isi "ZTE C320" ±62px + bantalan tetap muat);
+       Temperature 2xl 9% di atas dan Type superadmin 2xl
+       (kini 6% sejak putaran 275, isi "ZTE C320" membungkus
+       dua baris tanpa meninggikan baris PairedTime);
        ONUs Online dan Actions 2xl diseimbangkan lagi pada
        putaran 274 (lihat komentar Actions) tanpa mengubah
        lebar sel ini.
@@ -757,7 +1118,7 @@ export function OltManagement() {
        diambil dari ONUs Online sampai bar dan hitungannya ikut
        turun baris. Jumlah 2xl tetap 100% kedua peran. */
     { label: "Last Sync", className: isSuper ? "w-[12%] text-right 2xl:w-[13%]" : "w-[13%] text-right" },
-    // Aksi 20% di bawah xl, 18% di xl, 20% di 2xl: tiga
+    // Aksi 20% di bawah xl, 18% di xl, 22% di 2xl: tiga
     // tombolnya (Edit, Check connection, Delete) terukur ±270px
     // pada tangkapan sesudah putaran 248, bukan ±210px taksiran
     // putaran 63, sehingga 15% lama di 2xl (±214px) membuat
@@ -765,34 +1126,63 @@ export function OltManagement() {
     // 2xl (±244px pada tabel ±1356px layar 1600px) ternyata
     // masih di bawah ±270px sehingga Delete selalu turun baris
     // kedua dan baris tabel meninggi (tangkapan sebelum 274);
-    // 20% 2xl (±271px) menampungnya sebaris, dananya dari ONUs
-    // Online 2xl −1% (tetap di atas kebutuhan isinya) dan
-    // Owner/Tipe 2xl −1% (isi pendek, nama panjang membungkus
-    // jujur). Baris aksinya tetap membungkus sebagai penjaga
-    // terakhir di xl ke bawah. Tipe dan Temperature tampil
-    // mulai xl; di bawah itu ruangnya untuk bar ONU online dan
-    // Aksi, nilainya tetap ada di kartu di bawah lg dan di
-    // Detail OLT.
-    { label: "Actions", className: "w-[20%] text-right xl:w-[18%] 2xl:w-[20%]" },
+    // 20% 2xl (±271px kolom, ±243px isi sesudah bantalan sel
+    // 28px) pun masih menurunkan Delete (tangkapan sesudah
+    // 274): kebutuhan isinya ±261px (tiga tombol px-3 + dua
+    // celah), bukan ±270px kolom. 22% 2xl (±298px kolom,
+    // ±270px isi) menampungnya sebaris dengan sisa ±9px,
+    // dananya dari ONUs Online 2xl −1% dan Type 2xl −1%
+    // (isi "ZTE C320" membungkus dua baris di 6% superadmin
+    // tanpa meninggikan baris yang sudah dua baris oleh
+    // PairedTime; admin 8% tetap satu baris). Baris aksinya
+    // nowrap mulai 2xl (lebar tabel tetap di batas wadah
+    // 1440px sehingga tidak ada lebar 2xl yang lebih sempit)
+    // dan tetap membungkus sebagai penjaga di xl ke bawah.
+    // Tipe dan Temperature tampil mulai xl; di bawah itu
+    // ruangnya untuk bar ONU online dan Aksi, nilainya tetap
+    // ada di kartu di bawah lg dan di Detail OLT.
+    { label: "Actions", className: "w-[20%] text-right xl:w-[18%] 2xl:w-[22%]" },
   ];
-  const connected = (olts.data ?? []).filter((o) => o.status === "online").length;
+  /* Status OLT nonaktif membeku sejak penonaktifan (bisa
+     online dari berminggu-minggu lalu): terhubung hanya
+     dinilai dari OLT aktif berstatus online, cermin gerbang
+     known Dashboard putaran 266-272. OLT nonaktif dinyatakan
+     segmen tersendiri supaya hitungannya tetap menjumlah
+     jujur (putaran 314). */
+  const connected = (olts.data?.items ?? []).filter((o) => o.is_active && oltStatusIs(o.status, "online")).length;
+  const inactive = (olts.data?.items ?? []).filter((o) => !o.is_active).length;
 
   // Daftar OLT terpaginasi 20 per halaman seperti daftar settings
   // lain; hitungan terdaftar/terhubung di judul tetap dari daftar
   // penuh hasil pencarian, bukan dari halaman ini.
   const PAGE_SIZE = 20;
-  const [page, setPage] = useState(1);
-  useEffect(() => { setPage(1); }, [q]);
-  const allRows = olts.data ?? [];
+  const allRows = olts.data?.items ?? [];
+  /* Segmen tidak terhubung subjudul hanya tampil bila ada
+     (putaran 480, pola segmen inactive di bawahnya): keadaan
+     sehat semua terhubung lama selalu membaca "3 registered
+     · 3 connected · 0 not connected" di desktop dan mobile,
+     segmen nolnya murni keramaian karena selisihnya sudah
+     terbaca dari dua segmen pertama. Bila ada yang tidak
+     terhubung segmennya tetap tampil dengan hitungannya. */
+  const notConnected = allRows.length - connected - inactive;
+  const serverTotal = olts.data?.total ?? allRows.length;
   const pages = Math.max(1, Math.ceil(allRows.length / PAGE_SIZE));
   const safePage = Math.min(page, pages);
   const pageRows = allRows.slice((safePage - 1) * PAGE_SIZE, safePage * PAGE_SIZE);
+  /* Alamat disamakan ke halaman tampil (putaran 300): sesudah
+     baris terakhir halaman akhir terhapus, tampilan terjepit
+     ke halaman sebelumnya tetapi URL lama tetap mengaku
+     halaman yang tidak ditampilkan. */
+  useEffect(() => {
+    if (olts.isSuccess && page > pages) setPage(safePage);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [olts.isSuccess, page, pages]);
 
   // Peran User tidak punya halaman ini (PRD 3.7); backend juga menolak 403.
   if (!allowed) return <Navigate to="/" replace />;
 
   const addButton = (
-    <Button variant="fiber" data-add-olt onClick={() => setDrawer({ edit: null })}><Plus size={14} aria-hidden /> Add OLT</Button>
+    <Button variant="fiber" data-add-olt aria-haspopup="dialog" aria-expanded={drawer !== null && drawer.edit === null} onClick={() => setDrawer({ edit: null })}><Plus size={14} aria-hidden /> Add OLT</Button>
   );
   /* Satu tombol tambah saja (pola Unconfigured Tahap 4): tombol judul
    * disembunyikan saat empty state tampil supaya tombol yang sama tidak
@@ -800,7 +1190,7 @@ export function OltManagement() {
    * keadaan kosong sungguhan: teks kosong menyatakan tidak ada yang
    * cocok dan tombol judul tetap tampil. */
   const searching = q.trim() !== "";
-  const isEmpty = olts.isSuccess && (olts.data ?? []).length === 0 && !searching;
+  const isEmpty = olts.isSuccess && allRows.length === 0 && !searching;
   /* Kosongkan teks isian juga, bukan hanya q hasil debounce
      (putaran 102): satu handler untuk Hapus pencarian di
      toolbar dan di keadaan kosong. Fokus kembali ke isian
@@ -823,11 +1213,15 @@ export function OltManagement() {
       <PageTitle title="OLT Management" icon={<HardDrives size={16} aria-hidden />}
                  meta={olts.isSuccess
                    ? searching
-                     ? <><span className="font-mono-num">{nf.format((olts.data ?? []).length)}</span> {pluralUnit("OLT", (olts.data ?? []).length)} {(olts.data ?? []).length === 1 ? "matches" : "match"} the search.</>
-                     : <MetaSegments segments={[
-                         <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format((olts.data ?? []).length)}</span> {pluralUnit("OLT", (olts.data ?? []).length)} registered</span>,
+                     ? <><span className="font-mono-num">{nf.format(serverTotal)}</span> {pluralUnit("OLT", serverTotal)} {serverTotal === 1 ? "matches" : "match"} the search.{olts.data?.truncated ? <> First <span className="font-mono-num">{nf.format(allRows.length)}</span> loaded.</> : null}</>
+                     : <MetaSegments segments={olts.data?.truncated ? [
+                         <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(serverTotal)}</span> {pluralUnit("OLT", serverTotal)} registered</span>,
+                         <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(connected)}</span> connected among the first <span className="font-mono-num">{nf.format(allRows.length)}</span> loaded</span>,
+                       ] : [
+                         <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(serverTotal)}</span> {pluralUnit("OLT", serverTotal)} registered</span>,
                          <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(connected)}</span> connected</span>,
-                         <span className="whitespace-nowrap"><span className="font-mono-num">{nf.format((olts.data ?? []).length - connected)}</span> not connected</span>,
+                         ...(notConnected > 0 ? [<span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(notConnected)}</span> not connected</span>] : []),
+                         ...(inactive > 0 ? [<span className="whitespace-nowrap"><span className="font-mono-num">{nf.format(inactive)}</span> inactive</span>] : []),
                        ]} />
                    : "OLTs connected to the application, with their connection status and last sync."}>
         {!isEmpty && addButton}
@@ -848,14 +1242,33 @@ export function OltManagement() {
         {/* Batas search backend /olts/rows 100 karakter: tanpa
             maxLength tempelan panjang menjadi 422 yang mengunci
             daftar di keadaan galat (putaran 272, pola Configured). */}
+        {/* Cakupan cari menyebut medan backend sebenarnya (nama,
+            host, model): "type" lama terbaca vendor/tipe padahal
+            pencarian "ZTE" tidak pernah cocok, yang dicari modelnya
+            (putaran 347, pola cakupan cari putaran 346). */}
         <SearchField value={searchText} onChange={setSearchText} maxLength={100}
-                     placeholder="Search name, IP, type…" ariaLabel="Search name, IP, type" />
+                     placeholder="Search name, IP, model…" ariaLabel="Search name, IP, model…: Search OLTs by name, IP address, or model" />
         {/* Reset toolbar saat pencarian aktif dan hasil tidak
             kosong, pola Configured dan Unconfigured (putaran
             122): tanpa ini pencarian hanya bisa dilepas dengan
             menghapus teks isian manual, dan Hapus pencarian di
-            keadaan kosong tidak terjangkau selagi hasil ada. */}
-        {searching && allRows.length > 0 && (
+            keadaan kosong tidak terjangkau selagi hasil ada.
+            Ikut tampil selagi muat awal berjalan, placeholder
+            kosong berjalan, dan galat awal tanpa data (putaran
+            580, pola tab Zone/Preset 579): syarat lama hanya
+            menampilkannya sesudah baris tiba, jadi di mobile
+            isian cari selebar baris 350px di y201 tanpa Clear,
+            lalu menyusut mendadak ke 233px saat Clear 105x44px
+            muncul x265 y183 begitu 3 baris tiba (terukur q=1
+            390px), sedangkan desktop Clear sebaris x516 y174
+            dan tabel tetap y237; galat awal tersaring q=ab
+            hanya memegang Try Again (desktop x755 y375, mobile
+            x150 y403) tanpa jalan keluar satu klik dari
+            pencarian aktif. Hasil kosong yang sudah tiba tetap
+            hanya Clear empty state, tanpa duplikasi. */}
+        {searching && (allRows.length > 0 || olts.isPending
+          || (olts.isPlaceholderData && !olts.isError && allRows.length === 0)
+          || (olts.isError && !olts.data)) && (
           <Button variant="quiet" onClick={clearSearch}>Clear search</Button>
         )}
       </div>
@@ -868,19 +1281,36 @@ export function OltManagement() {
         /* Nama OLT disebut: banner di atas tabel jauh dari baris
            pemicunya, dan tanpa nama kegagalannya tidak menunjuk
            OLT mana yang gagal dicek (putaran 128). */
-        <NoticeBanner tone="down" className="mb-6">Connection check for {recheck.variables?.name ?? "OLT"} failed: {recheck.error.message}</NoticeBanner>
+        <NoticeBanner tone="down" className="mb-6">Connection check for {recheck.variables ? oltLabelOf(recheck.variables) : "OLT"} failed: {recheck.error.message}</NoticeBanner>
+      )}
+
+      {/* Jejak job cek koneksi di atas tabel (putaran 292):
+          hasil jobnya terbaca di halaman pemicunya, bukan hanya
+          dari status baris yang berubah diam-diam. */}
+      {recheckJobs.length > 0 && (
+        <div className="mb-6 [&>*:first-child]:mt-0">
+          {recheckJobs.map((s) => <JobTrace key={s.jobId} jobId={s.jobId} />)}
+        </div>
       )}
 
       <TableCard
         caption="OLT List"
         card={(o: OltRow) => (
-          <MobileCard key={o.id} onClick={() => navigate(`/olt/${o.id}`)} ariaLabel={`OLT details: ${o.name}`}>
+          <MobileCard key={o.id} onClick={() => navigate(`/olt/${o.id}`)}>
             {/* Kartu sentuhan tidak punya hover: teks terpotong titik-titik
                 tidak bisa dipulihkan, jadi nama dan galat membungkus
                 dua baris alih-alih truncate satu baris. */}
             {/* Kepala kartu MobileCardHead bersama (putaran 234):
                 judul 15px + kapsul status, gap-3 putaran 136. */}
-            <MobileCardHead title={o.name}>
+            {/* Nama adalah pembuka asli kartu (putaran 335): kartu klik
+                tidak lagi role button karena berisi tombol aksi.
+                Bantalan vertikal diimbangi margin negatif pola tautan
+                nama tabel desktop halaman ini. */}
+            <MobileCardHead title={(
+              <Link to={`/olt/${o.id}`} aria-label={`${oltLabelOf(o)}: OLT details`}
+                    onClick={(e) => e.stopPropagation()}
+                    className={`-my-3 block origin-left py-3 ${hoverTransition} hover:text-brand-text hover:underline motion-reduce:transition-none active:scale-[0.98]`}>{oltNameOf(o)}</Link>
+            )}>
               <StatusBadge status={o.status} withLabel />
               {!o.is_active && <ActivePill active={false} />}
             </MobileCardHead>
@@ -895,10 +1325,15 @@ export function OltManagement() {
               <MetaSegments segments={[
                 <span key="host" className={monoNowrap}>{o.host}</span>,
                 <span key="model" className="whitespace-nowrap">{vendorLabel(o.vendor)} <span className="font-mono-num">{orDashSr(o.model, "model not read yet")}</span></span>,
+                /* Owner hanya kolom superadmin di tabel desktop;
+                   kartu mobile lama tidak menyebutnya sama sekali
+                   sehingga superadmin di ponsel tidak tahu OLT ini
+                   milik siapa tanpa membuka detail (putaran 609). */
+                ...(isSuper ? [<span key="owner">Owner {orDashSr(o.owner_name, "owner not recorded yet")}</span>] : []),
               ]} />
             </p>
             <p className={cardMetaNext}>
-              <MetaSegments segments={o.status !== "online" ? [
+              <MetaSegments segments={!(o.is_active && oltStatusIs(o.status, "online")) ? [
                 /* Penyebutnya disebut sr-only (putaran 210): sel
                    desktop halaman ini sudah membawa salinan sr
                    penuhnya, kartu mobile ini hanya "—/N" polos
@@ -906,6 +1341,11 @@ export function OltManagement() {
                    hitungan apa. */
                 <span key="count" className={monoNowrap}>—/{nf.format(o.onu_count)}<span className="sr-only"> {pluralUnit("ONU", o.onu_count)} registered</span></span>,
                 <span key="state" className="whitespace-nowrap">status unknown</span>,
+                /* Suhu OLT tidak terhubung adalah bacaan beku:
+                   dinyatakan belum terbaca seperti strip kolom
+                   Temperature desktop, bukan hilang diam-diam
+                   dari kartu (putaran 612). */
+                <span key="temp" className="whitespace-nowrap">temperature not read yet</span>,
               ] : [
                 <span key="count" className="whitespace-nowrap"><span className="font-mono-num">{nf.format(o.onu_online)}/{nf.format(o.onu_count)}</span> online</span>,
                 /* LOS merah semibold seperti sel ONU online desktop
@@ -913,7 +1353,12 @@ export function OltManagement() {
                    hitungan serat putus terbaca meta biasa di kartu
                    mobile (putaran 164). */
                 ...(o.onu_los > 0 ? [<span key="los" className="font-semibold whitespace-nowrap text-down"><span className="font-mono-num">{nf.format(o.onu_los)}</span> LOS</span>] : []),
-                ...(o.temperature_c !== null ? [<TempValue key="temp" value={o.temperature_c} />] : []),
+                /* Suhu belum terbaca dinyatakan, bukan segmennya
+                   dilewatkan: kolom Temperature desktop strip
+                   bersalinan sr-only dan kartu Dashboard menulis
+                   Temperature strip untuk keadaan yang sama,
+                   kartu ini lama terbaca suhu tidak ada (612). */
+                o.temperature_c !== null ? <TempValue key="temp" value={o.temperature_c} /> : <span key="temp" className="whitespace-nowrap">temperature not read yet</span>,
               ]} />
             </p>
             {/* Waktu sinkron baris meta sendiri berpasangan absolut +
@@ -935,18 +1380,27 @@ export function OltManagement() {
                 ...(o.last_sync_at ? [<span key="ago" className={monoNowrap}>{fmtAgo(o.last_sync_at)}</span>] : []),
               ]} />
             </p>
-            {o.last_error && <p className={`${cardMetaNext} break-words`}>{o.last_error}</p>}
+            {/* Galat spasi-saja bukan galat: tanpa penjaga trim ia menyisakan baris/banner kosong (putaran 621). */}
+            {Boolean(o.last_error?.trim()) && <p className={`${cardMetaNext} break-words`}>{o.last_error}</p>}
             <div className={cardActions} onClick={(e) => e.stopPropagation()}>
-              <Button size="sm" variant="secondary" className="w-full" aria-label={`Edit ${o.name}`} onClick={() => setDrawer({ edit: o })}>Edit</Button>
+              <Button size="sm" variant="secondary" className="w-full" aria-label={`Edit ${oltLabelOf(o)}`} aria-haspopup="dialog" aria-expanded={drawer?.edit?.id === o.id} onClick={() => setDrawer({ edit: o })}>Edit</Button>
               {/* Cek koneksi bersama menonaktifkan tombol semua
                   baris: baris bukan sasaran menyebut sebab
-                  tunggunya di nama aksesibel (putaran 204). */}
-              <Button size="sm" variant="secondary" className="w-full" blocked={!o.is_active} title={!o.is_active ? "OLT is inactive; enable it first" : undefined} aria-label={recheckAria(o)} onClick={() => { if (!o.is_active) return; setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending} busy={recheck.isPending && recheckTarget === o.id}>{recheckLabel(o)}</Button>
-              <Button size="sm" variant="danger" className="col-span-2 w-full" aria-label={`Delete ${o.name}`} onClick={() => setRemove(o)}>Delete</Button>
+                  tunggunya di nama aksesibel (putaran 204) dan
+                  title seperti sebab lain di rantai yang sama,
+                  bukan hanya aria-label (putaran 384). */}
+              <Button size="sm" variant="secondary" className="w-full" blocked={!o.is_active} title={!o.is_active ? "OLT is inactive; enable it first" : recheckUnknownFor(o.id) ? "The previous check status could not be read; retry reading it in the trace below first." : recheckRunningFor(o.id) ? "A connection check is already running for this OLT." : recheck.isPending && recheckTarget !== o.id ? "Waiting for another OLT connection check to finish." : undefined} aria-label={recheckAria(o)} onClick={() => { if (!o.is_active) return; setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending || recheckBusyFor(o)} busy={recheckBusyFor(o)}>{recheckLabel(o)}</Button>
+              <Button size="sm" variant="danger" className="col-span-2 w-full" aria-label={`Delete ${oltLabelOf(o)}`} aria-haspopup="dialog" aria-expanded={remove?.id === o.id} onClick={() => openRemove(o)}>Delete</Button>
             </div>
+            {/* Sebab Check connection terhalang terlihat, bukan
+                hanya title: kartu mobile tidak punya hover,
+                jadi arahan mengaktifkan OLT dulu lama tidak
+                pernah tampil (putaran 327, pola sebab terlihat
+                kartu Unconfigured). */}
+            {!o.is_active && <p className={`mt-1.5 ${mutedText}`} role="status">OLT is inactive; enable it first.</p>}
           </MobileCard>
         )}
-        query={{ ...olts, data: pageRows }}
+        query={{ ...olts, data: pageRows, refetch: retryOlts }}
         columns={columns}
         empty={searching ? "No OLTs match the search." : "No OLTs registered yet."}
         emptyIcon={searching ? <MagnifyingGlass size={22} aria-hidden /> : <HardDrives size={22} aria-hidden />}
@@ -961,15 +1415,19 @@ export function OltManagement() {
         tallRows
         /* Kepala tabel asli setinggi 59px pada lebar sempit
            karena kepala Sinkron terakhir membungkus dua baris
-           (terukur putaran 182: superadmin 59px pada 1024 dan
-           1100, satu baris 43px mulai 1130, kembali 59px pada
-           1280 dan 1310 saat xl menambah kolom Tipe dan Temperature,
-           lalu 43px mulai 1330; admin 59px pada 1024 dan 43px
-           mulai 1050). Kepala skeleton bawaan satu baris 43px
-           membuat isi melompat 16px saat data tiba di lebar
-           itu, jadi cerminnya mengikuti peran dan lebar
+           (terukur ulang putaran 546 sesudah lebar kolom
+           berubah di putaran 248/252/275/417: superadmin 59px
+           pada 1024 sampai 1173, satu baris 43px mulai 1174,
+           kembali 59px pada 1280 sampai 1366 saat xl menambah
+           kolom Tipe dan Temperature, lalu 43px mulai 1367;
+           ambang lama 1130/1330 dari putaran 182 sudah basi
+           sehingga skeleton 16px lebih pendek dari kepala asli
+           di 1130-1173 dan 1330-1366; admin 59px pada 1024 dan
+           43px mulai 1050). Kepala skeleton bawaan satu baris
+           43px membuat isi melompat 16px saat data tiba di
+           lebar itu, jadi cerminnya mengikuti peran dan lebar
            seperti kepala skeleton Port PON/Uplink. */
-        skeletonHeadClass={isSuper ? "h-[59px] min-[1130px]:h-[43px] xl:h-[59px] min-[1330px]:h-[43px]" : "h-[59px] min-[1050px]:h-[43px]"}
+        skeletonHeadClass={isSuper ? "h-[59px] min-[1174px]:h-[43px] xl:h-[59px] min-[1367px]:h-[43px]" : "h-[59px] min-[1050px]:h-[43px]"}
         /* Kartu mobile terukur 251px (putaran 156, blok aksi
            mt-4 putaran 170): bantalan 42 +
            judul 22 + tiga meta 75 + tiga tombol dua baris 112. */
@@ -986,13 +1444,22 @@ export function OltManagement() {
                   Configured dan Logs (putaran 124), cobalt permanen
                   di deretan nama menghabiskan satu aksen sebagai
                   warna teks massal (putaran 154). */}
-              <Link to={`/olt/${o.id}`} className={`-my-2.5 inline-flex min-h-11 items-center py-2.5 text-ink ${hoverTransition} hover:text-brand-text hover:underline motion-reduce:transition-none active:scale-[0.98] lg:min-h-10`} onClick={(e) => e.stopPropagation()}>{o.name}</Link>
+              <Link to={`/olt/${o.id}`} aria-label={`${oltLabelOf(o)}: OLT details`} className={`-my-2.5 inline-flex min-h-11 items-center py-2.5 text-ink ${hoverTransition} hover:text-brand-text hover:underline motion-reduce:transition-none active:scale-[0.98] lg:min-h-10`} onClick={(e) => e.stopPropagation()}>{oltNameOf(o)}</Link>
             </td>
             <td className={monoRight}>{o.host}</td>
-            {/* Model kode mono seperti segmen model kartu mobile
-                halaman ini: sans desktop membuat C320/C300 terbaca
-                kata, padahal ia kode model device (putaran 148). */}
-            <td className="hidden xl:table-cell">{vendorLabel(o.vendor)} <span className="font-mono-num">{orDashSr(o.model, "model not read yet")}</span></td>
+            {/* Vendor di atas, model mono di bawahnya seperti
+                identitas berpasangan tabel lain: sebaris lama
+                membungkus di spasi vendor-model pada kolom 6% 2xl
+                (tangkapan putaran 329 "ZTE / C320") sehingga titik
+                bungkusnya bergantung panjang nama vendor; tumpukan
+                sengaja membuat ritmenya tetap dan barisnya tidak
+                meninggi karena sel tetangga sudah dua baris. Model
+                kode mono seperti segmen model kartu mobile halaman
+                ini (putaran 148). */}
+            <td className="hidden xl:table-cell">
+              <span className={blockBreak}>{vendorLabel(o.vendor)}</span>
+              <span className={cellSubMono}>{orDashSr(o.model, "model not read yet")}</span>
+            </td>
             {isSuper && <td className="break-words">{orDashSr(o.owner_name, "owner not recorded yet")}</td>}
             <td className="text-center">
               <StatusBadge status={o.status} withLabel />
@@ -1013,10 +1480,11 @@ export function OltManagement() {
                   satu baris tidak meninggikan pitch barisnya
                   2px di atas baris lain; mt-1 lama satu-satunya
                   subbaris pill tabel beritme 4px (putaran 180). */}
-              {o.last_error && <span className="mx-auto mt-0.5 block max-w-56 text-xs leading-relaxed break-words text-muted">{o.last_error}</span>}
+              {/* Galat spasi-saja bukan galat: tanpa penjaga trim ia menyisakan baris/banner kosong (putaran 621). */}
+              {Boolean(o.last_error?.trim()) && <span className="mx-auto mt-0.5 block max-w-56 text-xs leading-relaxed break-words text-muted">{o.last_error}</span>}
             </td>
             <td className="text-right">
-              {o.status !== "online" ? (
+              {!(o.is_active && oltStatusIs(o.status, "online")) ? (
                 /* Strip berarti jumlah online belum diketahui, bukan
                    nol: kalimat penuhnya di title seperti sel online
                    di bawahnya menyebut persennya (putaran 93).
@@ -1032,7 +1500,7 @@ export function OltManagement() {
                    fixed-layout (probe putaran 63: "1883/2056 24 LOS"
                    terpotong). Judul sel menyebut persennya, angka yang
                    tidak muat disebut di sel tanpa memadatkannya. */
-                <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-0.5 font-mono-num"
+                <span className="flex flex-wrap items-center justify-end gap-x-2 gap-y-1 font-mono-num"
                       title={`${nf.format(o.onu_online)} of ${nf.format(o.onu_count)} ${pluralUnit("ONU", o.onu_count)} online${o.onu_count > 0 ? ` (${fmt1((o.onu_online / o.onu_count) * 100)}%)` : ""}${o.onu_los > 0 ? ` · ${nf.format(o.onu_los)} LOS` : ""}`}>
                   <Bar pct={o.onu_count > 0 ? (o.onu_online / o.onu_count) * 100 : 0} tone="bg-signal-good" className="w-9 shrink-0" />
                   <span className="whitespace-nowrap">{nf.format(o.onu_online)}/{nf.format(o.onu_count)}</span>
@@ -1049,7 +1517,11 @@ export function OltManagement() {
                 redup yang sama plus salinan sr-only "belum
                 terbaca", sedangkan Dash polos lama membuang
                 salinan itu (putaran 208). */}
-            <td className="hidden text-right xl:table-cell"><TempValue value={o.temperature_c} /></td>
+            {/* Temperature OLT yang tidak terhubung adalah bacaan
+                beku terakhir, bukan keadaan kini: strip belum
+                diketahui seperti Dashboard dan kartu mobile
+                halaman ini (putaran 314). */}
+            <td className="hidden text-right xl:table-cell"><TempValue value={o.is_active && oltStatusIs(o.status, "online") ? o.temperature_c : null} /></td>
             {/* Waktu berpasangan seperti tabel Log (putaran 95):
                 relatif terlihat di bawah absolutnya. */}
             <td className="text-right">
@@ -1058,24 +1530,33 @@ export function OltManagement() {
             <td className="text-right">
               {/* Tanpa tautan "Detail OLT" terpisah: nama OLT dan klik
                   baris sudah membuka detail yang sama. */}
-              {/* Baris aksi OLT boleh membungkus (bukan rowActions
-                  nowrap): tiga tombolnya (Edit, Check connection,
-                  Delete) butuh ±270px, lebih lebar dari kolom
-                  Actions di xl-2xl, sehingga flex nowrap
-                  justify-end lama mendorong tombol Edit meluber
-                  ke kiri menimpa jam Last Sync (tangkapan sesudah
-                  putaran 248). Membungkus menurunkan tombol
-                  pertama ke baris kedua rata kanan alih-alih
-                  menimpa sel tetangga; lebar 2xl Actions naik
-                  15% menjadi 18% dari ONUs Online dan Last Sync
-                  supaya di layar lebar ketiganya tetap sebaris. */}
-              <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-2" onClick={(e) => e.stopPropagation()}>
-                <Button size="sm" variant="quiet" aria-label={`Edit ${o.name}`} onClick={() => setDrawer({ edit: o })}>Edit</Button>
-                <Button size="sm" variant="quiet" blocked={!o.is_active} title={!o.is_active ? "OLT is inactive; enable it first" : undefined} aria-label={recheckAria(o)} onClick={() => { if (!o.is_active) return; setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending} busy={recheck.isPending && recheckTarget === o.id}>
+              {/* Baris aksi OLT boleh membungkus di bawah 2xl
+                  (bukan rowActions nowrap): tiga tombolnya
+                  (Edit, Check connection, Delete) butuh ±261px
+                  isi, lebih lebar dari kolom Actions di xl,
+                  sehingga flex nowrap justify-end lama mendorong
+                  tombol Edit meluber ke kiri menimpa jam Last
+                  Sync (tangkapan sesudah putaran 248).
+                  Membungkus menurunkan tombol ke baris kedua
+                  rata kanan alih-alih menimpa sel tetangga.
+                  Mulai 2xl Actions 22% (±270px isi) menampung
+                  ketiganya dan barisnya nowrap (putaran 275,
+                  sesudah 20% terbukti masih membungkus di
+                  1600px); celah antar tombol 4px rata (gap-x-1),
+                  celah 2px khusus 2xl lama membuat target
+                  bersebelahan paling rapat di halaman ini
+                  (putaran 300). */}
+              <div className="flex flex-wrap items-center justify-end gap-x-1 gap-y-2 2xl:flex-nowrap" onClick={(e) => e.stopPropagation()}>
+                <Button size="sm" variant="quiet" aria-label={`Edit ${oltLabelOf(o)}`} aria-haspopup="dialog" aria-expanded={drawer?.edit?.id === o.id} onClick={() => setDrawer({ edit: o })}>Edit</Button>
+                <Button size="sm" variant="quiet" blocked={!o.is_active} title={!o.is_active ? "OLT is inactive; enable it first" : recheckUnknownFor(o.id) ? "The previous check status could not be read; retry reading it in the trace below first." : recheckRunningFor(o.id) ? "A connection check is already running for this OLT." : recheck.isPending && recheckTarget !== o.id ? "Waiting for another OLT connection check to finish." : undefined} aria-label={recheckAria(o)} onClick={() => { if (!o.is_active) return; setRecheckTarget(o.id); recheck.mutate(o); }} disabled={recheck.isPending || recheckBusyFor(o)} busy={recheckBusyFor(o)}>
                   {recheckLabel(o)}
                 </Button>
-                <Button size="sm" variant="dangerQuiet" aria-label={`Delete ${o.name}`} onClick={() => setRemove(o)}>Delete</Button>
+                <Button size="sm" variant="dangerQuiet" aria-label={`Delete ${oltLabelOf(o)}`} aria-haspopup="dialog" aria-expanded={remove?.id === o.id} onClick={() => openRemove(o)}>Delete</Button>
               </div>
+              {/* Sebab terhalang terlihat di bawah aksi seperti
+                  kartu mobile halaman ini, bukan hanya title
+                  hover (putaran 327). */}
+              {!o.is_active && <span className={`mt-1.5 block break-words text-right ${mutedText}`} role="status">OLT is inactive; enable it first.</span>}
             </td>
           </tr>
           {/* Progres sinkron otomatis: baris ini hilang sendiri kalau tidak ada yang jalan. */}
@@ -1088,13 +1569,18 @@ export function OltManagement() {
           halaman Settings lain: hitungan terbaca tanpa membuka
           PageTitle, Pagination hanya bila lebih dari satu halaman. */}
       {olts.data && (
-        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={allRows.length} unit="OLT">
+        <PageFooter from={(safePage - 1) * PAGE_SIZE + 1} to={(safePage - 1) * PAGE_SIZE + pageRows.length} total={allRows.length} unit="OLT"
+                    /* Cakupan total mengikuti kuerinya (putaran 320):
+                       selagi mencari, serverTotal adalah hitungan
+                       yang cocok dengan pencarian, bukan seluruh OLT
+                       terdaftar seperti kata nota lama. */
+                    totalNote={olts.data?.truncated ? `loaded of ${nf.format(serverTotal)} ${searching ? "matching the search" : "registered"}; narrow the search to reach the rest.` : undefined}>
           {pages > 1 && <Pagination page={safePage} pages={pages} onPage={setPage} label="OLT list pagination" />}
         </PageFooter>
       )}
 
       {drawer && <OltDrawer edit={drawer.edit} onClose={() => setDrawer(null)} />}
-      {remove && <DeleteDialog olt={remove} onClose={() => setRemove(null)} />}
+      {remove && removeShown && <DeleteDialog olt={removeShown} label={oltLabelOf(removeShown)} gone={removeGone} onClose={() => setRemove(null)} />}
     </>
   );
 }

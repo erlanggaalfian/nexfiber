@@ -10,13 +10,17 @@ from sqlalchemy.dialects.postgresql import BYTEA
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.serial import ascii_lower_sql_text
 from app.models.mixins import TimestampMixin
 
 
 class Tr069Profile(TimestampMixin, Base):
     __tablename__ = "tr069_profiles"
     __table_args__ = (
-        Index("uq_tr069_profiles_name", text("lower(name)"), unique=True),
+        # Ekspresi ascii_lower (putaran 674): lower() menyatukan
+        # "Kantor" (U+212A) dengan "Kantor".
+        Index("uq_tr069_profiles_name",
+              text(ascii_lower_sql_text("name")), unique=True),
         Index("uq_tr069_profiles_default", text("(1)"), unique=True,
               postgresql_where=text("is_default")),
         # Rentang dan himpunan yang sama dengan gerbang service,

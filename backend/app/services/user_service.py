@@ -5,7 +5,7 @@ never a row removal, so Logs and `olts.owner_id` keep pointing at a real row.
 import secrets
 from datetime import UTC, datetime
 
-from sqlalchemy import delete, text
+from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -19,9 +19,11 @@ from app.core.exceptions import (
     is_unique_violation,
     short_repr,
 )
+from app.core.like import clean_search_term
 from app.core.payload_int import payload_id
-from app.core.rbac import ADMIN, SUPERADMIN, USER, require_manager
-from app.core.security import hash_password
+from app.core.rbac import ADMIN, SUPERADMIN, USER, require_manager, scope_olt_ids
+from app.core.security import hash_password_async
+from app.core.serial import ascii_lower
 from app.models.olt import OltAccess
 from app.models.user import User
 from app.repositories import user_repo
@@ -44,7 +46,7 @@ def _out(row: tuple[User, str | None, int]) -> UserOut:
 _ROLES = frozenset({SUPERADMIN, ADMIN, USER})
 
 
-async def list_users(db: AsyncSession, viewer: User, role: str | None = None) -> list[UserOut]:
+def _require_list_role(viewer: User, role: str | None) -> None:
     # Gerbang peran service cermin router manager (putaran 115):
     # role user tidak pernah mencapai halaman ini (PRD 3.7).
     require_manager(viewer)
@@ -59,7 +61,27 @@ async def list_users(db: AsyncSession, viewer: User, role: str | None = None) ->
     # (pola _require_kind Graph Data, putaran 115).
     if role is not None and (not isinstance(role, str) or role not in _ROLES):
         raise ValidationAppError(f"Unknown role filter: {short_repr(role)}")
-    return [_out(row) for row in await user_repo.list_visible(db, viewer, role)]
+
+
+async def list_users_page(db: AsyncSession, viewer: User,
+                          role: str | None = None, q: str | None = None, *,
+                          limit=None, offset=0) -> tuple[list[UserOut], int]:
+    """Halaman daftar user + total terlihat (putaran 286):
+    jalur API terplafon MASTER_LIST_MAX tanpa limit, gerbang
+    role yang sama dengan list_users mendahului query.
+
+    q (putaran 302 A302-1) menyaring username/full_name di
+    server: pencarian klien atas daftar terplafon tidak pernah
+    menemukan user di luar plafon. Total memakai saringan
+    yang sama."""
+    from app.core.pagination import master_limit_offset
+
+    _require_list_role(viewer, role)
+    term = clean_search_term(q)
+    limit, offset = master_limit_offset(limit, offset)
+    rows, total = await user_repo.list_visible_with_total(
+        db, viewer, role, term, limit=limit, offset=offset)
+    return [_out(row) for row in rows], total
 
 
 async def _get(db: AsyncSession, user_id: int, viewer: User) -> tuple[User, str | None, int]:
@@ -75,6 +97,21 @@ async def get_user(db: AsyncSession, user_id: int, viewer: User) -> UserOut:
     return _out(await _get(db, user_id, viewer))
 
 
+async def get_olt_access(db: AsyncSession, user_id: int,
+                         viewer: User) -> list[int]:
+    """Checklist akses OLT satu pengguna (putaran 534 E):
+    gerbang manager/visibilitas dan daftar id satu statement
+    repo, bukan get_user penuh yang hasilnya dibuang lalu
+    access_olt_ids terpisah. 404-nya sama dengan _get."""
+    require_manager(viewer)
+    user_id = payload_id(user_id, "user_id")
+    olt_ids = await user_repo.visible_access_olt_ids(
+        db, user_id, viewer, scope_olt_ids(viewer))
+    if olt_ids is None:
+        raise NotFoundError(f"User {user_id} not found")
+    return olt_ids
+
+
 async def _parent_id(db: AsyncSession, role: str, admin_id: int | None, actor: User,
                      target_id: int | None = None,
                      admin_id_explicit: bool = False) -> int | None:
@@ -87,6 +124,17 @@ async def _parent_id(db: AsyncSession, role: str, admin_id: int | None, actor: U
                 "Parent Admin is only for the User role; clear admin_id")
         return None
     if actor.role != SUPERADMIN:
+        # admin_id eksplisit milik Admin lain (atau hantu)
+        # sebelumnya ditimpa actor.id diam-diam dan API menjawab
+        # 201 seolah induk yang diminta diterima, padahal user
+        # lahir di tenant aktor (putaran 294): pola yang sama
+        # dengan cabang non-User di atas yang sudah menolak
+        # admin_id terisi. admin_id dirinya sendiri tetap sah.
+        if admin_id_explicit and admin_id is not None\
+                and payload_id(admin_id, "admin_id") != actor.id:
+            raise ValidationAppError(
+                "Admin can only create Users under itself; "
+                "clear admin_id or set it to your own id")
         parent_id = actor.id
     elif admin_id is None:
         raise ValidationAppError("User must have a parent Admin")
@@ -196,7 +244,9 @@ def _validate_user_fields(values: dict) -> None:
         username = values["username"]
         if not isinstance(username, str):
             raise ValidationAppError("Username is required")
-        username = username.strip().lower()
+        # ascii_lower, bukan str.lower() (putaran 669): "Kadmin"
+        # harus ditolak pola di bawah, bukan disimpan kadmin.
+        username = ascii_lower(username.strip())
         if not re.fullmatch(r"[a-z0-9_.-]{3,64}", username):
             raise ValidationAppError(
                 "Username must be 3-64 letters/digits/._- characters")
@@ -244,10 +294,10 @@ async def create_user(db: AsyncSession, body: UserCreate, actor: User) -> UserOu
     # oleh constraint DB yang dipetakan di _save di atas.
     user = User(
         # Username disimpan lowercase: "Budi" dan "budi" adalah akun yang
-        # sama (indeks unik parsial lower(username) menjadi penjaganya).
-        username=body.username.strip().lower(),
+        # sama (indeks unik parsial lipatan ASCII username penjaganya).
+        username=ascii_lower(body.username.strip()),
         full_name=body.full_name, role=body.role,
-        password_hash=hash_password(body.password),
+        password_hash=await hash_password_async(body.password),
         admin_id=await _parent_id(db, body.role, body.admin_id, actor,
                                   admin_id_explicit=body.admin_id is not None),
     )
@@ -262,8 +312,28 @@ async def create_user(db: AsyncSession, body: UserCreate, actor: User) -> UserOu
     # Read back from the row itself, not through the visibility filter: an Admin creating an
     # Admin peer may not see it afterwards (visibility is admin_id-based, PRD 3.7) and a
     # scoped re-read would answer 404 on a creation that did succeed.
-    parent = await db.get(User, user.admin_id) if user.admin_id else None
-    return _out((user, parent.username if parent else None, 0))
+    # Hanya username induk yang dirender (putaran 593): satu
+    # kolom, bukan entitas penuh ber-password_hash. Baris induk
+    # hilang menjawab None persis seperti parent None lama.
+    parent_username = await db.scalar(
+        select(User.username).where(User.id == user.admin_id)) \
+        if user.admin_id else None
+    return _out((user, parent_username, 0))
+
+
+async def _is_last_active_superadmin(db: AsyncSession, user: User) -> bool:
+    """Target adalah Superadmin AKTIF terakhir (DECISIONS).
+
+    Satu definisi untuk penjaga demote dan nonaktif/hapus:
+    hitungan aktif <= 1 saja tidak cukup, karena Superadmin yang
+    sudah nonaktif bukan bagian hitungan itu. Menilai hitungan
+    saja membuat baris nonaktif tidak pernah bisa dihapus atau
+    didemote selama tepat satu Superadmin aktif lain tersisa,
+    padahal menghapusnya tidak mengurangi Superadmin aktif
+    (putaran 644). Target nonaktif juga melewati query hitungan.
+    """
+    return user.role == SUPERADMIN and bool(user.is_active) \
+        and await user_repo.count_active_superadmins(db) <= 1
 
 
 async def _lock_last_superadmin(db: AsyncSession) -> None:
@@ -342,8 +412,8 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
         # tidak boleh didemote (sebelumnya hanya nonaktif yang dicek, sehingga
         # PATCH role bisa mengunci sistem dari tier Superadmin). Admin yang
         # masih memiliki OLT juga tidak boleh didemote jadi user.
-        if user.role == SUPERADMIN and role != SUPERADMIN\
-                and await user_repo.count_active_superadmins(db) <= 1:
+        if role != SUPERADMIN\
+                and await _is_last_active_superadmin(db, user):
             raise ConflictError("The last Superadmin cannot be demoted")
         # Demote menuju USER dari peran mana pun (Admin maupun Superadmin)
         # ditolak bila masih memiliki OLT: owner_of peran user adalah
@@ -402,7 +472,7 @@ async def update_user(db: AsyncSession, user_id: int, body: UserUpdate, actor: U
     if values.get("is_active") is True:
         await _parent_active(db, user)
     if values.get("password"):
-        user.password_hash = hash_password(values["password"])
+        user.password_hash = await hash_password_async(values["password"])
         # Password yang diset orang lain (manager) wajib diganti pemilik
         # akun saat login berikutnya, sama seperti reset_password; hanya
         # ganti password sendiri yang membersihkan penanda ini.
@@ -450,7 +520,7 @@ async def _check_deactivable(db: AsyncSession, user: User, olt_count: int) -> No
     if await user_repo.count_children(db, user.id):
         raise ConflictError(
             "This user still has Users under them. Delete or move them first")
-    if user.role == SUPERADMIN and await user_repo.count_active_superadmins(db) <= 1:
+    if await _is_last_active_superadmin(db, user):
         raise ConflictError("The last Superadmin cannot be deactivated")
 
 
@@ -498,7 +568,7 @@ async def reset_password(db: AsyncSession, user_id: int, actor: User) -> str:
     # membaca target terhapus sesudah cek visibilitas sebagai 404.
     await _lock_user_rows(db, {user_id}, user_id)
     temp = secrets.token_urlsafe(TEMP_PASSWORD_BYTES)
-    user.password_hash = hash_password(temp)
+    user.password_hash = await hash_password_async(temp)
     user.must_change_password = True
     await log_activity(db, action="user.reset_password", entity_type="user",
                        entity_id=str(user.id), success=True, user_id=actor.id)

@@ -21,24 +21,27 @@
  *  field jumlah PON di katalog/API; (6) tidak ada data live (link speed,
  *  duplex) per port di API. Tidak ada data yang dikarang untuk menutup celah ini.
  */
-import { cardTitle, tableScrollMd, tblFixed, blockBreak, cellSubMono, mutedTextXs, strongInk } from "../../crud";
-import { NoticeBanner, dashSr, ethDhcpLabel, ethModeLabel, oltDownAdjective, pluralUnit } from "../../data";
+import { cardTitle, retryRestoringFocus, tableScrollMd, tblFixed, blockBreak, cellSubMono, mutedTextXs, strongInk } from "../../crud";
+import { NoticeBanner, dashSr, ethDhcpLabel, ethModeLabel, kindIs, oltDisplayName, oltDownAdjective, onuStatusIs, pluralUnit } from "../../data";
 import { OnuRearPanel } from "../OnuRearPanel";
 import type { OnuModalState } from "../modals/OnuActionModals";
 import type { OnuType } from "../../../lib/api";
 import { Button } from "../../ui/button";
-import { ConfigureLink, DRow, insetPanel, oltUnreachable, Section } from "./shared";
+import { ConfigureLink, DRow, insetPanel, oltInactive, oltInactiveReason, oltUnreachable, Section } from "./shared";
 
 /** Keadaan muatan katalog ONU Types. "ready" mencakup katalog lama
  *  yang masih tampil saat refresh gagal (data ada): specs dari
  *  data itu tetap sah dipakai. Pending/error tanpa data tidak boleh
  *  terbaca sebagai "type not registered yet" (putaran 89). */
-export type OnuTypeCatalogState = "pending" | "error" | "ready";
+export type OnuTypeCatalogState = "pending" | "error" | "partial" | "ready";
 
 function CatalogFallback({ catalog, onCatalogRetry }: {
-  catalog: OnuTypeCatalogState; onCatalogRetry?: () => void;
+  catalog: OnuTypeCatalogState; onCatalogRetry?: () => Promise<unknown> | void;
 }) {
   if (catalog === "pending") return <span className="text-muted">Loading ONU type catalog…</span>;
+  /* Katalog terpotong plafon master (putaran 286): tipe di luar
+     baris termuat belum tentu tidak terdaftar. */
+  if (catalog === "partial") return <span className="text-muted">The ONU type catalog is incomplete, so this type could not be verified yet.</span>;
   if (catalog === "error") {
     return (
       /* gap-x-3 gap-y-2 setoken pasangan teks + tombol banner
@@ -46,7 +49,10 @@ function CatalogFallback({ catalog, onCatalogRetry }: {
          lagi yang turun baris berjarak 12px dari teks galatnya. */
       <span className="flex flex-wrap items-center gap-x-3 gap-y-2 text-muted">
         Failed to load the ONU type catalog.
-        <Button size="sm" variant="secondary" onClick={onCatalogRetry}>Try Again</Button>
+        <Button size="sm" variant="secondary" onClick={(e) => {
+          const container = e.currentTarget.closest('[role="region"]') ?? e.currentTarget.closest("section");
+          void retryRestoringFocus(() => onCatalogRetry?.(), container);
+        }}>Try Again</Button>
       </span>
     );
   }
@@ -81,7 +87,7 @@ export function OnuHardwareRearPanel(
   { specs, portConfigs, online, catalog = "ready", onCatalogRetry }:
   {
     specs: OnuType | undefined;
-    catalog?: OnuTypeCatalogState; onCatalogRetry?: () => void;
+    catalog?: OnuTypeCatalogState; onCatalogRetry?: () => Promise<unknown> | void;
     portConfigs: DetailWithVlans["port_configs"];
     online: boolean;
   },
@@ -112,17 +118,19 @@ export function OnuHardwareCard(
   {
     d: DetailWithVlans; specs: OnuType | undefined;
     onAction: (state: OnuModalState) => void;
-    catalog?: OnuTypeCatalogState; onCatalogRetry?: () => void;
+    catalog?: OnuTypeCatalogState; onCatalogRetry?: () => Promise<unknown> | void;
   },
 ) {
   // Konfigurasi port menulis ke device: nonaktif saat OLT tidak
   // terjangkau atau status ONU unknown (prototipe putaran 15).
   // Sebabnya tampil sebagai catatan terlihat di kedua section port,
   // bukan hanya title tombol nonaktif yang tidak tampil di sentuh.
-  const cfgBlocked = oltUnreachable(d) || d.status === "unknown";
-  const cfgReason = oltUnreachable(d)
-    ? `OLT ${oltDownAdjective(d.olt_status ?? "")}: port configuration cannot be changed yet.`
-    : "ONU status unknown: port configuration cannot be changed until the status is read.";
+  const cfgBlocked = oltInactive(d) || oltUnreachable(d) || onuStatusIs(d.status, "unknown");
+  const cfgReason = oltInactive(d)
+    ? `${oltInactiveReason(oltDisplayName(d.olt_name, d.olt_host))} Port configuration cannot be changed yet.`
+    : oltUnreachable(d)
+      ? `OLT ${oltDownAdjective(d.olt_status ?? "")}: port configuration cannot be changed yet.`
+      : "ONU status unknown: port configuration cannot be changed until the status is read.";
   return (
     <>
         {/* Alasan konfigurasi terhalang cukup sekali di kepala
@@ -255,7 +263,7 @@ export function OnuHardwareCard(
               )}
               {(!d.port_configs?.eth || Object.keys(d.port_configs.eth).length < specs.eth_ports) && (
                 <InfoTag>
-                  {d.config_method === "tr069" ? "Port data is managed by TR-069" : "Not read from the OLT yet"}
+                  {kindIs(d.config_method, "tr069") ? "Port data is managed by TR-069" : "Not read from the OLT yet"}
                 </InfoTag>
               )}
             </span>
@@ -352,7 +360,7 @@ export function OnuHardwareCard(
               )}
               {(!d.port_configs?.wifi || Object.keys(d.port_configs.wifi).length < specs.wifi_ssids) && (
                 <InfoTag>
-                  {d.config_method === "tr069" ? "WiFi data is managed by TR-069" : "Requires TR-069"}
+                  {kindIs(d.config_method, "tr069") ? "WiFi data is managed by TR-069" : "Not read from the OLT yet"}
                 </InfoTag>
               )}
             </span>
@@ -367,11 +375,13 @@ export function OnuHardwareCard(
 }
 
 export function OnuExtraServicesCard(
-  { specs, onAction, catalog = "ready", onCatalogRetry }:
+  { specs, onAction, catalog = "ready", onCatalogRetry, editBlockedReason }:
   {
     specs: OnuType | undefined;
     onAction: (state: OnuModalState) => void;
-    catalog?: OnuTypeCatalogState; onCatalogRetry?: () => void;
+    catalog?: OnuTypeCatalogState; onCatalogRetry?: () => Promise<unknown> | void;
+    /** OLT nonaktif (putaran 282): suntingan layanan terhalang. */
+    editBlockedReason?: string;
   },
 ) {
   // Tanpa specs, nilai mengikuti keadaan katalog: memuat/gagal
@@ -401,10 +411,10 @@ export function OnuExtraServicesCard(
               : noSpecs
           } onEdit={specs && specs.voip_ports > 0
             ? () => onAction({ kind: "voip-enable", port: 1, ports: specs.voip_ports })
-            : undefined} linkValue />
+            : undefined} linkValue editBlockedReason={editBlockedReason} />
           <DRow label="IPTV" value={
             <TonePill tone="idle" dot={false}>Coming soon</TonePill>
-          } onEdit={() => onAction({ kind: "iptv" })} />
+          } onEdit={() => onAction({ kind: "iptv" })} editBlockedReason={editBlockedReason} />
         </div>
       </Section>  );
 }

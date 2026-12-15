@@ -20,6 +20,10 @@ from pysnmp.hlapi.asyncio import (
     nextCmd,
 )
 
+# gather_cancel_on_error tinggal di core.async_utils (putaran
+# 495, dipakai juga pengirisan seri Graph Data); diimpor ulang
+# di sini supaya pemanggil walk lama tidak berubah jalurnya.
+from app.core.async_utils import gather_cancel_on_error  # noqa: F401
 from app.core.exceptions import DriverError, SnmpUnreachableError
 
 # Batas kewajaran satu walk: tabel terbesar yang dikenal (optical/provisioning
@@ -27,7 +31,16 @@ from app.core.exceptions import DriverError, SnmpUnreachableError
 # halaman yang sama selamanya; tanpa batas ini loop di bawah tidak pernah
 # selesai dan job menggantung sambil menumpuk baris duplikat di memori.
 MAX_WALK_ROWS = 200_000
-MAX_WALK_ROUNDS = 20_000
+# Tidak ada batas putaran terpisah (putaran 311 D2): batas
+# putaran lama 20.000 lebih kecil dari batas baris, jadi walk
+# v1 (satu baris per putaran) dan walk v2c ber-repetisi
+# menurun sesudah retry timeout gagal "melebihi putaran" pada
+# tabel sah di bawah batas baris. Terminasi dijamin batas
+# baris + tenggat waktu: tiap putaran sukses wajib menerima
+# minimal satu baris ber-OID naik tegas (accept() menolak
+# yang tidak maju dan mengangkat galat melewati batas baris),
+# dan retry per putaran beranggaran terbatas yang hanya
+# segar lagi sesudah putaran sukses.
 # Batas waktu TOTAL satu walk. Batas baris/putaran saja tidak cukup:
 # agen yang meneteskan 25 baris tiap ~10 detik (timeout+retry per
 # putaran) tetap "maju" tetapi walk-nya berjalan berjam-jam sampai
@@ -62,50 +75,6 @@ ROUND_TIMEOUT_RETRIES = 2
 ROUND_TIMEOUT_REPETITIONS = (10, 5)
 
 _EXCEPTION_NAMES = ("EndOfMibView", "NoSuchObject", "NoSuchInstance")
-
-
-async def gather_cancel_on_error(*awaitables):
-    """asyncio.gather yang membatalkan saudara saat satu gagal.
-
-    gather polos meneruskan pengecualian pertama seketika tetapi
-    task saudara tetap berjalan di latar (terbukti eksperimen
-    putaran 161: task lambat masih pending sesudah gather
-    melempar): walk SNMP saudara terus membebani agen yang baru
-    saja gagal menjawab walk pertama, memegang engine/socket-nya
-    sampai batas walk-nya sendiri, dan pengecualiannya tidak
-    pernah diambil siapa pun. Di sini kegagalan pertama
-    membatalkan saudara yang belum selesai, menunggu mereka
-    benar-benar berhenti (hasilnya dibuang), lalu melempar
-    pengecualian pertama itu. Pembatalan pemanggil (batas keras
-    job) membatalkan semua dan diteruskan sebagai CancelledError.
-    Hasil sukses mempertahankan urutan masukan seperti gather."""
-    tasks = [asyncio.ensure_future(a) for a in awaitables]
-    if not tasks:
-        return []
-    try:
-        done, pending = await asyncio.wait(
-            tasks, return_when=asyncio.FIRST_EXCEPTION)
-    except asyncio.CancelledError:
-        for task in tasks:
-            task.cancel()
-        await asyncio.wait(tasks)
-        raise
-    failed = [t for t in done if not t.cancelled() and t.exception() is not None]
-    if failed:
-        for task in pending:
-            task.cancel()
-        if pending:
-            await asyncio.wait(pending)
-        # Pengecualian saudara yang ikut gagal sebelum pembatalan
-        # mendarat diambil supaya tidak menjadi "exception was
-        # never retrieved"; yang dilempar tetap kegagalan pertama
-        # menurut urutan masukan, bukan urutan selesai.
-        for task in tasks:
-            if task.done() and not task.cancelled():
-                exc = task.exception()
-                if exc is not None:
-                    raise exc
-    return [task.result() for task in tasks]
 
 
 def _in_subtree(oid: str, base_oid: str) -> bool:
@@ -241,7 +210,79 @@ def _error_detail(error_indication: object, error_status: object,
 
 class SnmpTransport:
     def __init__(self, host: str, community: str, port: int = 161, version: str = "2c") -> None:
-        self._version = "1" if str(version) == "1" else "2c"
+        # Community kosong/bukan teks (baris warisan, dekripsi
+        # rusak) sebelumnya diteruskan ke pysnmp dan berakhir
+        # timeout generik yang menunjuk jaringan, bukan sebab
+        # sebenarnya (putaran 323 D9): gagal jujur di titik
+        # konstruksi dengan sebab yang bisa diperbaiki
+        # operator. Nilai community tidak pernah masuk pesan.
+        if not isinstance(community, str) or not community.strip():
+            raise DriverError(
+                "SNMP community is empty; check the OLT SNMP settings")
+        # Domain tulis community yang sama (clean_community):
+        # maks 255 dan tanpa karakter kontrol. Surogat tunggal
+        # lolos cek itu tetapi tidak bisa dikodekan UTF-8 ke
+        # paket SNMP, jadi meledak mentah di pysnmp sesudah
+        # konstruksi, bukan DriverError jujur di sini
+        # (putaran 630).
+        try:
+            community.encode("utf-8")
+        except UnicodeEncodeError:
+            raise DriverError(
+                "SNMP community is invalid; "
+                "check the OLT SNMP settings") from None
+        if len(community) > 255 or any(
+                ord(c) < 32 or ord(c) == 127 for c in community):
+            raise DriverError(
+                "SNMP community is invalid; "
+                "check the OLT SNMP settings")
+        # Identitas target dinilai di titik yang sama
+        # (putaran 630): pysnmp membungkus port di luar
+        # rentang (70000 menjadi 4464), mengubah host None
+        # menjadi 127.0.0.1, dan menafsirkan host berawalan
+        # nol sebagai oktal (010.0.0.1 menjadi 8.0.0.1),
+        # sehingga community terkirim ke agen/port lain dari
+        # yang terkonfigurasi dan jawabannya terbaca sebagai
+        # data OLT ini. Host OLT selalu IPv4 unicast (kolom
+        # INET, skema probe IPv4Address; loopback sah untuk
+        # lab), dinilai definisi bersama core.ipv4 yang sama
+        # dengan gerbang simpan host OLT. Nilai host/port
+        # tidak masuk pesan.
+        from app.core.ipv4 import StaticIpv4Error, normalize_ipv4
+
+        try:
+            host = normalize_ipv4(host, "SNMP host")
+        except StaticIpv4Error:
+            raise DriverError(
+                "SNMP host is not a valid unicast IPv4 address; "
+                "check the OLT SNMP settings") from None
+        # None adalah baris transien yang default kolomnya
+        # (161, NOT NULL) belum terpasang flush, pola versi
+        # None di bawah: dinilai default kolomnya.
+        if port is None:
+            port = 161
+        if isinstance(port, bool) or not isinstance(port, int) \
+                or not 1 <= port <= 65535:
+            raise DriverError(
+                "SNMP port is invalid; check the OLT SNMP settings")
+        # Versi asing (baris warisan/rollback deploy ber-versi
+        # "3", "v2c", " 1") tidak boleh diam-diam turun ke 2c:
+        # community terkirim plaintext lewat protokol yang tidak
+        # pernah dikonfigurasi operator, pasangan cacat
+        # cli_protocol asing putaran 320 D4. Hanya "1"/"2c"
+        # persis yang sah; selain itu gagal jujur di konstruksi
+        # sebelum paket apa pun terkirim (putaran 443 D1).
+        # Nilai versi/community tidak masuk pesan. None adalah
+        # baris transien yang default kolomnya ("2c", NOT NULL)
+        # belum terpasang flush, bukan versi terkonfigurasi:
+        # dinilai default kolomnya, bukan penolakan.
+        if version is None:
+            version = "2c"
+        if version not in ("1", "2c"):
+            raise DriverError(
+                "SNMP version is not supported; "
+                "check the OLT SNMP settings")
+        self._version = version
         self._auth = CommunityData(community, mpModel=1 if self._version == "2c" else 0)
         self._host = host
         self._port = port
@@ -342,33 +383,58 @@ class SnmpTransport:
             matched_absent = False
             for item in var_binds or []:
                 if not item:
-                    continue
+                    # Baris varbind kosong di tengah balasan adalah
+                    # bentuk di luar kontrak pysnmp yang sama dengan
+                    # baris kosong halaman walk (putaran 309 D2):
+                    # melewatkannya diam-diam mengklaim bacaan utuh
+                    # padahal satu baris balasan agen dibuang tanpa
+                    # dinilai (putaran 345 D1).
+                    raise DriverError(
+                        f"SNMP get {oid} empty response row; "
+                        "the device agent appears faulty")
+
                 # getCmd mengembalikan daftar DATAR ObjectType (item
                 # langsung pasangan oid/nilai), sedangkan bulkCmd dan
                 # nextCmd mengembalikan daftar baris berisi ObjectType.
                 # Mengambil item[0] pada ObjectType datar menghasilkan
                 # ObjectIdentity yang terurai menjadi komponen OID dan
                 # meledak ValueError (insiden LIVE 500, 2026-12-04).
-                try:
-                    pair = item[0] if isinstance(item, (list, tuple)) else item
-                    _oid, value = pair
-                except (TypeError, ValueError, IndexError, KeyError,
-                        AttributeError) as exc:
-                    raise DriverError(
-                        f"SNMP get {oid} unrecognized response") from exc
-                saw_varbind = True
-                if requested is None or _oid_tuple(_oid) != requested:
-                    # Agen menjawab OID lain dari yang diminta: nilai
-                    # itu bukan bacaan daun ini dan tidak boleh
-                    # diterima sebagai fakta daun yang diminta (mis.
-                    # counter LIVE ONU lain). Exception varbind pun
-                    # hanya berarti "instance tidak ada" bila OID-nya
-                    # memang OID yang diminta.
-                    continue
-                if type(value).__name__ in _EXCEPTION_NAMES:
-                    matched_absent = True
-                else:
-                    matched.append(value)
+                # Semua pasangan dalam satu baris dinilai (putaran
+                # 309 D2): bentuk lama mengambil item[0] saja,
+                # sehingga varbind kedua dalam baris yang sama
+                # melewati pemeriksaan konflik 197 D3 dan nilai
+                # pertama menang diam-diam.
+                pairs = item if isinstance(item, (list, tuple)) else [item]
+                for pair in pairs:
+                    try:
+                        _oid, value = pair
+                    except (TypeError, ValueError, IndexError, KeyError,
+                            AttributeError) as exc:
+                        raise DriverError(
+                            f"SNMP get {oid} unrecognized response") from exc
+                    saw_varbind = True
+                    if requested is None or _oid_tuple(_oid) != requested:
+                        # Agen menjawab OID lain dari yang diminta: nilai
+                        # itu bukan bacaan daun ini dan tidak boleh
+                        # diterima sebagai fakta daun yang diminta (mis.
+                        # counter LIVE ONU lain). Exception varbind pun
+                        # hanya berarti "instance tidak ada" bila OID-nya
+                        # memang OID yang diminta.
+                        continue
+                    if type(value).__name__ in _EXCEPTION_NAMES:
+                        matched_absent = True
+                    elif type(value).__name__ == "Null":
+                        # Varbind Null bukan nilai dan bukan
+                        # exception sah (putaran 323 D7): agen
+                        # rusak menjawab Null untuk OID yang
+                        # diminta, dan meneruskannya sebagai
+                        # data membuat decoder hilir meledak
+                        # PyAsn1Error di luar isolasi DriverError.
+                        raise DriverError(
+                            f"SNMP get {oid} answered with a Null "
+                            "value; the device agent appears faulty")
+                    else:
+                        matched.append(value)
             if matched and matched_absent:
                 raise DriverError(
                     f"SNMP get {oid} answered with both a value and an exception "
@@ -459,6 +525,15 @@ class SnmpTransport:
                     raise DriverError(
                         f"SNMP walk {base_oid} OID unreadable; "
                         "the device agent appears faulty")
+                if type(value).__name__ == "Null":
+                    # Varbind Null bukan baris data (putaran 323
+                    # D7, pasangan jalur get): menambahkannya
+                    # sebagai hasil membuat decoder hilir
+                    # meledak PyAsn1Error di luar isolasi
+                    # DriverError.
+                    raise DriverError(
+                        f"SNMP walk {base_oid} answered with a Null "
+                        "value; the device agent appears faulty")
                 if type(value).__name__ in _EXCEPTION_NAMES:
                     # Agen menandai akhir tabel dengan varbind exception
                     # ber-OID sama seperti baris terakhir: tanpa saringan
@@ -502,8 +577,15 @@ class SnmpTransport:
                 # membacanya sebagai akhir walk normal (di luar
                 # subtree) dan mengembalikan tabel kosong seolah
                 # utuh; baris sesudah subtree yang lebih besar
-                # tetap akhir normalnya.
-                if base_tuple is not None and tup < base_tuple:
+                # tetap akhir normalnya. Baris persis base sama
+                # rusaknya (putaran 500 D1): OID kolom/skalar itu
+                # sendiri bukan instance (instance skalar adalah
+                # base.0), dan menerimanya sebagai data membuat
+                # pembaca suhu menghitungnya klaim sensor dan
+                # decoder tabel menerima baris tanpa suffix.
+                # Varbind exception ber-OID base di atas tetap
+                # akhir tabel yang sah.
+                if base_tuple is not None and tup <= base_tuple:
                     raise DriverError(
                         f"SNMP walk {base_oid} OID is before the "
                         f"requested subtree at {oid_s}; "
@@ -530,7 +612,7 @@ class SnmpTransport:
             max_rep = MAX_REPETITIONS
             too_big_retried = False
             round_retries = 0
-            for _round in range(MAX_WALK_ROUNDS):
+            while True:
                 if time.monotonic() > deadline:
                     raise DriverError(
                         f"SNMP walk {base_oid} exceeds {MAX_WALK_SECONDS:.0f} seconds; "
@@ -602,22 +684,48 @@ class SnmpTransport:
                 last = None
                 for row in var_binds:
                     if not row:
-                        continue
+                        # Baris kosong di tengah halaman adalah
+                        # bentuk di luar kontrak pysnmp yang sama
+                        # dengan halaman kosong (putaran 140 D3):
+                        # melewatkannya diam-diam mengklaim walk
+                        # utuh padahal satu baris balasan agen
+                        # dibuang tanpa dinilai (putaran 309 D2).
+                        raise DriverError(
+                            f"SNMP walk {base_oid} empty row response; "
+                            "the device agent appears faulty")
+                    # Semua varbind baris dinilai lewat accept()
+                    # (putaran 309 D2): GETBULK satu OID menjawab
+                    # tepat satu varbind per baris, dan bentuk
+                    # lama mengambil row[0] saja sehingga varbind
+                    # tambahan agen/proxy rusak dibuang diam-diam
+                    # selagi walk diklaim utuh — pasangan
+                    # pemeriksaan konflik get() putaran 197 D3.
+                    # Varbind tambahan yang sah tetap melewati
+                    # penjaga naik tegas/subtree yang sama.
                     try:
-                        oid, value = row[0]
-                    except (TypeError, ValueError, IndexError, KeyError,
-                            AttributeError) as exc:
-                        # Bentuk baris di luar kontrak pysnmp adalah
-                        # kegagalan transport perangkat, bukan bug
-                        # internal: pemanggil mengisolasi fase dengan
-                        # menangkap DriverError.
+                        pairs = list(row)
+                    except TypeError as exc:
                         raise DriverError(
                             f"SNMP walk {base_oid} row response not "
                             "recognized; the device agent appears faulty") from exc
-                    if not accept(oid, value):
-                        done = True
+                    for pair in pairs:
+                        try:
+                            oid, value = pair
+                        except (TypeError, ValueError, IndexError, KeyError,
+                                AttributeError) as exc:
+                            # Bentuk baris di luar kontrak pysnmp adalah
+                            # kegagalan transport perangkat, bukan bug
+                            # internal: pemanggil mengisolasi fase dengan
+                            # menangkap DriverError.
+                            raise DriverError(
+                                f"SNMP walk {base_oid} row response not "
+                                "recognized; the device agent appears faulty") from exc
+                        if not accept(oid, value):
+                            done = True
+                            break
+                        last = oid
+                    if done:
                         break
-                    last = oid
                 if last is None and not done:
                     # Semua baris halaman ini kosong: bentuk yang
                     # sama di luar kontraknya dengan halaman
@@ -632,10 +740,6 @@ class SnmpTransport:
                 # sudah membuktikan lambat pada walk ini).
                 round_retries = 0
                 obj = _next_obj(last, base_oid)
-            else:
-                raise DriverError(
-                    f"SNMP walk {base_oid} exceeds {MAX_WALK_ROUNDS} rounds; "
-                    "the device agent appears faulty")
             return results
         finally:
             dispatcher = engine.transportDispatcher
@@ -647,7 +751,7 @@ class SnmpTransport:
         dengan batas baris/waktu dan kewajiban OID naik yang sama."""
         obj = _next_obj(base_oid, base_oid)
         round_retries = 0
-        for _round in range(MAX_WALK_ROUNDS):
+        while True:
             if time.monotonic() > deadline:
                 raise DriverError(
                     f"SNMP walk {base_oid} exceeds {MAX_WALK_SECONDS:.0f} seconds; "
@@ -703,13 +807,30 @@ class SnmpTransport:
             # ke agen nyata gagal "balasan baris tidak dikenal"
             # (putaran 113). Bentuk baris berlapis tetap diterima
             # untuk transport/fake yang mengembalikannya.
+            # Varbind ekstra di luar varbind pertama adalah
+            # bentuk di luar kontrak yang sama (putaran 309 D2):
+            # GETNEXT satu OID menjawab tepat satu varbind, dan
+            # membuang sisanya diam-diam mengklaim walk utuh
+            # padahal balasan agen tidak dinilai utuh.
+            if len(var_binds) > 1:
+                raise DriverError(
+                    f"SNMP walk {base_oid} unrecognized row response; "
+                    "the device agent appears faulty")
             try:
                 item = var_binds[0]
                 try:
                     oid, value = item
                 except (TypeError, ValueError, IndexError, KeyError,
                         AttributeError):
+                    if isinstance(item, (list, tuple))\
+                            and len(item) > 1:
+                        raise DriverError(
+                            f"SNMP walk {base_oid} unrecognized row "
+                            "response; the device agent appears "
+                            "faulty") from None
                     oid, value = item[0]
+            except DriverError:
+                raise
             except (TypeError, ValueError, IndexError, KeyError,
                     AttributeError) as exc:
                 raise DriverError(
@@ -719,6 +840,3 @@ class SnmpTransport:
                 return
             round_retries = 0
             obj = _next_obj(oid, base_oid)
-        raise DriverError(
-            f"SNMP walk {base_oid} exceeds {MAX_WALK_ROUNDS} rounds; "
-            "the device agent appears faulty")

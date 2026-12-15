@@ -5,7 +5,6 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
-    Enum,
     ForeignKey,
     Index,
     Integer,
@@ -17,12 +16,24 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, TolerantEnum
 from app.models.mixins import TimestampMixin
 
-OltVendor = Enum("zte", "cdata", name="olt_vendor")  # MVP driver only supports zte (PRD trade-off #1)
-CliProtocol = Enum("ssh", "telnet", name="olt_cli_protocol")
-OltStatus = Enum("online", "offline", "unreachable", name="olt_status")
+OltVendor = TolerantEnum("zte", "cdata", name="olt_vendor")  # MVP driver only supports zte (PRD trade-off #1)
+CliProtocol = TolerantEnum("ssh", "telnet", name="olt_cli_protocol")
+OltStatus = TolerantEnum("online", "offline", "unreachable", name="olt_status")
+
+OLT_STATUS_VALUES = frozenset(OltStatus.enums)
+
+
+def canonical_olt_status(status: str) -> str:
+    """Status OLT di luar enum kode ini dibaca sebagai unknown.
+
+    Cermin canonical_onu_status: hitungan dashboard dan jalur
+    hitungan lama tidak boleh meneruskan kunci asing mentah
+    (putaran 353 B353-1).
+    """
+    return status if status in OLT_STATUS_VALUES else "unknown"
 
 
 class Olt(TimestampMixin, Base):
@@ -85,6 +96,33 @@ class Olt(TimestampMixin, Base):
             "(latitude BETWEEN -90 AND 90 AND "
             "longitude BETWEEN -180 AND 180))",
             name="ck_olts_latlon"),
+        # Bentuk JSONB sisa putaran 241 (putaran 277):
+        # pembaca (sanitasi _uplink_ports_out/_cards_out,
+        # pengaturan per OLT, potret uplink) mengandaikan
+        # bentuk-bentuk ini; penulis menyimpang sebelumnya
+        # menyimpan bentuk korup yang disaring diam-diam
+        # atau meledak di jalur baca. Pra-cek produksi
+        # 2026-12-10 bersih untuk kelimanya.
+        CheckConstraint(
+            "jsonb_typeof(uplink_ports) = 'array' AND NOT "
+            "jsonb_path_exists(uplink_ports, "
+            "'$[*] ? (@.type() != \"string\")')",
+            name="ck_olts_uplink_ports"),
+        CheckConstraint(
+            "jsonb_typeof(cards) = 'array' AND NOT "
+            "jsonb_path_exists(cards, "
+            "'$[*] ? (@.type() != \"object\")')",
+            name="ck_olts_cards"),
+        CheckConstraint(
+            "jsonb_typeof(capabilities) = 'object'",
+            name="ck_olts_capabilities"),
+        CheckConstraint(
+            "jsonb_typeof(settings) = 'object'",
+            name="ck_olts_settings"),
+        CheckConstraint(
+            "uplink_snapshot IS NULL OR "
+            "jsonb_typeof(uplink_snapshot) = 'array'",
+            name="ck_olts_uplink_snapshot"),
     )
 
     name: Mapped[str] = mapped_column(String(100), nullable=False)
@@ -130,7 +168,11 @@ class Olt(TimestampMixin, Base):
     # karena bacaan CLI penuh memakan 7-60 detik tergantung
     # kesibukan perangkat (keluhan pemilik 2026-12-08). NULL =
     # belum pernah terbaca; bacaan pertama tetap sinkron.
-    uplink_snapshot: Mapped[list | None] = mapped_column(JSONB, nullable=True)
+    # none_as_null: cermin Job.result (putaran 300); None eksplisit
+    # wajib SQL NULL, bukan JSON 'null' penabrak
+    # ck_olts_uplink_snapshot.
+    uplink_snapshot: Mapped[list | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True)
     uplink_snapshot_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True)
     # Pengaturan per OLT (prototipe 2026-12-02): ambang sinyal, batas reject

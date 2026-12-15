@@ -62,6 +62,11 @@ class TelnetTransport:
         self._thread_task_set: set = set()
         self._poisoned_objects: list = []
         self.disconnect_incomplete = True
+        # Spawn thread disconnect yang gagal (putaran 479):
+        # sesi tidak pernah ditutup, jadi finalisasi tidak
+        # boleh bersih hanya karena tidak ada thread
+        # pending yang tersisa untuk dinilai.
+        self._disconnect_spawn_failed = False
 
     async def connect(self) -> None:
         # shield + callback penutup seperti transport SSH: thread connect
@@ -173,19 +178,24 @@ class TelnetTransport:
             try:
                 self._spawn_thread(conn.disconnect)
             except Exception:
-                pass
+                # Thread penutup tidak pernah jalan: sesi
+                # perangkat tidak terbukti tertutup (479).
+                self._disconnect_spawn_failed = True
         pending = [t for t in self._thread_tasks() if not t.done()]
-        incomplete = bool(pending)
+        incomplete = bool(pending) or bool(
+            getattr(self, "_disconnect_spawn_failed", False))
         if pending:
             try:
                 _done, still = await asyncio.wait(
                     pending, timeout=DISCONNECT_TIMEOUT_S)
-                incomplete = bool(still)
+                incomplete = bool(still) or bool(
+                    getattr(self, "_disconnect_spawn_failed", False))
             except asyncio.CancelledError:
                 self._finalize_disconnect(True)
                 raise
             except Exception:
-                incomplete = any(not t.done() for t in pending)
+                incomplete = any(not t.done() for t in pending) or bool(
+                    getattr(self, "_disconnect_spawn_failed", False))
         self._finalize_disconnect(incomplete)
 
     def _poison(self) -> None:
@@ -206,7 +216,10 @@ class TelnetTransport:
             try:
                 self._poison_task = self._spawn_thread(conn.disconnect)
             except Exception:
-                pass
+                # Sama seperti disconnect(): penutup latar
+                # tidak pernah jalan, sesi tidak terbukti
+                # tertutup (479).
+                self._disconnect_spawn_failed = True
 
     def _require_conn(self) -> None:
         if getattr(self, "_broken", False):

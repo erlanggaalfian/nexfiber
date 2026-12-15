@@ -20,18 +20,17 @@ export type VlanOption = { number: number; name: string; is_management: boolean 
 export function wanVlanChoices(
   vlans: VlanOption[] | undefined, attached: number[], current: number | null,
 ): { number: number; name: string | null }[] {
-  /* config-options dapat memuat baris global dan OLT bernomor
-     sama tanpa olt_id. Bila salah satu baris bernomor itu
-     management, nomornya tidak ditawarkan: baris efektif
-     backend bisa jadi baris management itu dan pilihan akan
-     pasti ditolak. Dedup per nomor juga mencegah kunci
-     React ganda (putaran 273). */
+  /* Sejak putaran 280 config-options mengirim satu baris
+     efektif per nomor (baris OLT menang atas global), jadi
+     `is_management` baris itu adalah putusan backend dan
+     dedup konservatif putaran 273 tidak lagi perlu. Peta
+     per nomor tetap menjaga satu pilihan per nomor. */
   const master = new Map<number, VlanOption>();
-  const managementNumbers = new Set<number>();
   for (const v of vlans ?? []) {
     if (!master.has(v.number)) master.set(v.number, v);
-    if (v.is_management) managementNumbers.add(v.number);
   }
+  const managementNumbers = new Set(
+    [...master.values()].filter((v) => v.is_management).map((v) => v.number));
   const picked = new Set(attached.filter((n) => !managementNumbers.has(n)));
   if (current !== null && !managementNumbers.has(current)) picked.add(current);
   return [...picked].sort((a, b) => a - b)
@@ -41,5 +40,8 @@ export function wanVlanChoices(
 export function wanVlanIsManagement(
   vlans: VlanOption[] | undefined, current: number | null,
 ): boolean {
-  return current !== null && (vlans ?? []).some((v) => v.number === current && v.is_management);
+  /* Baris pertama bernomor itu adalah baris efektif backend
+     (satu baris per nomor sejak putaran 280). */
+  return current !== null
+    && (vlans ?? []).find((v) => v.number === current)?.is_management === true;
 }

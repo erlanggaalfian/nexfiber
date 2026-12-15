@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from sqlalchemy import case, func, or_, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import load_only
 
 from app.core.exceptions import (
     ConflictError,
@@ -31,6 +32,7 @@ from app.core.rbac import (
     require_superadmin,
     scope_olt_ids,
 )
+from app.core.serial import ascii_lower, ascii_lower_sql, ascii_upper
 from app.models.olt import Olt, PonPort
 from app.models.onu import Onu
 from app.models.onu_preset import OnuPreset
@@ -149,6 +151,49 @@ def _clean_optional_text(value, label: str, max_len: int) -> str | None:
     return cleaned or None
 
 
+def _optional_text_out(value, label: str, max_len: int) -> str | None:
+    """Teks opsional tersimpan -> bentuk kanonis jalur tulis.
+
+    Satu definisi _clean_optional_text: spasi tepi dibuang,
+    kosong menjadi None, di luar domain tulis (bukan teks,
+    kontrol, melebihi kolom) menjadi None, bukan ditampilkan
+    apa adanya lalu ditolak 422 saat form menyimpannya kembali
+    (putaran 508, pola connection_note putaran 499)."""
+    try:
+        return _clean_optional_text(value, label, max_len)
+    except ValidationAppError:
+        return None
+
+
+def _name_out(value, *, zone: bool = False):
+    """Nama master wajib tersimpan -> bentuk kanonis jalur tulis.
+
+    Zone dinormalisasi _clean_zone_name (spasi dirapatkan, `_`
+    menjadi spasi, sama seperti cek duplikatnya), master lain
+    di-strip seperti clean_name skema. Nama di luar domain tulis
+    (bukan teks, hasil kosong, kontrol, melebihi kolom 100)
+    tampil apa adanya: nama wajib tidak boleh menjadi None atau
+    dikarang, dan barisnya tidak boleh hilang dari daftar
+    (putaran 532, pola teks opsional putaran 508)."""
+    if not isinstance(value, str):
+        return value
+    cleaned = _clean_zone_name(value) if zone else value.strip()
+    if not cleaned or len(cleaned) > 100 or any(
+            ord(c) < 32 or ord(c) == 127 for c in cleaned):
+        return value
+    return cleaned
+
+
+def _preset_profile_out(value) -> str | None:
+    """Profil preset tersimpan -> teks opsional kanonis, lalu
+    pembersih nama profil yang sama dengan baris speed profile:
+    spasi-saja/kontrol menjadi None seperti domain tulisnya,
+    bukan tampil apa adanya lalu ditolak 422 saat preset
+    disimpan kembali (putaran 532)."""
+    cleaned = _optional_text_out(value, "Preset profile", 100)
+    return clean_profile_name(cleaned) if cleaned else None
+
+
 def _apply(obj, values: dict) -> None:
     for field, value in values.items():
         setattr(obj, field, value)
@@ -158,30 +203,80 @@ def _apply(obj, values: dict) -> None:
 
 def _zone_out(zone: Zone, splitters: int, onus: int) -> ZoneOut:
     return ZoneOut(
-        id=zone.id, owner_id=zone.owner_id, name=zone.name, external_id=zone.external_id,
+        id=zone.id, owner_id=zone.owner_id, name=_name_out(zone.name, zone=True),
+        external_id=_optional_text_out(zone.external_id, "ID eksternal", 50),
         latitude=zone.latitude, longitude=zone.longitude,
         splitter_count=splitters, onu_count=onus,
     )
 
 
-async def list_zones(db: AsyncSession, user: User, q: str | None) -> list[ZoneOut]:
-    rows = await repo.list_zones(db, owner_scope_id(user), clean_search_term(q))
-    return [_zone_out(*r) for r in rows]
+async def list_zones_page(db: AsyncSession, user: User, q: str | None, *,
+                          limit=None, offset=0) -> tuple[list[ZoneOut], int]:
+    """Halaman daftar zone + total ter-scope (putaran 286).
+
+    Jalur API daftar zone: limit/offset opsional pola
+    splitter B256-1, tanpa limit tetap terplafon
+    MASTER_LIST_MAX, total jujur untuk X-Total-Count.
+    """
+    from app.core.pagination import master_limit_offset
+
+    limit, offset = master_limit_offset(limit, offset)
+    owner = owner_scope_id(user)
+    term = clean_search_term(q)
+    rows, total = await repo.list_zones_with_total(
+        db, owner, term, limit=limit, offset=offset,
+        scope=scope_olt_ids(user))
+    return [_zone_out(*r) for r in rows], total
 
 
 async def get_zone(db: AsyncSession, zone_id: int, user: User) -> ZoneOut:
     zone_id = payload_id(zone_id, "zone_id")
-    row = await repo.get_zone_row(db, zone_id, owner_scope_id(user))
+    row = await repo.get_zone_row(db, zone_id, owner_scope_id(user),
+                                  scope=scope_olt_ids(user))
     if row is None:
         raise NotFoundError(f"Zone {zone_id} not found")
     return _zone_out(*row)
 
 
-async def _zone_for_write(db: AsyncSession, zone_id: int, user: User) -> Zone:
+async def _zone_for_write(db: AsyncSession, zone_id: int, user: User,
+                          *, lock: str | None = "share",
+                          installed_id: int | None = None) -> Zone:
     zone_id = payload_id(zone_id, "zone_id")
-    zone = await db.get(Zone, zone_id)
+    # Kunci baris zone pada jalur tulis (putaran 294 B294-1):
+    # zone adalah satu-satunya master tanpa kunci share, jadi
+    # penempelan zone-saja (authorize tanpa splitter, edit info,
+    # preset/splitter zone-saja) membaca pemilik tanpa kunci dan
+    # lolos di antara probe shared transfer OLT dan commitnya —
+    # zone berpindah pemilik sementara rujukan tenant lama baru
+    # menempel padanya. FOR SHARE + populate_existing membuat
+    # validasi pemilik terserialisasi terhadap kunci FOR UPDATE
+    # transfer dan membaca pemilik terbaru sesudah menunggu.
+    # Jalur yang menulis baris zone sendiri (update/delete)
+    # mengambil FOR UPDATE supaya dua penulis zone tidak
+    # deadlock upgrade SHARE->UPDATE. Jalur baca murni
+    # (filter daftar) meneruskan lock=None.
+    if lock is None:
+        # id/owner_id saja (putaran 596): jalur baca murni hanya
+        # menilai keberadaan + pemilik di bawah.
+        zone = await db.scalar(
+            select(Zone).options(load_only(Zone.id, Zone.owner_id))
+            .where(Zone.id == zone_id))
+    else:
+        zone = await db.scalar(
+            select(Zone).where(Zone.id == zone_id)
+            .with_for_update(read=(lock == "share"))
+            .execution_options(populate_existing=True))
     owner = owner_scope_id(user)
-    if zone is None or (owner is not None and zone.owner_id != owner):
+    # Zone yang sudah terpasang pada ONU yang sedang diedit
+    # (installed_id, putaran 469): penerima akses bersama OLT
+    # mengelola ONU itu sama seperti pemilik utama (PRD 3.7),
+    # tetapi zone-nya milik pemilik utama, jadi menilai ulang
+    # kepemilikan nilai yang tidak berubah menjawab 404 dan
+    # mengunci edit field lain. Keberadaan + kunci share tetap
+    # dinilai; menempelkan zone milik orang lain yang baru
+    # (zone_id != installed_id) tetap 404.
+    if zone is None or (owner is not None and zone.owner_id != owner
+                        and zone_id != installed_id):
         raise NotFoundError(f"Zone {zone_id} not found")
     return zone
 
@@ -208,7 +303,7 @@ async def create_zone(db: AsyncSession, body: ZoneCreate, user: User) -> ZoneOut
 async def update_zone(db: AsyncSession, zone_id: int, body: ZoneUpdate, user: User) -> ZoneOut:
     # Gerbang peran service cermin router manager (putaran 121).
     require_manager(user)
-    zone = await _zone_for_write(db, zone_id, user)
+    zone = await _zone_for_write(db, zone_id, user, lock="update")
     values = body.model_dump(exclude_unset=True)
     # Pasangan koordinat terhadap keadaan akhir PATCH (pola sama
     # dengan cek kapasitas splitter di bawah).
@@ -241,30 +336,43 @@ async def update_zone(db: AsyncSession, zone_id: int, body: ZoneUpdate, user: Us
     return await get_zone(db, zone.id, user)
 
 
-async def require_zone(db: AsyncSession, zone_id: int, user: User) -> Zone:
+async def require_zone(db: AsyncSession, zone_id: int, user: User,
+                       *, installed_id: int | None = None) -> Zone:
     """Zone terlihat pemanggil, tanpa hitungan daftar.
 
     Validasi rujukan jalur tulis ONU (edit info) hanya butuh
     keberadaan + scope pemilik; get_zone ikut membayar agregasi
     hitungan splitter/ONU per baris yang tidak pernah dibaca
     pemanggil validasi. Pesan dan scope sama persis dengan
-    get_zone/_zone_for_write.
+    get_zone/_zone_for_write. installed_id adalah zone yang
+    sudah terpasang pada ONU yang diedit: mempertahankannya
+    tidak dinilai kepemilikannya (putaran 469, lihat
+    _zone_for_write).
     """
-    return await _zone_for_write(db, zone_id, user)
+    return await _zone_for_write(db, zone_id, user,
+                                 installed_id=installed_id)
 
 
 async def require_splitter(db: AsyncSession, splitter_id: int,
-                           user: User) -> Splitter:
+                           user: User,
+                           *, installed_id: int | None = None) -> Splitter:
     """Splitter terlihat pemanggil, tanpa daftar ONU-nya.
 
     Pasangan require_zone: get_splitter ikut memuat seluruh ONU
     terpasang splitter (baris tak terbatas sebesar kapasitas
     splitter) hanya untuk membuktikan splitter itu ada dan
     terlihat. Scope dan pesan sama persis dengan get_splitter.
+    installed_id adalah splitter yang sudah terpasang pada ONU
+    yang diedit: mempertahankannya tidak dinilai kepemilikan
+    zone-nya (putaran 469, pasangan require_zone), keberadaannya
+    tetap dinilai.
     """
     splitter_id = payload_id(splitter_id, "splitter_id")
-    row = await repo.get_splitter_row(db, splitter_id, owner_scope_id(user),
-                              scope_olt_ids(user))
+    if installed_id is not None and splitter_id == installed_id:
+        row = await repo.get_splitter_row(db, splitter_id, None, None)
+    else:
+        row = await repo.get_splitter_row(
+            db, splitter_id, owner_scope_id(user), scope_olt_ids(user))
     if row is None:
         raise NotFoundError(f"Splitter {splitter_id} not found")
     return row[0]
@@ -273,7 +381,7 @@ async def require_splitter(db: AsyncSession, splitter_id: int,
 async def delete_zone(db: AsyncSession, zone_id: int, user: User) -> None:
     # Gerbang peran service cermin router manager (putaran 121).
     require_manager(user)
-    zone = await _zone_for_write(db, zone_id, user)
+    zone = await _zone_for_write(db, zone_id, user, lock="update")
     # Id kanonis dari baris terverifikasi: probe pemakaian dan
     # detach di bawah tidak memakai zone_id mentah pemanggil
     # (putaran 154, pola delete_splitter/delete_onu_type).
@@ -306,32 +414,81 @@ async def delete_zone(db: AsyncSession, zone_id: int, user: User) -> None:
 
 # --- onu types ---------------------------------------------------------------
 
-def _onu_type_out(t: OnuType, onus: int) -> OnuTypeOut:
-    return OnuTypeOut(**{f: getattr(t, f) for f in OnuTypeOut.model_fields if f != "onu_count"},
-                      onu_count=onus)
+def _onu_type_out(t: OnuType, onus: int, presets: int = 0) -> OnuTypeOut:
+    # Konstruksi langsung (putaran 376 E, pola _zone_out):
+    # dict-comp atas model_fields + getattr + set pengecualian
+    # per baris daftar terplafon MASTER_LIST_MAX adalah dict
+    # perantara murni; validasi skema yang sama berjalan satu
+    # kali di konstruktor dan model keluarannya identik.
+    return OnuTypeOut(
+        id=t.id, pon_type=t.pon_type, name=_name_out(t.name),
+        eth_ports=t.eth_ports, wifi_ssids=t.wifi_ssids,
+        voip_ports=t.voip_ports, catv=t.catv, capability=t.capability,
+        allow_custom_profiles=t.allow_custom_profiles,
+        is_active=t.is_active, onu_count=onus, preset_count=presets,
+    )
 
 
-async def list_onu_types(db: AsyncSession, q: str | None, active_only: bool,
-                         user: User | None = None) -> list[OnuTypeOut]:
+def _onu_type_outs(rows):
+    # preset_count datang bersama baris halaman/detail dari
+    # statement yang sama (putaran 556 E, ter-scope pemilik di
+    # repository): tidak ada GROUP BY preset terpisah lagi.
+    return [_onu_type_out(t, n, presets) for t, n, presets in rows]
+
+
+_PON_TYPE_VALUES = ("gpon", "epon", "xgpon", "xgspon")
+
+
+def _validate_pon_type(pon_type):
+    """Gerbang filter PON (putaran 302 A302-4): nilai di luar
+    katalog PON_TYPES 422, bukan daftar kosong diam-diam.
+    Router membatasi pattern yang sama untuk jalur API."""
+    if pon_type is not None and pon_type not in _PON_TYPE_VALUES:
+        raise ValidationAppError(
+            "pon_type must be gpon, epon, xgpon, or xgspon")
+    return pon_type
+
+
+async def list_onu_types_page(db: AsyncSession, q: str | None,
+                              active_only: bool, user: User | None = None,
+                              pon_type: str | None = None, *,
+                              limit=None, offset=0
+                              ) -> tuple[list[OnuTypeOut], int]:
+    """Halaman daftar tipe ONU + total terfilter (putaran
+    286): jalur API terplafon MASTER_LIST_MAX tanpa limit.
+    Halaman, total, onu_count, dan preset_count satu statement
+    (putaran 556 E), jadi snapshot REPEATABLE READ putaran 328
+    yang dulu menyelaraskan statement halaman dengan GROUP BY
+    preset sesudahnya tidak lagi dibayar: satu statement adalah
+    snapshotnya sendiri."""
+    from app.core.pagination import master_limit_offset
+
     if not isinstance(active_only, bool):
-        # String "false" truthy sebelumnya menyaring aktif diam-diam.
         raise ValidationAppError("active_only must be true or false")
-    # onu_count ter-scope pemanggil (putaran 211): user None
-    # hanya jalur internal Superadmin (create/update), yang
-    # memang berhak atas total armada.
+    pon_type = _validate_pon_type(pon_type)
+    limit, offset = master_limit_offset(limit, offset)
     scope = scope_olt_ids(user) if user is not None else None
-    return [_onu_type_out(*r) for r in await repo.list_onu_types(
-        db, clean_search_term(q), active_only, scope)]
+    term = clean_search_term(q)
+    rows, total = await repo.list_onu_types_with_total(
+        db, term, active_only, scope, pon_type,
+        limit=limit, offset=offset,
+        preset_owner_id=owner_scope_id(user) if user is not None else None)
+    return _onu_type_outs(rows), total
 
 
 async def get_onu_type(db: AsyncSession, type_id: int,
                        user: User | None = None) -> OnuTypeOut:
     type_id = payload_id(type_id, "type_id")
     scope = scope_olt_ids(user) if user is not None else None
-    row = await repo.get_onu_type_row(db, type_id, scope)
+    # preset_count ikut statement detail (putaran 556 E):
+    # bentuk lama membayar GROUP BY preset kedua tanpa snapshot,
+    # jadi hitungannya bisa menilai saat lain dari onu_count.
+    row = await repo.get_onu_type_row(
+        db, type_id, scope,
+        preset_owner_id=owner_scope_id(user) if user is not None else None)
     if row is None:
         raise NotFoundError(f"ONU type {type_id} not found")
-    return _onu_type_out(*row)
+    return _onu_type_out(row[0], row[1], row[2])
 
 
 def _validate_onu_type_values(values: dict) -> None:
@@ -416,7 +573,7 @@ async def update_onu_type(db: AsyncSession, type_id: int, body: OnuTypeUpdate,
     name = values.get("name")
     if name and await repo.onu_type_name_taken(db, name, type_id):
         raise ConflictError(f"ONU type '{name}' already exists")
-    if name and name.lower() != onu_type.name.lower():
+    if name and ascii_lower(name.strip()) != ascii_lower(onu_type.name.strip()):
         # Ganti nama tipe yang masih dirujuk ditolak, sejajar
         # guard hapus/nonaktif di bawah (putaran 208 A): nama
         # katalog adalah string tipe yang dikirim ke perangkat
@@ -463,7 +620,17 @@ async def update_onu_type(db: AsyncSession, type_id: int, body: OnuTypeUpdate,
 async def delete_onu_type(db: AsyncSession, type_id: int, user: User) -> None:
     require_superadmin(user)
     type_id = payload_id(type_id, "type_id")
-    onu_type = await db.get(OnuType, type_id)
+    # Kunci FOR UPDATE seperti update_onu_type (putaran 297):
+    # probe pemakaian dan DELETE harus atomik terhadap jalur
+    # pengikat yang membaca baris ini FOR SHARE (authorize,
+    # aksi onu-type fase tulis balik). Bacaan polos membiarkan
+    # probe menghitung 0 sebelum ikatan commit lalu DELETE
+    # menabrak FK ikatan itu (atau menghapus baris di bawah
+    # tulis balik yang sedang berjalan).
+    onu_type = await db.scalar(
+        select(OnuType).where(OnuType.id == type_id)
+        .with_for_update()
+        .execution_options(populate_existing=True))
     if onu_type is None:
         raise NotFoundError(f"ONU type {type_id} not found")
     # Dua probe pemakaian satu UNION ALL; urutan penilaian
@@ -493,36 +660,54 @@ async def delete_onu_type(db: AsyncSession, type_id: int, user: User) -> None:
 
 # --- splitters ---------------------------------------------------------------
 
+def _splitter_code_out(code) -> str | None:
+    """Code splitter tersimpan -> bentuk kanonis jalur tulis
+    (_canonical_splitter_code: huruf besar ber-dash, spasi tepi
+    dibuang, kosong menjadi None); di luar domain tulis menjadi
+    None seperti _optional_text_out (putaran 508)."""
+    try:
+        return _canonical_splitter_code(code)
+    except ValidationAppError:
+        return None
+
+
 def _splitter_out(s: Splitter, zone_name: str | None, parent_name: str | None,
                   onus: int) -> SplitterOut:
-    fields = {f: getattr(s, f) for f in SplitterOut.model_fields
-              if f not in {"zone_name", "parent_name", "onu_count"}}
-    return SplitterOut(**fields, zone_name=zone_name, parent_name=parent_name, onu_count=onus)
+    # Konstruksi langsung (putaran 376 E, pola _zone_out):
+    # dict-comp atas model_fields + getattr + set pengecualian
+    # per baris daftar splitter terplafon MASTER_LIST_MAX
+    # adalah dict perantara murni; validasi skema yang sama
+    # (termasuk FiniteFloat) berjalan satu kali di konstruktor.
+    return SplitterOut(
+        id=s.id, name=_name_out(s.name), code=_splitter_code_out(s.code),
+        type=s.type, ratio=s.ratio,
+        capacity=s.capacity, zone_id=s.zone_id,
+        zone_name=_name_out(zone_name, zone=True) if zone_name else zone_name,
+        parent_id=s.parent_id,
+        parent_name=_name_out(parent_name) if parent_name else parent_name, olt_id=s.olt_id,
+        pon_port_id=s.pon_port_id,
+        location=_optional_text_out(s.location, "Splitter location", 255),
+        latitude=s.latitude, longitude=s.longitude,
+        insertion_loss_db=s.insertion_loss_db,
+        notes=_optional_text_out(s.notes, "Splitter note", 500),
+        onu_count=onus,
+    )
 
 
-async def _splitter_zone_filter(db: AsyncSession, user: User,
-                                zone_id: int | None) -> int | None:
+def _splitter_zone_filter(zone_id: int | None) -> int | None:
+    """Id kanonis zone_id eksplisit daftar splitter, sinkron
+    tanpa query: putusan keberadaan/scope pemilik zone ikut
+    statement halaman repo sebagai kolom EXISTS (putaran 550),
+    bukan probe entitas Zone terpisah. Filter zone yang tidak
+    ada/di luar scope pemilik tetap 404 dari gerbang itu, bukan
+    daftar kosong seolah zone itu tidak punya splitter (pola A1
+    filter olt_id daftar lain). Id kanonis diteruskan ke repo
+    (putaran 121/151): string digit pemanggil non-router tidak
+    boleh mentah ke perbandingan kolom bigint, dan bentuk id
+    rusak tetap 422 sebelum query apa pun."""
     if zone_id is None:
         return None
-    # Filter zone eksplisit yang tidak ada/di luar scope pemilik
-    # menjawab 404, bukan daftar kosong seolah zone itu tidak
-    # punya splitter (pola A1 filter olt_id daftar lain). Id
-    # kanonis diteruskan ke repo (putaran 121): penilaian
-    # _zone_for_write saja membuang hasil payload_id-nya,
-    # sehingga string digit pemanggil non-router diteruskan
-    # mentah ke perbandingan kolom bigint (putaran 151).
-    zone_id = payload_id(zone_id, "zone_id")
-    await _zone_for_write(db, zone_id, user)
-    return zone_id
-
-
-async def list_splitters(db: AsyncSession, user: User, q: str | None,
-                         zone_id: int | None) -> list[SplitterOut]:
-    zone_id = await _splitter_zone_filter(db, user, zone_id)
-    rows = await repo.list_splitters(db, owner_scope_id(user),
-                                     clean_search_term(q), zone_id,
-                                     scope_olt_ids(user))
-    return [_splitter_out(*r) for r in rows]
+    return payload_id(zone_id, "zone_id")
 
 
 async def list_splitters_page(db: AsyncSession, user: User, q: str | None,
@@ -538,33 +723,42 @@ async def list_splitters_page(db: AsyncSession, user: User, q: str | None,
     paginasi service mencerminkan batas Query router untuk
     pemanggil non-router.
     """
-    from app.core.pagination import require_limit, require_offset
+    from app.core.pagination import master_limit_offset
 
-    if limit is not None:
-        limit = require_limit(limit, limit_max=1000)
-    offset = require_offset(offset)
-    zone_id = await _splitter_zone_filter(db, user, zone_id)
+    # Batas eksplisit router splitter tetap 1000; tanpa
+    # limit jalur API kini terplafon MASTER_LIST_MAX
+    # (putaran 286), bukan seluruh daftar tanpa batas.
+    limit, offset = master_limit_offset(limit, offset, explicit_max=1000)
+    zone_id = _splitter_zone_filter(zone_id)
     owner = owner_scope_id(user)
     term = clean_search_term(q)
     scope = scope_olt_ids(user)
-    rows = await repo.list_splitters(db, owner, term, zone_id, scope,
-                                     limit=limit, offset=offset)
-    total = await repo.count_splitters(db, owner, term, zone_id, scope)
+    rows, total = await repo.list_splitters_with_total(
+        db, owner, term, zone_id, scope, limit=limit, offset=offset)
     return [_splitter_out(*r) for r in rows], total
 
 
 async def get_splitter(db: AsyncSession, splitter_id: int, user: User) -> SplitterDetail:
     splitter_id = payload_id(splitter_id, "splitter_id")
-    row = await repo.get_splitter_row(db, splitter_id, owner_scope_id(user),
-                              scope_olt_ids(user))
-    if row is None:
+    # Baris splitter + onu_count fisik + daftar ONU ter-scope
+    # satu statement (putaran 559 E): bentuk lama dua statement
+    # tanpa snapshot bersama, jadi splitter yang dihapus/
+    # berpindah pemilik di antaranya tetap menyajikan daftar
+    # ONU-nya dan hitungan bisa menilai saat lain dari daftar.
+    found = await repo.get_splitter_detail(
+        db, splitter_id, owner_scope_id(user), scope_olt_ids(user))
+    if found is None:
         raise NotFoundError(f"Splitter {splitter_id} not found")
-    onus = await repo.splitter_onus(db, splitter_id, scope_olt_ids(user))
+    row, onus = found
     return SplitterDetail(
         **_splitter_out(*row).model_dump(),
-        onus=[SplitterOnu(id=o.id, serial_number=o.serial_number, name=o.name,
-                          customer_name=o.customer_name, splitter_port=o.splitter_port)
-              for o in onus],
+        onus=[SplitterOnu(id=onu_id, serial_number=serial,
+                          name=_optional_text_out(name, "ONU name", 100),
+                          customer_name=_optional_text_out(
+                              customer_name, "Customer name", 255),
+                          splitter_port=splitter_port)
+              for onu_id, serial, name, customer_name, splitter_port
+              in onus],
     )
 
 
@@ -586,6 +780,19 @@ async def _check_refs(db: AsyncSession, values: dict, user: User, splitter_id: i
                "olt_id": current.olt_id, "pon_port_id": current.pon_port_id}
     eff.update(values)
     touched = set(values) if current is not None else None
+    # Kunci OLT FOR SHARE sebelum kunci splitter apa pun
+    # (putaran 298): urutan kunci global OLT -> splitter ->
+    # zone sama dengan transfer OLT (B294-1), jadi tulis
+    # splitter yang mengikat OLT terserialisasi terhadap
+    # hapus/transfer/pencabutan akses OLT tanpa deadlock
+    # urutan terbalik. Cek tanpa kunci sebelumnya membiarkan
+    # OLT berpindah pemilik di antara cek dan commit.
+    if eff.get("olt_id") is not None and (
+            touched is None or touched & {"olt_id", "pon_port_id"}):
+        if not await olt_repo.exists_active_share(
+                db, eff["olt_id"], scope_olt_ids(user)):
+            raise NotFoundError(
+                f"OLT {eff['olt_id']} not found or out of scope")
     # Kunci baris splitter ini (dan calon induknya) terurut id
     # sebelum cek relasi apa pun (putaran 274): bentuk lama hanya
     # mengunci di blok induk, jadi pindah zone/OLT/PON splitter
@@ -606,6 +813,24 @@ async def _check_refs(db: AsyncSession, values: dict, user: User, splitter_id: i
             await db.execute(select(Splitter.id).where(
                 Splitter.id.in_(lock_ids)
             ).order_by(Splitter.id).with_for_update())
+    # Buat splitter anak: kunci baris induk FOR SHARE sebelum
+    # pemeriksaan induk apa pun (putaran 294 B294-3). Jalur
+    # create tidak masuk blok kunci di atas (splitter_id None),
+    # jadi tipe/zone/OLT/PON induk dinilai dari potret tanpa
+    # kunci: sisipan anak mengambil KEY SHARE FK yang kompatibel
+    # dengan UPDATE pindah/turun-tipe induk, dan anak bisa
+    # commit terikat keadaan induk lama sementara induk
+    # berpindah. FOR SHARE bertabrakan dengan FOR UPDATE jalur
+    # pindah induk, jadi kedua urutan terserialisasi dan bacaan
+    # induk sesudah kunci adalah keadaan ter-commit terbaru.
+    # Kunci diambil sebelum cek zone supaya urutan kunci
+    # splitter->zone sama dengan jalur tulis lain (transfer
+    # OLT mengunci splitter sebelum zone).
+    if splitter_id is None and eff.get("parent_id") is not None:
+        bind = getattr(db, "bind", None)
+        if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+            await db.execute(select(Splitter.id).where(
+                Splitter.id == eff["parent_id"]).with_for_update(read=True))
     if eff.get("zone_id") is not None:
         await _zone_for_write(db, eff["zone_id"], user)
     parent_id = eff.get("parent_id")
@@ -648,6 +873,16 @@ async def _check_refs(db: AsyncSession, values: dict, user: User, splitter_id: i
         # Siklus tidak langsung (A induk B, lalu B induk A) juga harus ditolak:
         # telusuri rantai induk calon induk; kalau sampai ke splitter yang diubah,
         # itu siklus. Untuk splitter baru (splitter_id None) tidak mungkin ada siklus.
+        # Penelusuran ini hanya sah di bawah kunci advisory
+        # reparent (putaran 298, diambil update_splitter sebelum
+        # kunci baris): kunci pasangan (splitter, induk) saja
+        # tidak menutup siklus multi-node dari pasangan lepas
+        # (B induk C dan D induk A bersamaan atas A->B, C->D
+        # yang sudah ada: tidak ada baris bersama yang dikunci,
+        # kedua penelusuran membaca rantai lama, keduanya
+        # commit menjadi siklus A->B->C->D->A). Leluhur dibaca
+        # populate_existing supaya parent_id dari identity map
+        # pra-kunci tidak menutupi reparent yang baru commit.
         if splitter_id is not None:
             seen = set()
             current_obj = parent_obj
@@ -657,18 +892,28 @@ async def _check_refs(db: AsyncSession, values: dict, user: User, splitter_id: i
                     raise ValidationAppError(
                         "Parent splitter forms a cycle (its parent is a descendant of this splitter)")
                 seen.add(current_obj.id)
-                current_obj = await db.get(Splitter, current_obj.parent_id)
+                # id/parent_id saja (putaran 596): penelusuran
+                # siklus hanya mengikuti rantai induk. Bacaan
+                # kolom tidak menyentuh identity map, jadi
+                # parent_id pra-kunci tidak menutupi reparent
+                # yang baru commit, persis maksud
+                # populate_existing bentuk lama.
+                current_obj = (await db.execute(select(
+                    Splitter.id, Splitter.parent_id).where(
+                    Splitter.id == current_obj.parent_id))).first()
     scope = scope_olt_ids(user)
     olt_id = eff.get("olt_id")
-    if olt_id is not None and (touched is None or touched & {"olt_id", "pon_port_id"}):
-        # exists_active memfilter deleted_at; scope memastikan OLT milik tenant lain
-        # tidak bisa ditautkan (dulu hanya db.get, tanpa scope dan tanpa deleted_at).
-        if not await olt_repo.exists_active(db, olt_id, scope):
-            raise NotFoundError(f"OLT {olt_id} not found or out of scope")
+    # Keberadaan+scope OLT sudah dinilai terkunci FOR SHARE di
+    # awal fungsi (putaran 298); blok ini hanya menilai PON.
     pon_port_id = eff.get("pon_port_id")
     if pon_port_id is not None and (touched is None or touched & {"olt_id", "pon_port_id"}):
-        pon = await db.get(PonPort, pon_port_id)
-        if pon is None:
+        # olt_id saja (putaran 595): gerbang ini hanya menilai
+        # kepemilikan OLT PON; entitas penuh ikut menarik
+        # description/ifindex/state yang tidak dibaca. olt_id
+        # NOT NULL, jadi None persis berarti baris hilang.
+        pon_olt_id = await db.scalar(select(PonPort.olt_id).where(
+            PonPort.id == pon_port_id))
+        if pon_olt_id is None:
             raise NotFoundError(f"PON port {pon_port_id} not found")
         if olt_id is None:
             # PON selalu milik satu OLT: splitter ber-PON tanpa OLT
@@ -677,9 +922,9 @@ async def _check_refs(db: AsyncSession, values: dict, user: User, splitter_id: i
             # tanpa OLT). Tolak jujur, jangan menebak OLT-nya.
             raise ValidationAppError(
                 "PON port must include its owning OLT")
-        if pon.olt_id != olt_id:
+        if pon_olt_id != olt_id:
             raise ValidationAppError("PON port does not belong to the selected OLT")
-        if not await olt_repo.exists_active(db, pon.olt_id, scope):
+        if not await olt_repo.exists_active_share(db, pon_olt_id, scope):
             raise NotFoundError("PON port's owning OLT not found or out of scope")
     # Cermin arah sebaliknya (putaran 274): memindah ikatan
     # OLT/PON splitter ini meninggalkan turunan terikat OLT/PON
@@ -698,9 +943,30 @@ async def _check_refs(db: AsyncSession, values: dict, user: User, splitter_id: i
                 Splitter.pon_port_id.is_not(None)
                 & (Splitter.pon_port_id != pon_port_id))
         if child_mismatch:
+            # Seluruh turunan dinilai, bukan hanya anak langsung
+            # (putaran 322 B322-2): rantai A(OLT 1) -> B(tanpa
+            # ikatan) -> C(OLT 1) lolos penjaga anak-langsung
+            # saat A dipindah ke OLT 2, meninggalkan C terikat
+            # OLT 1 di bawah akar OLT 2 — persis pasangan yang
+            # penjaga ini menolak dari sisi turunan. CTE
+            # rekursif menuruni parent_id dari splitter ini.
+            # UNION (distinct), bukan UNION ALL (putaran 463):
+            # siklus parent_id warisan/suntingan manual yang
+            # memuat splitter ini membuat UNION ALL menghasilkan
+            # id yang sama tanpa henti dan PATCH menggantung di
+            # query ini (engine tanpa statement_timeout), sama
+            # seperti penelusuran leluhur di atas yang sudah
+            # berpenjaga seen. Konsumennya hanya probe LIMIT 1,
+            # jadi dedupe tidak mengubah hasil pohon normal.
+            descendants = select(Splitter.id).where(
+                Splitter.parent_id == splitter_id).cte(
+                    "splitter_descendants", recursive=True)
+            descendants = descendants.union(
+                select(Splitter.id).where(
+                    Splitter.parent_id == descendants.c.id))
             child_conflict = await db.scalar(
                 select(Splitter.id).where(
-                    Splitter.parent_id == splitter_id,
+                    Splitter.id.in_(select(descendants.c.id)),
                     or_(*child_mismatch)).limit(1))
             if child_conflict is not None:
                 raise ConflictError(
@@ -715,6 +981,11 @@ def _canonical_splitter_code(code) -> str | None:
     split_odp_name, kode bebas lain menjadi huruf besar. Tanpa ini
     `wng-01b0101` dan `WNG-01B0101` tersimpan sebagai dua master
     ODP yang sama karena indeks unik membandingkan code apa adanya.
+    Hanya a-z yang diangkat (ascii_upper, putaran 660):
+    str.upper() memetakan ß menjadi SS sehingga kode "ß01"
+    tersimpan sebagai kode splitter lain "SS01", dan ekspansinya
+    membuat kode 50 karakter menjadi 100 karakter yang meledak
+    StringDataRightTruncation pada kolom String(50).
     """
     if code is None:
         return None
@@ -727,7 +998,32 @@ def _canonical_splitter_code(code) -> str | None:
             ord(c) < 32 or ord(c) == 127 for c in cleaned):
         raise ValidationAppError("Splitter code must be at most 50 characters")
     odp_code, _label = split_odp_name(cleaned)
-    return odp_code or cleaned.upper()
+    return odp_code or ascii_upper(cleaned)
+
+
+async def _lock_splitter_reparent(db: AsyncSession) -> None:
+    """Kunci advisory transaksi untuk semua reparent splitter
+    (putaran 298).
+
+    Penjaga siklus menelusuri rantai leluhur calon induk,
+    tetapi kunci baris pasangan (splitter, induk) tidak
+    menyerialkan dua reparent berpasangan lepas yang bersama
+    membentuk siklus multi-node (A->B dan C->D sudah ada;
+    B induk C bersamaan D induk A: tidak ada baris bersama,
+    kedua penelusuran lolos atas rantai lama). Satu kunci
+    advisory global menyerialkan semua reparent sampai
+    commit; reparent adalah aksi operator langka, jadi
+    serialisasi global tidak terasa. Kunci WAJIB diambil
+    sebelum kunci baris splitter mana pun: pemegang advisory
+    yang menunggu baris milik reparent lain yang menunggu
+    advisory adalah deadlock. Sesi non-Postgres (fake tes)
+    melewati kunci."""
+    bind = getattr(db, "bind", None)
+    if getattr(getattr(bind, "dialect", None), "name", None) != "postgresql":
+        return
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": "nexfiber_splitter_reparent"})
 
 
 async def _lock_splitter_identity(db: AsyncSession, keys: list[str]) -> None:
@@ -758,11 +1054,22 @@ def _splitter_identity_keys(*, code: str | None, name: str,
     if zone_id is not None and name:
         keys.append(
             f"nexfiber_splitter_name:{zone_id}:{_splitter_name_key(name)}")
+    if not code and zone_id is None and name:
+        # Ember auto-provision tanpa kode dan tanpa zone (putaran
+        # 290): bentuk ini sebelumnya tanpa kunci sama sekali,
+        # sehingga dua sinkron bersamaan sama-sama lolos _find
+        # lalu sama-sama insert baris master ganda. Embernya
+        # (olt, kunci nama) cermin indeks uq_splitter_nz_name.
+        keys.append(
+            f"nexfiber_splitter_name_nz:{olt_id}:"
+            f"{_splitter_name_key(name)}")
     return keys
 
 
 async def _check_splitter_name_unique(db: AsyncSession, zone_id: int | None,
-                                      name: str, skip_id: int | None) -> None:
+                                      name: str, skip_id: int | None,
+                                      *, code: str | None = None,
+                                      olt_id: int | None = None) -> None:
     """Splitter manual: (zone, nama ternormalisasi) tidak boleh ganda.
 
     Indeks unik lama hanya menutup baris ber-code; tanpa cek ini dua
@@ -770,19 +1077,36 @@ async def _check_splitter_name_unique(db: AsyncSession, zone_id: int | None,
     pencocokan sinkron dari nama bisa memilih baris yang salah.
     Kunci nama memakai _splitter_name_key satu definisi (putaran
     115; salinan _normalized_splitter_name yang identik dibuang).
+
+    Ember tanpa zone dan tanpa code (auto-provision, putaran
+    290): identitasnya (olt, nama ternormalisasi) cermin indeks
+    uq_splitter_nz_name, jadi rename/clear-code splitter hasil
+    auto-provision tidak bisa membuat master ganda yang
+    pencocokan sinkronnya ambigu. Splitter berkode tanpa zone
+    dinilai cek kode, bukan cek nama ini.
     """
-    if zone_id is None or not name:
+    if not name:
+        return
+    if zone_id is None and code:
         return
     # Hanya kolom name: zone besar bisa berisi ratusan splitter dan
     # perbandingan ternormalisasi tidak butuh entitas penuh.
-    stmt = select(Splitter.name).where(Splitter.zone_id == zone_id)
+    if zone_id is not None:
+        stmt = select(Splitter.name).where(Splitter.zone_id == zone_id)
+    else:
+        stmt = select(Splitter.name).where(
+            Splitter.zone_id.is_(None), Splitter.code.is_(None),
+            Splitter.olt_id.is_(olt_id) if olt_id is None
+            else Splitter.olt_id == olt_id)
     if skip_id is not None:
         stmt = stmt.where(Splitter.id != skip_id)
     target = _splitter_name_key(name)
     for other_name in (await db.execute(stmt)).scalars().all():
         if _splitter_name_key(other_name) == target:
             raise ConflictError(
-                f"Splitter '{name}' already exists in this zone")
+                f"Splitter '{name}' already exists in this zone"
+                if zone_id is not None else
+                f"Splitter '{name}' already exists on this OLT")
 
 
 async def _check_splitter_code_unique(db: AsyncSession, code: str | None,
@@ -935,13 +1259,46 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
     if row is None:
         raise NotFoundError(f"Splitter {splitter_id} not found")
     splitter: Splitter = row[0]
+    # Kunci advisory reparent + kunci OLT FOR SHARE diambil
+    # SEBELUM kunci baris splitter (putaran 298): advisory
+    # menyerialkan reparent multi-node (lihat
+    # _lock_splitter_reparent) dan kunci OLT menjaga urutan
+    # global OLT -> splitter terhadap transfer OLT. Nilai
+    # patch diintip dari body; validasi penuhnya tetap di
+    # bawah sesudah kunci baris.
+    peek = body.model_dump(exclude_unset=True)
+    if "parent_id" in peek:
+        await _lock_splitter_reparent(db)
+    if {"olt_id", "pon_port_id"} & set(peek):
+        eff_olt = peek.get("olt_id", splitter.olt_id)
+        if eff_olt is not None:
+            eff_olt = payload_id(eff_olt, "olt_id")
+            if not await olt_repo.exists_active_share(
+                    db, eff_olt, scope_olt_ids(user)):
+                raise NotFoundError(
+                    f"OLT {eff_olt} not found or out of scope")
     # Kunci baris splitter selama cek invariant + tulis (D5):
     # pon_change_zone mengunci baris yang sama sebelum mengubah zone
     # ONU massal, jadi pasangan zone splitter-ONU tidak balapan.
+    # Kunci membaca entitas dengan populate_existing lalu
+    # visibilitas dinilai ulang (putaran 294 B294-2): bentuk
+    # lama mengunci id-saja tanpa menyegarkan entitas dari
+    # get_splitter_row, jadi keadaan akhir PATCH (eff di
+    # _check_refs, zone/OLT/PON/induk) dinilai dari potret
+    # pra-kunci dan PATCH induk bisa lolos dengan zone efektif
+    # basi sesudah commit bersamaan.
     bind = getattr(db, "bind", None)
     if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
-        await db.scalar(select(Splitter.id).where(
-            Splitter.id == splitter_id).with_for_update())
+        locked = await db.scalar(select(Splitter).where(
+            Splitter.id == splitter_id).with_for_update()
+            .execution_options(populate_existing=True))
+        if locked is None:
+            raise NotFoundError(f"Splitter {splitter_id} not found")
+        row = await repo.get_splitter_row(db, splitter_id, owner_scope_id(user),
+                                  scope_olt_ids(user))
+        if row is None:
+            raise NotFoundError(f"Splitter {splitter_id} not found")
+        splitter = row[0]
     values = body.model_dump(exclude_unset=True)
     if "name" in values:
         values["name"] = _require_splitter_name(values["name"])
@@ -992,7 +1349,8 @@ async def update_splitter(db: AsyncSession, splitter_id: int, body: SplitterUpda
             code=eff_code, name=eff_name or "", zone_id=eff_zone,
             olt_id=eff_olt))
         await _check_splitter_name_unique(
-            db, eff_zone, eff_name, splitter_id)
+            db, eff_zone, eff_name, splitter_id,
+            code=eff_code, olt_id=eff_olt)
         await _check_splitter_code_unique(
             db, eff_code, eff_name or "", eff_olt, splitter_id)
     # Invariant ONU terpasang: splitter harus milik OLT/PON/zone ONU-nya.
@@ -1109,6 +1467,17 @@ async def delete_splitter(db: AsyncSession, splitter_id: int, user: User) -> Non
     # Gerbang peran service cermin router manager (putaran 121).
     require_manager(user)
     splitter_id = payload_id(splitter_id, "splitter_id")
+    # Kunci baris FOR UPDATE sebelum probe (putaran 325
+    # B325-5): delete_splitter adalah satu-satunya hapus
+    # master tanpa kunci baris, jadi pengikat ONU yang commit
+    # di antara probe dan DELETE menabrak FK menjadi 409
+    # generik, dan splitter yang berpindah zone tenant lain
+    # di antara baca scope dan DELETE ikut terhapus atas
+    # keputusan scope basi. Kunci menyerialkan terhadap
+    # pengikat/pengubah (keduanya FOR UPDATE), lalu
+    # visibilitas dibaca ulang dari keadaan terkunci.
+    await db.scalar(select(Splitter.id).where(
+        Splitter.id == splitter_id).with_for_update())
     row = await repo.get_splitter_row(db, splitter_id, owner_scope_id(user),
                               scope_olt_ids(user))
     if row is None:
@@ -1159,7 +1528,9 @@ def normalize_master_name(name: str) -> str:
     `zone_Kecamatan_Selogiri_...` dan `zone_Kecamatan Selogiri_...`). Tanpa normalisasi
     ini keduanya jadi dua baris Zone terpisah.
     """
-    return " ".join(name.replace("_", " ").split()).lower()
+    # ascii_lower, bukan lower(): lower() memetakan K (U+212A)
+    # menjadi k, zone "Kantor" menyatu "Kantor" (putaran 672).
+    return ascii_lower(" ".join(name.replace("_", " ").split()))
 
 
 def zone_display_and_key(name: str) -> tuple[str, str]:
@@ -1183,7 +1554,8 @@ async def find_zones_bulk(db: AsyncSession, owner_id: int,
     siklus sinkron metadata semenit (putaran 267 E). Pencocokan
     mencerminkan _find get_or_create_zone persis: kunci baris =
     normalize_master_name(name) (cermin ekspresi SQL
-    btrim(lower(regexp_replace(name, '[_\\s]+', ' ', 'g')))),
+    translate(btrim(regexp_replace(name, '[_\\s]+', ' ', 'g')),
+    'ABC...Z', 'abc...z')),
     kunci token = kunci bentuk tersimpan terpotong
     (zone_display_and_key), baris ber-id terkecil menang.
     Nama yang tidak ditemukan absen dari peta; pemanggil jatuh
@@ -1250,15 +1622,17 @@ async def get_or_create_zone(db: AsyncSession, owner_id: int, name: str,
 
     async def _find() -> Zone | None:
         # Predikat ternormalisasi lebih kasar dari indeks unik
-        # lower(name): varian legacy "Kecamatan_Selogiri" dan
+        # translate(name, ...): varian legacy "Kecamatan_Selogiri" dan
         # "Kecamatan Selogiri" sama-sama cocok. Urutan id membuat
         # pilihan deterministik dan sama dengan jalur transfer
         # (putaran 178); tanpa urutan, pilihan mengikuti urutan
         # fisik DB.
+        # id saja (putaran 596): pemanggil hanya memakai zone.id;
+        # nama hanya predikat pencarian.
         return await db.scalar(
-            select(Zone).where(
+            select(Zone).options(load_only(Zone.id)).where(
                 Zone.owner_id == owner_id,
-                func.btrim(func.lower(
+                ascii_lower_sql(func.btrim(
                     func.regexp_replace(Zone.name, r"[_\s]+", " ", "g"))) == key,
             ).order_by(Zone.id).limit(1)
         )
@@ -1288,7 +1662,13 @@ async def get_or_create_zone(db: AsyncSession, owner_id: int, name: str,
 # perangkat (spasi vs `_`, huruf besar/kecil, terpotong batas panjang description OLT).
 # Dash sesudah huruf area opsional: `WNG01B0301` adalah ODP yang sama
 # (keputusan pemilik 2026-12-02), kode dikanonikkan ke bentuk ber-dash.
-_ODP_CODE_RE = re.compile(r"^\s*([A-Za-z]{2,5})-?(\d{2}[A-Za-z]\d{3,5})(?![A-Za-z0-9])[\s_\-]*(.*)$", re.S)
+# Digit kode hanya ASCII (putaran 659): \d menerima digit desimal
+# Unicode, jadi "WNG-٠١B٠٣٠١" terbaca berkode sendiri yang tidak
+# pernah cocok dengan master ASCII "WNG-01B0301" dan sinkron membuat
+# splitter duplikat; digit Unicode di ekor juga ditelan sebagai digit
+# kode berikutnya. Lookahead menolak sisa alfanumerik Unicode apa pun
+# menempel sesudah kode, sama seperti sisa ASCII.
+_ODP_CODE_RE = re.compile(r"^\s*([A-Za-z]{2,5})-?([0-9]{2}[A-Za-z][0-9]{3,5})(?![^\W_])[\s_\-]*(.*)$", re.S)
 
 
 def split_odp_name(name: str) -> tuple[str | None, str]:
@@ -1367,7 +1747,11 @@ def _coded_splitter_matches(row_name: str, row_code: str | None,
                 or lowered.startswith(code.replace("-", "").lower())):
             return False
         return name_code == code and _same_odp_label(name_label, label)
-    return (row_code or "").upper() == code \
+    # ascii_upper, bukan str.upper() (putaran 667, pola 660):
+    # kode manual "ßX-01B0101" tersimpan apa adanya, tetapi
+    # upper() melipatnya menjadi "SSX-01B0101" sehingga token
+    # device berkode SSX cocok ke master splitter lain.
+    return ascii_upper(row_code or "") == code \
         and _same_odp_label(name_label, label)
 
 
@@ -1439,6 +1823,32 @@ async def find_splitters_bulk(db: AsyncSession, *, olt_id: int | None,
                             zone_id=r[3], pon_port_id=r[4], olt_id=r[5])
             for r in await db.execute(stmt)]
     splitter_zones = {r.id: r.zone_id for r in rows if r.id in existing}
+    # Indeks ember sekali per panggilan (putaran 480 E): bentuk
+    # lama memindai seluruh baris hasil statement untuk tiap
+    # token berbeda, dengan regex split_odp_name di dalam
+    # _coded_splitter_matches per baris per token berkode dan
+    # _splitter_name_key per baris per token tanpa kode, pada
+    # siklus sinkron metadata semenit. Ember kode adalah
+    # himpunan persis baris yang bisa lolos
+    # _coded_splitter_matches untuk kode itu: nama berawalan
+    # kode dinilai dari kode namanya, nama tanpa awalan kode
+    # dari kolom code-nya; saringan awalan mentah, label, dan
+    # OLT tetap dinilai helper yang sama atas ember itu.
+    # Ember tanpa kode berkunci (kunci nama, zone) yang sama
+    # persis dengan predikat jalur tanpa kode.
+    by_code: dict[str, list] = {}
+    by_name_zone: dict[tuple, list] = {}
+    if reqs:
+        for r in rows:
+            name_code, _label = split_odp_name(r.name)
+            # ascii_upper, bukan upper() (putaran 667): ember
+            # kode non-ASCII tidak boleh menyatu ke ember ASCII.
+            effective = name_code if name_code is not None \
+                else ascii_upper(r.code or "") or None
+            if effective:
+                by_code.setdefault(effective, []).append(r)
+            by_name_zone.setdefault(
+                (_splitter_name_key(r.name), r.zone_id), []).append(r)
     found: dict = {}
     legacy_needed: set = set()
     candidate_zone_ids: set = set()
@@ -1446,7 +1856,7 @@ async def find_splitters_bulk(db: AsyncSession, *, olt_id: int | None,
         code, label, full, display = splitter_name_parts(name or "")
         picked = None
         if code:
-            cands = [r for r in rows
+            cands = [r for r in by_code.get(code, ())
                      if _coded_splitter_matches(r.name, r.code, code, label)
                      and (olt_id is None or r.olt_id in (olt_id, None))]
             if cands:
@@ -1458,9 +1868,7 @@ async def find_splitters_bulk(db: AsyncSession, *, olt_id: int | None,
                     continue
         else:
             name_key = _splitter_name_key(display)
-            cands = [r for r in rows
-                     if _splitter_name_key(r.name) == name_key
-                     and r.zone_id == zone_id]
+            cands = list(by_name_zone.get((name_key, zone_id), ()))
             if cands:
                 picked = sorted(cands, key=lambda c: (
                     0 if olt_id is not None and c.olt_id == olt_id else 1,
@@ -1520,8 +1928,15 @@ async def get_or_create_splitter(db: AsyncSession, name: str, *, zone_id: int | 
             # Cek unik manual (_check_splitter_code_unique) sudah
             # memperlakukan pasangan (code, label nama) sebagai
             # identitas yang sama; pencarian sinkron wajib sama.
+            # Kolom identitas + ikatan saja (putaran 596):
+            # pencocokan membaca name/code/olt_id, pemenang
+            # dimutasi name/code, pemanggil membaca
+            # id/pon_port_id/zone_id.
             rows = (await db.execute(
-                select(Splitter).where(or_(
+                select(Splitter).options(load_only(
+                    Splitter.id, Splitter.name, Splitter.code,
+                    Splitter.olt_id, Splitter.zone_id,
+                    Splitter.pon_port_id)).where(or_(
                     Splitter.name.ilike(f"{code}%"),
                     Splitter.name.ilike(f"{code.replace('-', '')}%"),
                     func.upper(Splitter.code) == code,
@@ -1539,7 +1954,10 @@ async def get_or_create_splitter(db: AsyncSession, name: str, *, zone_id: int | 
             return _pick_coded_splitter(
                 cands, label=label, zone_id=zone_id, olt_id=olt_id)
         key = _splitter_name_key(display)
-        stmt = select(Splitter).where(
+        stmt = select(Splitter).options(load_only(
+            Splitter.id, Splitter.name, Splitter.code,
+            Splitter.olt_id, Splitter.zone_id,
+            Splitter.pon_port_id)).where(
             func.btrim(func.lower(
                 func.regexp_replace(Splitter.name, r"[-_\s]+", " ", "g"))) == key)
         stmt = stmt.where(Splitter.zone_id == zone_id) if zone_id is not None\
@@ -1575,7 +1993,7 @@ async def get_or_create_splitter(db: AsyncSession, name: str, *, zone_id: int | 
                     others = (await db.execute(
                         select(Splitter.name).where(
                             func.upper(Splitter.code)
-                            == effective_code.upper(),
+                            == ascii_upper(effective_code),
                             Splitter.olt_id == existing.olt_id,
                             Splitter.id != existing.id))).scalars()
                     clash = any(
@@ -1606,7 +2024,14 @@ async def get_or_create_splitter(db: AsyncSession, name: str, *, zone_id: int | 
 
 # Nama tipe kapabilitas dari SmartOLT mengkodekan layout port-nya sendiri:
 # `ONU-type-eth-4-pots-2-catv-0` = 4 eth, 2 pots (voip), tanpa catv.
-_ONU_TYPE_LAYOUT_RE = re.compile(r"eth-(\d+)-pots-(\d+)-catv-(\d+)", re.I)
+# Batas token dan digit ASCII (putaran 616): bentuk lama tanpa
+# batas membaca catv-1x sebagai catv True, xeth-... sebagai
+# layout utuh, dan digit Unicode ikut terparse int(), layout
+# karangan tersimpan ke katalog. Pemisah sesudah angka catv
+# (mis. -rev2) tetap sah.
+_ONU_TYPE_LAYOUT_RE = re.compile(
+    r"(?<![A-Za-z0-9])eth-([0-9]+)-pots-([0-9]+)-catv-([0-9]+)(?![A-Za-z0-9])",
+    re.I)
 
 
 async def get_or_create_onu_type(db: AsyncSession, name: str) -> OnuType | None:
@@ -1635,13 +2060,27 @@ async def get_or_create_onu_type(db: AsyncSession, name: str) -> OnuType | None:
         # menilai sesudah potong 100, sehingga nama sah 101 karakter
         # yang karakter ke-100-nya "-" ditolak selamanya.
         return None
-    name = full[:100].rstrip("-")
+    # Potongan yang jatuh tepat sesudah spasi/tanda hubung tidak
+    # boleh menyimpan spasi ekor: baris seperti itu tidak ditemukan
+    # lagi oleh pencarian nama bersih dan katalog terbelah dua
+    # (putaran 445, pola zone_display_and_key).
+    name = full[:100].rstrip("- ").strip()
     if not name:
         return None
 
     async def _find() -> OnuType | None:
+        # btrim menemukan baris lama ber-spasi tepi; urutan id
+        # membuat pilihan deterministik bila duplikat lama terlanjur
+        # ada, sama seperti _find zone.
+        # id saja (putaran 596): pemanggil sinkron hanya memakai
+        # type_row.id; nama hanya predikat pencarian.
         return await db.scalar(
-            select(OnuType).where(func.lower(OnuType.name) == name.lower()))
+            select(OnuType).options(load_only(OnuType.id)).where(
+                # ascii_lower (putaran 673): tipe warisan "K609"
+                # bukan katalog "K609".
+                ascii_lower_sql(func.btrim(OnuType.name))
+                == ascii_lower(name))
+            .order_by(OnuType.id).limit(1))
 
     existing = await _find()
     if existing is not None:
@@ -1689,16 +2128,115 @@ def _preset_out(preset: OnuPreset, onu_count: int = 0) -> OnuPresetOut:
     profile dari API; dua-duanya harus lewat pembersih yang sama atau preset lama (berisi
     `SMARTOLT-...`) berhenti cocok.
     """
-    out = OnuPresetOut.model_validate(preset)
-    return out.model_copy(update={
-        "download_profile": clean_profile_name(out.download_profile),
-        "upload_profile": clean_profile_name(out.upload_profile),
-        "onu_count": onu_count,
-    })
+    # Konstruksi langsung, bukan model_validate(preset) lalu
+    # model_copy (putaran 373 E): daftar preset terplafon 5.000
+    # baris dan introspeksi from_attributes + salinan model per
+    # baris terukur 107 ms per 5.000 baris, konstruksi langsung
+    # 30 ms dengan validasi skema yang sama satu kali. Atribut
+    # hilang diteruskan None supaya tetap galat validasi seperti
+    # jalur lama; profil di luar domain tulis menjadi None lewat
+    # _preset_profile_out (putaran 532).
+    download = getattr(preset, "download_profile", None)
+    upload = getattr(preset, "upload_profile", None)
+    return OnuPresetOut(
+        id=getattr(preset, "id", None),
+        owner_id=getattr(preset, "owner_id", None),
+        name=_name_out(getattr(preset, "name", None)),
+        onu_type_id=getattr(preset, "onu_type_id", None),
+        vlan=getattr(preset, "vlan", None),
+        download_profile=_preset_profile_out(download),
+        upload_profile=_preset_profile_out(upload),
+        onu_mode=getattr(preset, "onu_mode", None),
+        wan_mode=getattr(preset, "wan_mode", None),
+        zone_id=getattr(preset, "zone_id", None),
+        splitter_id=getattr(preset, "splitter_id", None),
+        onu_count=onu_count,
+    )
 
 
-async def list_presets(db: AsyncSession, user: User) -> list[OnuPresetOut]:
-    return [_preset_out(p, n) for p, n in await repo.list_presets(db, owner_scope_id(user))]
+async def list_presets_page(db: AsyncSession, user: User,
+                            q: str | None = None, *,
+                            limit=None, offset=0
+                            ) -> tuple[list[OnuPresetOut], int]:
+    """Halaman daftar preset + total ter-scope (putaran
+    286): jalur API terplafon MASTER_LIST_MAX tanpa limit.
+    q (putaran 302 A302-3) menyaring nama di server; total
+    memakai saringan yang sama."""
+    from app.core.pagination import master_limit_offset
+
+    term = clean_search_term(q)
+    limit, offset = master_limit_offset(limit, offset)
+    owner = owner_scope_id(user)
+    rows, total = await repo.list_presets_with_total(
+        db, owner, term, limit=limit, offset=offset,
+        scope=scope_olt_ids(user))
+    return [_preset_out(p, n) for p, n in rows], total
+
+
+async def _lock_preset_profile_refs(db: AsyncSession, body, user: User) -> set:
+    """Kunci FOR SHARE baris profil yang cocok dengan rujukan nama
+    preset (putaran 320 A4): urutan kunci global profil -> preset
+    sama dengan ganti nama profil (profil FOR UPDATE lalu tulis
+    preset perujuk), jadi PATCH preset yang mengunci profil lebih
+    dulu tidak lagi membentuk siklus deadlock dengan ganti nama.
+    Mengembalikan himpunan (direction, nama bersih) yang dikunci
+    supaya pemanggil bisa mendeteksi rujukan yang berubah sesudah
+    baris preset dikunci."""
+    scope = scope_olt_ids(user)
+    live_olts = select(Olt.id).where(Olt.deleted_at.is_(None))
+    locked_refs: set = set()
+    for field, direction in (("download_profile", "download"),
+                             ("upload_profile", "upload")):
+        value = getattr(body, field)
+        if not value:
+            continue
+        cleaned = ascii_lower(clean_profile_name(value) or value)
+        stmt = select(SpeedProfile.id, SpeedProfile.name).where(
+            SpeedProfile.direction == direction,
+            SpeedProfile.is_active.is_(True),
+            or_(SpeedProfile.olt_id.is_(None),
+                SpeedProfile.olt_id.in_(live_olts)))
+        if scope is not None:
+            stmt = stmt.where(or_(SpeedProfile.olt_id.is_(None),
+                                  SpeedProfile.olt_id.in_(scope)))
+        matched = [pid for pid, name in await db.execute(stmt)
+                   if ascii_lower(clean_profile_name(name) or name) == cleaned]
+        if matched:
+            await db.execute(
+                select(SpeedProfile.id).where(
+                    SpeedProfile.id.in_(matched))
+                .order_by(SpeedProfile.id)
+                .with_for_update(read=True))
+        locked_refs.add((direction, cleaned))
+    return locked_refs
+
+
+def _preset_profile_ref_names(body) -> set:
+    refs = set()
+    for field, direction in (("download_profile", "download"),
+                             ("upload_profile", "upload")):
+        value = getattr(body, field)
+        if value:
+            refs.add((direction, ascii_lower(clean_profile_name(value) or value)))
+    return refs
+
+
+async def _live_scoped_olt_ids(db: AsyncSession, olt_ids, scope) -> set[int]:
+    """Id OLT hidup dan di dalam scope dari himpunan kandidat.
+
+    Satu query IN menggantikan scalar keanggotaan per baris
+    terkunci (putaran 322 B322-1): validasi preset menilai
+    baris profil/VLAN senama lintas OLT di bawah kunci
+    FOR SHARE, dan query per baris memanjangkan pegangan
+    kunci itu linier terhadap jumlah baris cocok."""
+    ids = {int(i) for i in olt_ids if i is not None}
+    if not ids:
+        return set()
+    stmt = select(Olt.id).where(
+        Olt.id.in_(ids), Olt.deleted_at.is_(None))
+    if scope is not None:
+        stmt = stmt.where(Olt.id.in_(scope))
+    return {int(i) for i in (await db.execute(stmt)).scalars()}
 
 
 async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
@@ -1766,8 +2304,10 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
         # Tipe nonaktif ditolak authorize: preset yang menunjuknya
         # adalah jalan buntu yang baru ketahuan saat preset dipakai.
         raise NotFoundError(f"ONU type {body.onu_type_id} not found")
-    if body.zone_id is not None:
-        await _zone_for_write(db, body.zone_id, user)
+    # Cek zone sesudah kunci splitter di bawah (putaran 294
+    # B294-1): urutan kunci splitter->zone sama dengan transfer
+    # OLT dan jalur tulis splitter, jadi tidak ada siklus
+    # deadlock SHARE/UPDATE antar jalur penempelan.
     splitter = None
     if body.splitter_id is not None:
         row = await repo.get_splitter_row(db, body.splitter_id, owner_scope_id(user),
@@ -1784,6 +2324,8 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
         locked_zone = await db.scalar(
             select(Splitter.zone_id).where(Splitter.id == body.splitter_id)
             .with_for_update(read=True))
+    if body.zone_id is not None:
+        await _zone_for_write(db, body.zone_id, user)
     if body.zone_id is not None and splitter is not None\
             and locked_zone != body.zone_id:
         raise ValidationAppError(
@@ -1800,7 +2342,7 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
         value = getattr(body, field)
         if not value:
             continue
-        cleaned = (clean_profile_name(value) or value).lower()
+        cleaned = ascii_lower(clean_profile_name(value) or value)
         # Hanya kolom nama yang dibutuhkan pencocokan; jangan muat baris
         # profile utuh untuk validasi preset. Profile nonaktif tidak
         # dihitung: dropdown authorize tidak menawarkannya, jadi preset
@@ -1817,7 +2359,7 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
             stmt = stmt.where(or_(SpeedProfile.olt_id.is_(None),
                                   SpeedProfile.olt_id.in_(scope)))
         matched = [pid for pid, name in await db.execute(stmt)
-                   if (clean_profile_name(name) or name).lower() == cleaned]
+                   if ascii_lower(clean_profile_name(name) or name) == cleaned]
         if matched:
             # Kunci baris profile yang cocok FOR SHARE sampai commit
             # preset ini (putaran 115): preset merujuk profile lewat
@@ -1828,10 +2370,36 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
             # kunci diperoleh, keberadaan dinilai ulang dari baris
             # terkunci (nama/aktif bisa berubah selama menunggu).
             locked = await db.execute(
-                select(SpeedProfile.name, SpeedProfile.is_active).where(
+                select(SpeedProfile.name, SpeedProfile.is_active,
+                       SpeedProfile.olt_id).where(
                     SpeedProfile.id.in_(matched)).with_for_update(read=True))
-            matched = [name for name, active in locked
-                       if active and (clean_profile_name(name) or name).lower() == cleaned]
+            # Nilai ulang keanggotaan OLT/scope dari baris terkunci
+            # (putaran 320 A1): pindah OLT yang commit selama kunci
+            # SHARE menunggu mengubah olt_id tanpa mengubah nama,
+            # jadi penilaian nama+aktif saja meloloskan preset yang
+            # menunjuk profil di luar scope pemiliknya (terdampar,
+            # tidak pernah cocok saat authorize). Pindah itu memegang
+            # FOR UPDATE baris yang sama, jadi sesudah kunci SHARE
+            # didapat baris terkunci adalah keadaan ter-commit
+            # terbaru dan keanggotaannya dinilai persis query
+            # pencocokan awal di atas.
+            locked_rows = list(locked)
+            # Keanggotaan OLT dinilai satu query IN atas himpunan
+            # olt_id terkunci (putaran 322 B322-1): scalar per
+            # baris memanjangkan pegangan kunci FOR SHARE linier
+            # terhadap baris senama lintas OLT dan menahan
+            # penulis profil yang menunggu FOR UPDATE.
+            member_olt_ids = await _live_scoped_olt_ids(
+                db, {olt_id for _n, _a, olt_id in locked_rows
+                     if olt_id is not None}, scope)
+            kept = []
+            for name, active, olt_id in locked_rows:
+                if not active or ascii_lower(clean_profile_name(name) or name) != cleaned:
+                    continue
+                if olt_id is not None and olt_id not in member_olt_ids:
+                    continue
+                kept.append(name)
+            matched = kept
         if not matched:
             raise ValidationAppError(
                 f"Profile {direction} '{value}' not found in speed profiles")
@@ -1857,9 +2425,25 @@ async def _validate_preset_refs(db: AsyncSession, body: OnuPresetCreate,
             # dan preset yang menunggu menilai ulang keberadaan
             # dari baris terkunci.
             locked = await db.execute(
-                select(Vlan.type, Vlan.is_active).where(
+                select(Vlan.type, Vlan.is_active, Vlan.olt_id).where(
                     Vlan.id.in_(matched)).with_for_update(read=True))
-            types = [t for t, active in locked if active]
+            # Keanggotaan OLT/scope dinilai ulang dari baris
+            # terkunci seperti profil di atas (putaran 320 A1):
+            # hapus OLT bersamaan mengunci baris VLAN-nya, jadi
+            # sesudah kunci SHARE didapat baris yang OLT-nya sudah
+            # terhapus/dikeluarkan dari scope tidak lagi dihitung
+            # ada bagi preset ini.
+            locked_rows = list(locked)
+            member_olt_ids = await _live_scoped_olt_ids(
+                db, {olt_id for _t, _a, olt_id in locked_rows
+                     if olt_id is not None}, scope)
+            types = []
+            for t, active, olt_id in locked_rows:
+                if not active:
+                    continue
+                if olt_id is not None and olt_id not in member_olt_ids:
+                    continue
+                types.append(t)
         if not types:
             raise ValidationAppError(f"VLAN {body.vlan} not found in master VLANs")
         # Nomor yang di semua OLT dalam scope hanya ada sebagai VLAN
@@ -1894,34 +2478,17 @@ async def create_preset(db: AsyncSession, body: OnuPresetCreate, user: User) -> 
     return _preset_out(preset)
 
 
-async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetPatch,
-                        user: User) -> OnuPresetOut:
-    """PATCH parsial preset: hanya field terkirim yang berubah. Validasi
-    nama dan referensi berjalan terhadap keadaan akhir (lama + patch),
-    dibangun sebagai OnuPresetCreate supaya aturan create dipakai ulang.
-    Scope sama dengan delete: Superadmin bebas, Admin hanya preset miliknya.
-    """
-    # Gerbang peran service cermin router manager (putaran 121).
-    require_manager(user)
-    preset_id = payload_id(preset_id, "preset_id")
-    preset = await db.get(OnuPreset, preset_id)
-    owner = owner_scope_id(user)
-    if preset is None or (owner is not None and preset.owner_id != owner):
-        raise NotFoundError(f"Preset {preset_id} not found")
-    values = body.model_dump(exclude_unset=True)
-    # Keadaan akhir dibangun lewat skema create supaya aturan
-    # create dipakai ulang, tetapi field warisan baris lama (nama
-    # spasi/kontrol, mode di luar pola, VLAN di luar rentang)
-    # membuat konstruksi manual ini melempar ValidationError
-    # pydantic mentah: PATCH apa pun atas preset warisan itu
-    # menjawab 500, bukan 422. Bungkus menjadi galat domain
-    # seperti jalur external-id (putaran 145).
+def _build_preset_merged(preset: OnuPreset, values: dict) -> OnuPresetCreate:
+    """Keadaan akhir PATCH preset lewat skema create supaya aturan
+    create dipakai ulang; field warisan baris lama yang membuat
+    konstruksi melempar ValidationError pydantic mentah dibungkus
+    menjadi galat domain 422, bukan 500 (putaran 145)."""
     from pydantic import ValidationError as PydanticValidationError
 
     from app.core.exceptions import format_validation_errors
 
     try:
-        merged = OnuPresetCreate(
+        return OnuPresetCreate(
             name=values.get("name", preset.name),
             onu_type_id=values.get("onu_type_id", preset.onu_type_id),
             vlan=values.get("vlan", preset.vlan),
@@ -1934,10 +2501,64 @@ async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetPatch,
         )
     except PydanticValidationError as exc:
         raise ValidationAppError(format_validation_errors(exc.errors())) from exc
+
+
+async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetPatch,
+                        user: User) -> OnuPresetOut:
+    """PATCH parsial preset: hanya field terkirim yang berubah. Validasi
+    nama dan referensi berjalan terhadap keadaan akhir (lama + patch),
+    dibangun sebagai OnuPresetCreate supaya aturan create dipakai ulang.
+    Scope sama dengan delete: Superadmin bebas, Admin hanya preset miliknya.
+    """
+    # Gerbang peran service cermin router manager (putaran 121).
+    require_manager(user)
+    preset_id = payload_id(preset_id, "preset_id")
+    values = body.model_dump(exclude_unset=True)
+    # Urutan kunci global profil -> preset (putaran 320 A4):
+    # ganti nama profil mengunci profil FOR UPDATE lalu menulis
+    # preset perujuk, jadi PATCH preset mengunci profil rujukan
+    # FOR SHARE SEBELUM baris preset FOR UPDATE. Bentuk lama
+    # (preset dulu, profil di validasi) membentuk siklus
+    # deadlock 40P01 -> 409 semu dengan ganti nama bersamaan.
+    # Rujukan dibaca dari potret tanpa kunci untuk menentukan
+    # profil yang dikunci; sesudah preset terkunci merged
+    # dibangun ulang dari baris terkunci (294 B294-2: dua PATCH
+    # bersamaan tidak commit pasangan yang ditolak validator),
+    # dan bila rujukan profil merged berubah dari yang sudah
+    # dikunci (PATCH lain commit di tengah), transaksi diulang
+    # dari awal supaya urutan kunci tidak pernah terbalik.
+    preset = None
+    merged = None
+    for _attempt in range(3):
+        preset = await db.scalar(
+            select(OnuPreset).where(OnuPreset.id == preset_id)
+            .execution_options(populate_existing=True))
+        owner = owner_scope_id(user)
+        if preset is None or (owner is not None and preset.owner_id != owner):
+            raise NotFoundError(f"Preset {preset_id} not found")
+        merged = _build_preset_merged(preset, values)
+        locked_refs = await _lock_preset_profile_refs(db, merged, user)
+        preset = await db.scalar(
+            select(OnuPreset).where(OnuPreset.id == preset_id)
+            .with_for_update()
+            .execution_options(populate_existing=True))
+        owner = owner_scope_id(user)
+        if preset is None or (owner is not None and preset.owner_id != owner):
+            raise NotFoundError(f"Preset {preset_id} not found")
+        merged = _build_preset_merged(preset, values)
+        if _preset_profile_ref_names(merged) <= locked_refs:
+            break
+        await db.rollback()
+        await db.refresh(user)
+    else:
+        raise ConflictError(
+            "Preset changed concurrently; retry the update")
     name = _clean_name(merged.name) or merged.name
     taken = await db.scalar(
         select(OnuPreset.id).where(OnuPreset.owner_id == preset.owner_id,
-                                   func.lower(OnuPreset.name) == name.lower(),
+                                   ascii_lower_sql(
+                                       func.btrim(OnuPreset.name))
+                                   == ascii_lower(name.strip()),
                                    OnuPreset.id != preset_id))
     if taken is not None:
         raise ConflictError(f"Preset '{name}' already exists")
@@ -1948,22 +2569,36 @@ async def update_preset(db: AsyncSession, preset_id: int, body: OnuPresetPatch,
     candidate = {field: getattr(merged, field) for field in values}
     candidate["name"] = name
     changed = effective_changes(preset, candidate)
+    # onu_count baca-balik ter-scope pemanggil seperti daftar
+    # (putaran 414, pola putaran 385): hitungan global lama
+    # membocorkan volume ONU tenant lain yang merujuk preset
+    # ini dan tidak sama dengan angka daftar. Guard hapus di
+    # delete_preset tetap global.
     if not changed:
-        return _preset_out(preset, await repo.count_onus(db, Onu.preset_id == preset.id))
+        return _preset_out(preset, await repo.count_onus(
+            db, Onu.preset_id == preset.id, scope_olt_ids(user)))
     for field, value in changed.items():
         setattr(preset, field, value)
     await _save(db, preset, action="onu_preset.update", entity="onu_preset", user=user,
                 after=changed_after(
                     {**body.model_dump(exclude_unset=True, mode="json"), "name": name},
                     changed))
-    return _preset_out(preset, await repo.count_onus(db, Onu.preset_id == preset.id))
+    return _preset_out(preset, await repo.count_onus(
+        db, Onu.preset_id == preset.id, scope_olt_ids(user)))
 
 
 async def delete_preset(db: AsyncSession, preset_id: int, user: User) -> None:
     # Gerbang peran service cermin router manager (putaran 121).
     require_manager(user)
     preset_id = payload_id(preset_id, "preset_id")
-    preset = await db.get(OnuPreset, preset_id)
+    # Kunci FOR UPDATE seperti update_preset (putaran 294
+    # B294-1): probe pemakaian di bawah terserialisasi terhadap
+    # authorize yang membaca preset FOR SHARE, jadi hapus
+    # menjawab 409 bersih, bukan balapan FK.
+    preset = await db.scalar(
+        select(OnuPreset).where(OnuPreset.id == preset_id)
+        .with_for_update()
+        .execution_options(populate_existing=True))
     owner = owner_scope_id(user)
     if preset is None or (owner is not None and preset.owner_id != owner):
         raise NotFoundError(f"Preset {preset_id} not found")

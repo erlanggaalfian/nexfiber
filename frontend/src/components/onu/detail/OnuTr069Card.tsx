@@ -10,17 +10,18 @@ import {
   MagnifyingGlass, PhoneCall, PlugsConnected, ShareNetwork,
   ShieldCheck, Users,
 } from "@phosphor-icons/react";
-import { Confirm, FilterStateNote, JobTrace, MetaSegments, cardMetaNext, cardTitle, input, tableScrollLg, skeletonTitle, chipWrapRow, btnWide, formActionsEnd, monoBreak, mutedText, mutedTextXs, skeletonIcon, strongInk, titleSm } from "../../crud";
+import { Confirm, FilterStateNote, retryRestoringFocus, JobTrace, MetaSegments, cardMetaNext, cardTitle, input, tableScrollLg, skeletonTitle, chipWrapRow, btnWide, formActionsEnd, monoBreak, mutedText, mutedTextXs, skeletonIcon, strongInk, titleSm } from "../../crud";
 import { Help, HelpPanel, ModalShell, PasswordInput, Radios, Row as ModalRow, Select, fieldError, fieldHint } from "../modals/ModalShell";
-import { BytesText, ErrorState, NoticeBanner, PctValue, StaleBanner, UptimeValue, dashSr, fmt1, fmtAgo, fmtDateTime, ipv4HostValid, ipv4ToNum, ipv4Valid, netmaskPrefix, orDashSr, pluralUnit, staticTrioErrors } from "../../data";
+import { BytesText, ErrorState, NoticeBanner, PctValue, StaleBanner, UptimeValue, configMethodLabel, dashSr, fmt1, fmtAgo, fmtDateTime, ipv4Canonical, ipv4HostValid, ipv4ToNum, netmaskPrefix, nf, oltDisplayName, orDashSr, pluralUnit, staticTrioErrors, kindIs } from "../../data";
 import { Button } from "../../ui/button";
 import { IconTile } from "../../ui/KpiCard";
 import { TonePill } from "../../ui/StatusBadge";
 import { useToast } from "../../ui/Toast";
 import {
-  ApiError, api, type OnuDetail, type OnuTr069, type Tr069Profile, type Vlan,
+  ApiError, api, apiList, listTruncation, type OnuDetail, type OnuTr069, type Tr069Profile, type Vlan,
 } from "../../../lib/api";
-import { useJob } from "../../../lib/jobs";
+import { useJob, jobIsDone, jobStatusIs } from "../../../lib/jobs";
+import { withinCodePoints } from "../../../lib/formSchemas";
 import { ROW_GAP, Section, breakableUnderscore, dash, insetPanel } from "./shared";
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
@@ -70,6 +71,32 @@ function Segs({ parts }: { parts: React.ReactNode[] }) {
  *  MetaSegments bersama tidak diubah. */
 
 const yesNo = (v: boolean | null | undefined) => (v == null ? dashSr("not read yet") : v ? "Yes" : "No");
+
+/* Klasifikasi WAN backend: hanya internet terbukti yang bisa
+   diedit sebagai WAN internet. Manajemen/non-internet dan
+   unknown dikunci supaya edit panel tidak memutus inform
+   TR-069 (ONU 7266); backend worker menolaknya juga. */
+/* Kunci klasifikasi dinilai hasil trim tanpa peka huruf
+   (putaran 664, keluarga 655-663): nilai warisan bertepi spasi
+   atau berhuruf besar sebelumnya mengaku belum terklasifikasi
+   di label peran, mengunci edit WAN internet yang sah, dan
+   hilang dari pilihan WAN port forward. */
+const wanClass = (entry: { classification?: string }): string =>
+  (entry.classification ?? "").trim().toLowerCase();
+function wanEditBlock(entry: { classification?: string }): string | undefined {
+  if (wanClass(entry) === "non_internet") {
+    return "Management or non-internet connection. Editing is disabled here so TR-069 access is not cut off.";
+  }
+  if (wanClass(entry) !== "internet") {
+    return "Connection not classified yet. Refresh this card and wait for the ONU inform before editing.";
+  }
+  return undefined;
+}
+function wanRoleLabel(entry: { classification?: string }): string {
+  if (wanClass(entry) === "non_internet") return "Management / non-internet";
+  if (wanClass(entry) === "internet") return "Internet";
+  return "Not classified yet";
+}
 /* Ukuran byte memakai formatBytes bersama di components/data. */
 const fmtSpeed = (v: unknown) => {
   const s = dash(v);
@@ -298,32 +325,100 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   const qc = useQueryClient();
   const toast = useToast();
   const [jobId, setJobId] = useState<number | null>(null);
+  /* Job hasil kiriman tab ini sendiri, dibedakan dari job adopsi
+     409 milik tab/operator lain (putaran 289): sukses job adopsi
+     tidak boleh mengosongkan form ACL/Port Forward atau kata
+     sandi seolah payload tab ini terkirim. */
+  const [ownJobId, setOwnJobId] = useState<number | null>(null);
   useEffect(() => {
     if (watchJobId != null) setJobId(watchJobId);
   }, [watchJobId]);
-  const [confirm, setConfirm] = useState<"factory-reset" | "delete-device" | null>(null);
-  const [mappingDelete, setMappingDelete] = useState<string | null>(null);
+  /* Konfirmasi panel membekukan device_id ACS saat dibuka:
+     device bisa terhapus dari ACS (atau terdaftar ulang
+     sebagai record baru) selagi dialog terbuka, dan aksi
+     destruktif tidak boleh jalan ke record yang belum
+     ditinjau operator (putaran 295, pola ReplaceSn
+     putaran 291). */
+  const [confirm, setConfirm] = useState<{ kind: "reboot" | "factory-reset" | "delete-device"; deviceId: string } | null>(null);
+  const [mappingDelete, setMappingDelete] = useState<PfMapping | null>(null);
 
   const tr069 = useQuery({
     queryKey: ["onu-tr069", d.id],
     queryFn: () => api<OnuTr069>(`/api/onus/${d.id}/tr069`),
+    /* Ringkasan device menyegar berkala selagi panel terbuka
+       supaya banner konflik kartu (putaran 293) dan penilaian
+       hidup dialog benar-benar menyala atas perubahan operator
+       lain, bukan hanya sesudah job tab ini selesai; selagi
+       dialog terbuka penyegarannya 15 detik seperti modal
+       Detail ONU (putaran 295). */
+    refetchInterval: confirm !== null || mappingDelete !== null ? 15_000 : 60_000,
   });
   const job = useJob(jobId);
-  const jobDone = job.data && ["success", "failed", "cancelled"].includes(job.data.status);
+  const jobDone = job.data && jobIsDone(job.data.status);
   useEffect(() => {
     if (jobDone) {
       qc.invalidateQueries({ queryKey: ["onu-tr069", d.id] });
-      qc.invalidateQueries({ queryKey: ["onus", d.serial_number] });
-      qc.invalidateQueries({ queryKey: ["onu", d.id] });
+      /* Awalan ["onu"]/["onus"] seperti lib/onuActions:
+         kunci ["onu", d.id] angka tidak mengenai query
+         detail berkunci segmen string kanonis dan
+         ["onus", serial] tidak mengenai query daftar
+         mana pun, jadi kepala dan kartu layanan lama
+         tidak segar sesudah job TR-069 (putaran 285). */
+      qc.invalidateQueries({ queryKey: ["onu"] });
+      qc.invalidateQueries({ queryKey: ["onus"] });
     }
-  }, [jobDone, qc, d.id, d.serial_number]);
+  }, [jobDone, qc, d.id]);
+  /* Job set-params bisa sukses sebagai "queued in ACS waiting
+     for the next inform": device belum menerapkan apa pun,
+     tetapi panel lama menampilkan nilai pohon ACS lama
+     seolah hasil akhir. Catatan antrean tampil sampai cap
+     waktu bagian ACS maju, dan panel memuat ulang berkala
+     selama menunggu inform (putaran 281). */
+  const [queuedNote, setQueuedNote] = useState<string | null>(null);
+  /* Polling antrean berhenti sesudah 10 percobaan: banner
+     tidak boleh tetap mengaku refresh otomatis (putaran
+     285). queuedStalled menandai berhentinya; Refresh now
+     memuat ulang dan memulai putaran polling baru. */
+  const [queuedStalled, setQueuedStalled] = useState(false);
+  const [queuedRound, setQueuedRound] = useState(0);
+  const queuedBaselineRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (!jobDone || !jobStatusIs(job.data?.status, "success")) return;
+    const res = job.data.result as { queued?: boolean; message?: string } | null;
+    if (res?.queued) {
+      setQueuedNote(res.message ?? "Changes queued in ACS; waiting for the next inform.");
+      setQueuedStalled(false);
+      queuedBaselineRef.current = JSON.stringify(tr069.data?.section_timestamps ?? {});
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobDone, job.data?.status, job.data?.id]);
+  useEffect(() => {
+    if (!queuedNote) return;
+    let tries = 0;
+    const iv = setInterval(() => {
+      tries += 1;
+      void tr069.refetch();
+      if (tries >= 10) { clearInterval(iv); setQueuedStalled(true); }
+    }, 15_000);
+    return () => clearInterval(iv);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queuedNote, queuedRound]);
+  useEffect(() => {
+    if (queuedNote && queuedBaselineRef.current !== null
+      && JSON.stringify(tr069.data?.section_timestamps ?? {}) !== queuedBaselineRef.current) {
+      setQueuedNote(null);
+      setQueuedStalled(false);
+      queuedBaselineRef.current = null;
+    }
+  }, [tr069.data?.section_timestamps, queuedNote]);
+  const lastJob = jobDone && job.data ? { id: job.data.id, status: job.data.status, jobType: job.data.job_type, own: job.data.id === ownJobId } : null;
 
   const act = useMutation({
     mutationFn: ({ kind, body }: { kind: string; body: Record<string, unknown> }) =>
       api<{ job_id: number }>(`/api/onus/${d.id}/tr069/actions/${kind}`, {
         method: "POST", json: body,
       }),
-    onSuccess: (r) => setJobId(r.job_id),
+    onSuccess: (r) => { setJobId(r.job_id); setOwnJobId(r.job_id); },
     // 409 berisi job aktif (mis. refresh per kartu selagi
     // auto-refresh panel masih berjalan): tonton job itu seperti
     // popup profil, jangan tampilkan galat mentahnya sebagai
@@ -350,6 +445,11 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   // sibuk selamanya: JobTrace menampilkan galatnya dan tombol
   // hidup lagi untuk coba ulang (pola diagRunning Detail ONU).
   const busy = act.isPending || (jobId !== null && !job.isError && !jobDone);
+  /* OLT nonaktif menolak job TR-069 409 di antrean pusat
+     (putaran 282): aksi panel terhalang beralasan, data ACS
+     tetap terbaca. */
+  const oltOff = d.olt_is_active === false;
+  const oltOffReason = `OLT ${oltDisplayName(d.olt_name, d.olt_host)} is inactive. Enable the OLT before running device actions.`;
   /* Satu Apply kartu Security bisa membawa dua section
      (security lalu wlan untuk MAC filter), tetapi backend
      hanya mengizinkan satu job set-params aktif per ONU.
@@ -385,7 +485,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
     const pending = pendingApplyRef.current;
     if (!pending) return;
     pendingApplyRef.current = null;
-    if (job.data?.status === "success") applySection(pending.section, pending.payload);
+    if (jobStatusIs(job.data?.status, "success")) applySection(pending.section, pending.payload);
     else toast.error("The queued MAC filter change was not applied because the previous job did not succeed.", null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [jobDone, job.data?.status]);
@@ -438,11 +538,11 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
   // data panel sudah di-refresh job itu, banner lama mengaku
   // refresh masih gagal (putaran 129).
   useEffect(() => {
-    if (jobDone && job.data?.status === "success") setRefreshError(null);
+    if (jobDone && jobStatusIs(job.data?.status, "success")) setRefreshError(null);
   }, [jobDone, job.data?.status]);
   useEffect(() => {
     const dev = tr069.data?.device;
-    if (!dev || tr069.data?.config_method !== "tr069") return;
+    if (!dev || !kindIs(tr069.data?.config_method, "tr069") || oltOff) return;
     if (Date.now() - (lastAutoRefreshAt.get(d.id) ?? 0) <= AUTO_REFRESH_MS) return;
     // Refresh cerdas (perintah pemilik 2026-12-09): hanya grup
     // subtree yang cap waktu ACS-nya basi yang di-refresh;
@@ -474,7 +574,11 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
             </div>
             <div className="mt-4 flex flex-col gap-4">
               {Array.from({ length: 8 }, (_, i) => (
-                <div key={i} className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-3.5 sm:px-5">
+                /* Bantalan kepala skeleton py-4 menyamai kepala
+                   akordeon asli (px-4 py-4 sm:px-5): py-3.5 lama
+                   membuat tiap kartu skeleton 4px lebih pendek
+                   dari kartu yang menggantikannya (putaran 315). */
+                <div key={i} className="flex items-center gap-3 rounded-xl border border-line bg-surface px-4 py-4 sm:px-5">
                   {/* Blok tile mencerminkan IconTile md (rounded-md):
                       rounded-lg lama mencerminkan tile tulisan
                       tangan yang sudah diganti (putaran 145). */}
@@ -494,7 +598,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
           </div>
         </div>
       ) : tr069.isError && !tr069.data ? (
-        <ErrorState message={`Failed to load TR-069 data: ${tr069.error.message}`} onRetry={() => tr069.refetch()} retryBusy={tr069.isFetching} />
+        <ErrorState message={`Failed to load TR-069 data: ${tr069.error.message}`} onRetry={() => retryRestoringFocus(() => tr069.refetch(), document.getElementById("tr069"))} retryBusy={tr069.isFetching} />
       ) : (
         <>
           {/* Penyegaran latar gagal (mis. sesudah job selesai
@@ -502,11 +606,13 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
               terbaca: data terakhir tetap tampil dengan banner
               basi, ErrorState penuh hanya tanpa data (pola
               grafik dan tab OLT putaran 125). */}
-          {tr069.isError && <StaleBanner className="mb-4" onRetry={() => tr069.refetch()} busy={tr069.isFetching} />}
+          {tr069.isError && <StaleBanner className="mb-4" onRetry={() => retryRestoringFocus(() => tr069.refetch(), document.getElementById("tr069"))} busy={tr069.isFetching} />}
           <Row label="Configuration method">
-            <TonePill tone={t?.config_method === "tr069" ? "brand" : "idle"}>
-              {t?.config_method === "tr069" ? "TR-069" : "OMCI"}
-            </TonePill>
+            {configMethodLabel(t?.config_method) ? (
+              <TonePill tone={t?.config_method?.trim().toLowerCase() === "tr069" ? "brand" : "idle"}>
+                {configMethodLabel(t?.config_method)}
+              </TonePill>
+            ) : dashSr("method not known yet")}
             {t?.profile && <span className="ml-2 text-muted">Profile {t.profile.name}</span>}
           </Row>
           {/* Galat ACS dan refresh di dalam panel memakai keluarga
@@ -514,6 +620,11 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
               tenggelam di antara baris Row padahal data di bawahnya
               tidak terbaca (putaran 115). */}
           {t?.acs_error && <NoticeBanner tone="down" className="mt-4">GenieACS: {t.acs_error}</NoticeBanner>}
+          {oltOff && (
+            <NoticeBanner tone="warn" role="status" className="mt-4">
+              {oltOffReason} The ACS data below stays readable.
+            </NoticeBanner>
+          )}
           {refreshError && (
             <NoticeBanner tone="down" className="mt-4">
               Failed to refresh TR-069 data from the device: {refreshError}
@@ -523,7 +634,7 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
               atasnya; token dalam kartu 16px (putaran 171),
               py-1 lama membuatnya menempel ke banner
               (putaran 115). */}
-          {t && t.config_method !== "tr069" && (
+          {t && !kindIs(t.config_method, "tr069") && (
             <p className={`mt-4 ${mutedText}`}>
               This ONU does not use TR-069 from the app yet. The ACS data below is read-only;
               action buttons activate after a TR-069 profile is installed from the app.
@@ -547,9 +658,9 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
                 ulang bagiannya sendiri. */}
             <div className={formActionsEnd}>
               <Button size="sm" busy={busy && refreshingKey === "all"}
-                      disabled={t?.config_method !== "tr069" || (busy && refreshingKey !== "all")}
-                      title={t?.config_method !== "tr069" ? "Install a TR-069 profile from the app first" : busy && refreshingKey !== "all" ? "Another job is running" : "Refresh all sections from the device"}
-                      aria-label={t?.config_method !== "tr069" ? "Refresh all: install a TR-069 profile from the app first" : busy && refreshingKey !== "all" ? "Refresh all: another job is running" : undefined}
+                      disabled={oltOff || !kindIs(t?.config_method, "tr069") || (busy && refreshingKey !== "all")}
+                      title={oltOff ? oltOffReason : !kindIs(t?.config_method, "tr069") ? "Install a TR-069 profile from the app first" : busy && refreshingKey !== "all" ? "Another job is running" : "Refresh all sections from the device"}
+                      aria-label={oltOff ? `Refresh all: ${oltOffReason}` : !kindIs(t?.config_method, "tr069") ? "Refresh all: install a TR-069 profile from the app first" : busy && refreshingKey !== "all" ? "Refresh all: another job is running" : undefined}
                       onClick={() => refreshSection("all", allRefreshPaths(dev))}>
                 {!(busy && refreshingKey === "all") && <ArrowClockwise size={14} aria-hidden />}
                 Refresh all
@@ -557,13 +668,16 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
             </div>
             <Tr069Sections
               dev={dev}
-              managed={t?.config_method === "tr069"}
-              busy={busy}
+              managed={kindIs(t?.config_method, "tr069")}
+              busy={busy || oltOff}
+              blockedReason={oltOff ? oltOffReason : undefined}
+              jobId={jobId}
+              lastJob={lastJob}
               refreshingKey={refreshingKey}
               sectionTimestamps={t?.section_timestamps}
               onRefresh={refreshSection}
               onApply={applySection}
-              onDeleteMapping={(path) => setMappingDelete(path)}
+              onDeleteMapping={(mapping) => setMappingDelete(mapping)}
             />
             </div>
             {/* Mobile: grid dua kolom selebar panel seperti Aksi
@@ -573,28 +687,43 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
                 (pola UserManagement) supaya pembaca layar mendapat
                 sebab yang sama, bukan hanya title hover. */}
             <div className="mt-4 grid grid-cols-2 gap-x-2 gap-y-3 sm:flex sm:flex-wrap">
-              <Button size="sm" className={btnWide} busy={busy} disabled={t?.config_method !== "tr069"}
-                      title={t?.config_method !== "tr069" ? "Install a TR-069 profile from the app first" : undefined}
-                      aria-label={t?.config_method !== "tr069" ? "Refresh interfaces: install a TR-069 profile from the app first" : undefined}
+              {/* busy panel adalah job TR-069 apa pun (refresh per
+                  kartu, Apply, job adopsi 409), bukan khusus tombol
+                  ini: spinner busy lama mengaku Refresh interfaces
+                  dan Reboot yang berjalan padahal job lain, tanpa
+                  alasan terbaca. Sejajar Factory reset dan Delete
+                  from ACS di baris yang sama: mati beralasan
+                  "Another job is running" (putaran 383). */}
+              <Button size="sm" className={btnWide} disabled={oltOff || busy || !kindIs(t?.config_method, "tr069")}
+                      title={oltOff ? oltOffReason : !kindIs(t?.config_method, "tr069") ? "Install a TR-069 profile from the app first" : busy ? "Another job is running" : undefined}
+                      aria-label={oltOff ? `Refresh interfaces: ${oltOffReason}` : !kindIs(t?.config_method, "tr069") ? "Refresh interfaces: install a TR-069 profile from the app first" : busy ? "Refresh interfaces: another job is running" : undefined}
                       onClick={() => act.mutate({ kind: "refresh", body: {} })}>
                 Refresh interfaces
               </Button>
-              <Button size="sm" className={btnWide} busy={busy} disabled={t?.config_method !== "tr069"}
-                      title={t?.config_method !== "tr069" ? "Install a TR-069 profile from the app first" : undefined}
-                      aria-label={t?.config_method !== "tr069" ? "Reboot via TR-069: install a TR-069 profile from the app first" : undefined}
-                      onClick={() => act.mutate({ kind: "reboot", body: {} })}>
+              {/* Reboot memutuskan koneksi pelanggan: satu klik
+                  tanpa konfirmasi lama berbeda dari Factory
+                  reset dan Delete from ACS di baris yang sama
+                  dan dari reboot Detail ONU yang berdialog
+                  (putaran 293). */}
+              <Button size="sm" className={btnWide} disabled={oltOff || busy || !kindIs(t?.config_method, "tr069")}
+                      title={oltOff ? oltOffReason : !kindIs(t?.config_method, "tr069") ? "Install a TR-069 profile from the app first" : busy ? "Another job is running" : undefined}
+                      aria-label={oltOff ? `Reboot via TR-069: ${oltOffReason}` : !kindIs(t?.config_method, "tr069") ? "Reboot via TR-069: install a TR-069 profile from the app first" : busy ? "Reboot via TR-069: another job is running" : undefined}
+                      onClick={() => setConfirm({ kind: "reboot", deviceId: dev.device_id })}>
                 Reboot via TR-069
               </Button>
-              <Button size="sm" className={btnWide} variant="danger" disabled={busy || t?.config_method !== "tr069"}
-                      title={t?.config_method !== "tr069" ? "Install a TR-069 profile from the app first" : busy ? "Another job is running" : undefined}
-                      aria-label={t?.config_method !== "tr069" ? "Factory reset: install a TR-069 profile from the app first" : busy ? "Factory reset: another job is running" : undefined}
-                      onClick={() => setConfirm("factory-reset")}>
+              <Button size="sm" className={btnWide} variant="danger" disabled={oltOff || busy || !kindIs(t?.config_method, "tr069")}
+                      title={oltOff ? oltOffReason : !kindIs(t?.config_method, "tr069") ? "Install a TR-069 profile from the app first" : busy ? "Another job is running" : undefined}
+                      aria-label={oltOff ? `Factory reset: ${oltOffReason}` : !kindIs(t?.config_method, "tr069") ? "Factory reset: install a TR-069 profile from the app first" : busy ? "Factory reset: another job is running" : undefined}
+                      onClick={() => setConfirm({ kind: "factory-reset", deviceId: dev.device_id })}>
                 Factory reset
               </Button>
-              <Button size="sm" className={btnWide} variant="danger" disabled={busy || t?.config_method !== "tr069"}
-                      title={t?.config_method !== "tr069" ? "Install a TR-069 profile from the app first" : busy ? "Another job is running" : undefined}
-                      aria-label={t?.config_method !== "tr069" ? "Delete from ACS: install a TR-069 profile from the app first" : busy ? "Delete from ACS: another job is running" : undefined}
-                      onClick={() => setConfirm("delete-device")}>
+              {/* Delete from ACS dikecualikan gerbang OLT nonaktif
+                  backend (job tr069_delete_device adalah cleanup
+                  ACS, putaran 227/282): tetap jalan. */}
+              <Button size="sm" className={btnWide} variant="danger" disabled={busy || !kindIs(t?.config_method, "tr069")}
+                      title={!kindIs(t?.config_method, "tr069") ? "Install a TR-069 profile from the app first" : busy ? "Another job is running" : undefined}
+                      aria-label={!kindIs(t?.config_method, "tr069") ? "Delete from ACS: install a TR-069 profile from the app first" : busy ? "Delete from ACS: another job is running" : undefined}
+                      onClick={() => setConfirm({ kind: "delete-device", deviceId: dev.device_id })}>
                 Delete from ACS
               </Button>
             </div>
@@ -606,38 +735,86 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
           {act.error && !(act.error instanceof ApiError && act.error.status === 409 && act.error.activeJobId) && (
             <NoticeBanner tone="down" className="mt-4">{act.error.message}</NoticeBanner>
           )}
+          {queuedNote && (
+            <NoticeBanner tone="warn" role="status" className="mt-4">
+              {queuedNote} Values below may still show the old device state until the ONU informs;{" "}
+              {queuedStalled
+                ? <>automatic refresh has paused after waiting without an inform. {/* Refresh now melepas dirinya sendiri dari DOM
+                    (setQueuedStalled false mengganti tombol jadi
+                    teks polos) bersama fokusnya, jadi fokus jatuh
+                    ke body tepat saat penantian dilanjutkan;
+                    helper bersama memindahkannya ke kontrol aktif
+                    pertama panel TR-069 sesudah refetch selesai,
+                    hanya bila fokus sungguh sudah di body
+                    (putaran 526). */} <button type="button" className="-my-2.5 inline-flex min-h-11 items-center py-2.5 font-semibold underline underline-offset-2 lg:min-h-10" onClick={() => void retryRestoringFocus(() => { setQueuedStalled(false); setQueuedRound((r) => r + 1); return tr069.refetch(); }, document.getElementById("tr069"))}>Refresh now</button> to check again.</>
+                : "this panel refreshes automatically while waiting."}
+            </NoticeBanner>
+          )}
           <JobTrace jobId={jobId} />
         </>
       )}
 
-      {confirm === "factory-reset" && (
+      {confirm !== null && (() => {
+        /* Dialog menilai record ACS hidup terhadap device_id
+           yang dibekukan saat dibuka (putaran 295): record
+           hilang atau berganti menahan aksi, metode konfigurasi
+           yang berubah dari TR-069 menahan aksi device, dan
+           OLT yang baru nonaktif menahan reboot/factory reset
+           (Delete from ACS tetap pengecualian cleanup). */
+        const devGone = !dev;
+        const devChanged = !!dev && dev.device_id !== confirm.deviceId;
+        const methodOff = !kindIs(t?.config_method, "tr069");
+        const blocked = devGone || devChanged || methodOff
+          || (confirm.kind !== "delete-device" && oltOff);
+        const blockedReason = devGone
+          ? "This ONU is no longer registered in GenieACS, so this action cannot run from here. Close this dialog and refresh the panel."
+          : devChanged
+            ? "The ACS record for this ONU changed while this dialog was open. Close this dialog and review the current device first."
+            : methodOff
+              ? "This ONU no longer uses TR-069 from the app, so this action cannot run. Close this dialog and review the panel."
+              : oltOffReason;
+        const body = blocked ? blockedReason
+          : confirm.kind === "reboot"
+            ? "The ONU reboots now. The customer connection drops until the ONU comes back online."
+            : confirm.kind === "factory-reset"
+              ? "The ONU returns to factory settings and the customer configuration is lost until it is reprovisioned."
+              : "The ACS record (including old WiFi/WAN data) is deleted. The ONU re-registers at the next inform if the TR-069 profile is still installed.";
+        return (
         <Confirm
-          title="Factory reset via TR-069?"
-          body="The ONU returns to factory settings and the customer configuration is lost until it is reprovisioned."
-          action="Factory reset"
+          title={confirm.kind === "reboot" ? "Reboot via TR-069?" : confirm.kind === "factory-reset" ? "Factory reset via TR-069?" : "Delete the device from GenieACS?"}
+          body={body}
+          action={confirm.kind === "reboot" ? "Reboot ONU" : confirm.kind === "factory-reset" ? "Factory reset" : "Delete from ACS"}
+          danger={confirm.kind !== "reboot"}
           busy={busy}
-          onConfirm={() => { act.mutate({ kind: "factory-reset", body: { confirm: true } }); setConfirm(null); }}
+          disabled={blocked}
+                    onConfirm={() => { act.mutate({ kind: confirm.kind, body: { confirm: true } }); setConfirm(null); }}
           onClose={() => setConfirm(null)}
         />
-      )}
-      {confirm === "delete-device" && (
-        <Confirm
-          title="Delete the device from GenieACS?"
-          body="The ACS record (including old WiFi/WAN data) is deleted. The ONU re-registers at the next inform if the TR-069 profile is still installed."
-          action="Delete from ACS"
-          busy={busy}
-          onConfirm={() => { act.mutate({ kind: "delete-device", body: { confirm: true } }); setConfirm(null); }}
-          onClose={() => setConfirm(null)}
-        />
-      )}
-      {mappingDelete && (
+        );
+      })()}
+      {mappingDelete && (() => {
+        /* Dialog menilai rule hidup pada path yang sama:
+           indeks PortMapping bisa bergeser sesudah hapus
+           lain, jadi path potret saja dapat menunjuk rule
+           yang berbeda dari yang dilihat operator. Rule
+           hilang atau identitasnya berubah menahan hapus
+           (putaran 293). */
+        const live = dev ? pfMappingsOf(dev).find((m) => m.path === mappingDelete.path) : undefined;
+        const gone = live === undefined;
+        const changed = !gone && pfIdentity(live) !== pfIdentity(mappingDelete);
+        return (
         <Confirm
           title="Delete this port forward?"
-          body="The port forward rule is deleted from the ONU via TR-069."
+          body={gone
+            ? "This port forward rule no longer appears on the device, so it cannot be deleted from here. Close this dialog and refresh the panel."
+            : changed
+              ? `The rule at this position changed on the device while this dialog was open (now ${pfLabel(live)}). Close this dialog and review the current rule before deleting.`
+              : `Rule ${pfLabel(live)} is deleted from the ONU via TR-069.`}
           action="Delete port forward"
           busy={busy}
-          onConfirm={() => {
-            act.mutate({ kind: "set-params", body: { section: "port_forward", fields: { action: "delete", path: mappingDelete } } });
+          disabled={gone || changed}
+                    onConfirm={() => {
+            act.mutate({ kind: "set-params", body: { section: "port_forward", fields: { action: "delete", path: mappingDelete.path } } });
             setMappingDelete(null);
             // Baris rule hilang sesudah job selesai: fokus ke
             // kepala kartu Port Forward yang selalu aktif. Tombol
@@ -648,7 +825,8 @@ export function OnuTr069Card({ d, embedded, watchJobId }: {
           }}
           onClose={() => setMappingDelete(null)}
         />
-      )}
+        );
+      })()}
     </>
   );
 
@@ -773,6 +951,24 @@ const str = (v: unknown) => (v == null ? "" : String(v));
 const activeText = (v: boolean | null | undefined) =>
   v == null ? "active status not read yet" : v ? "Active" : "Inactive";
 
+/* Flag Active host LAN dari ACS (TR-098 Hosts.Host.Active)
+   tiba sebagai boolean, angka, atau string menurut vendor:
+   hanya nilai yang terbukti aktif/tidak aktif yang mengaku
+   begitu, sisanya belum terbaca (putaran 317). Entri host
+   lama di device tetap terdaftar sesudah hostnya pergi,
+   jadi hitungan "on the LAN" tidak boleh memasukkan yang
+   tidak aktif. */
+const hostActive = (v: unknown): boolean | null => {
+  if (v === true || v === 1) return true;
+  if (v === false || v === 0) return false;
+  if (typeof v === "string") {
+    const k = v.trim().toLowerCase();
+    if (k === "true" || k === "1") return true;
+    if (k === "false" || k === "0") return false;
+  }
+  return null;
+};
+
 /* Penahan Apply cerminan validator backend set-params
    (tr069_service._validate_section_fields): nilai yang pasti
    ditolak 422 disebut di isiannya dan Apply mati, bukan
@@ -786,7 +982,9 @@ const vlanFieldError = (v: string) => intError(v, 1, 4094, "VLAN");
 const hostFieldError = (v: string, label: string) =>
   ipv4HostValid(v) ? undefined : `${label} must be a valid unicast IPv4 address.`;
 const dnsListError = (v: string, label: string) => {
-  if (v.length > 1024) return `${label} must be at most 1024 characters.`;
+  /* Batas 1024 backend len() Python = code point
+     (putaran 283), bukan unit UTF-16. */
+  if (!withinCodePoints(1024)(v)) return `${label} must be at most 1024 characters.`;
   const parts = v.split(",").map((p) => p.trim()).filter(Boolean);
   return parts.length === 0 || parts.some((p) => !ipv4HostValid(p))
     ? `${label} must be a valid IPv4 address (comma-separated for more than one).` : undefined;
@@ -817,36 +1015,141 @@ const wifiPasswordError = (v: string) => {
 const textFieldError = (v: string, label: string) =>
   /[\u0000-\u001f\u007f]/.test(v)
     ? `${label} must not contain control characters.`
-    : v.length > 1024 ? `${label} must be at most 1024 characters.` : undefined;
+    : !withinCodePoints(1024)(v) ? `${label} must be at most 1024 characters.` : undefined;
 
 /** Form inline per kartu: nilai awal of data device, berubah
  *  berarti kotor dan tombol Apply/Cancel muncul (keputusan pemilik
  *  2026-12-04: tanpa popup ubah, langsung sunting di kartu). */
+/* Bentuk kanonis nilai field untuk perbandingan berubah:
+   bilangan bulat ("015" = "15"), alamat IPv4 ber-spasi tepi,
+   dan daftar DNS (spasi sesudah koma) dinilai dari bentuk
+   yang backend simpan, supaya suntingan yang kanonisnya
+   sama dengan nilai perangkat tidak terkirim sebagai job
+   dan kotornya tidak bertahan selamanya sesudah job
+   sukses. Field lain (kata sandi, SSID) tidak disentuh:
+   spasi tepinya berarti (putaran 281). */
+const CANONICAL_INT_FIELDS = new Set(["vlan", "channel", "max_devices", "tx_power", "lease_time", "max_bit_rate"]);
+const CANONICAL_IP_FIELDS = new Set(["external_ip", "subnet_mask", "gateway", "dns", "lan_ip", "lan_subnet", "dhcp_start", "dhcp_end", "dns_servers"]);
+const canonicalFieldValue = (k: string, v: string) => {
+  const t = v.trim();
+  if (CANONICAL_INT_FIELDS.has(k) && /^-?\d+$/.test(t)) return String(Number(t));
+  if (CANONICAL_IP_FIELDS.has(k)) {
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(t)) return t;
+    if (t.includes(",")) {
+      const parts = t.split(",").map((p) => p.trim()).filter(Boolean);
+      if (parts.length > 0 && parts.every((p) => /^\d{1,3}(\.\d{1,3}){3}$/.test(p))) return parts.join(",");
+    }
+  }
+  if (k === "provisioning_code") return t;
+  /* Username PPPoE terkirim ter-trim (pola tunggal
+     core.pppoe): spasi tepi bukan perubahan efektif
+     (putaran 283). */
+  if (k === "username") return t;
+  return v;
+};
+
 function useCardForm(initial: Record<string, string>) {
   const signature = JSON.stringify(initial);
   const [values, setValues] = useState(initial);
   const [base, setBase] = useState(initial);
+  const baseRef = useRef(initial);
+  const valuesRef = useRef(initial);
+  /* Field yang nilai perangkatnya berubah dari luar selagi
+     operator menyunting field yang sama: basisnya bergerak
+     diam-diam di bawah suntingan, jadi Apply menimpa nilai
+     perangkat yang baru tanpa pernyataan (putaran 293,
+     kelas banner konflik modal putaran 289-291). */
+  const [conflictKeys, setConflictKeys] = useState<string[]>([]);
+  /* Basis baru dari refetch diadopsi per field: field yang
+     sedang disunting operator mempertahankan nilainya,
+     field lain mengikuti nilai perangkat terbaru. Bentuk
+     lama menimpa seluruh values sehingga suntingan hilang
+     diam-diam saat field lain kartu yang sama berubah
+     dari luar (putaran 281). */
   useEffect(() => {
     const parsed = JSON.parse(signature) as Record<string, string>;
-    setValues(parsed);
+    const prevBase = baseRef.current;
+    const prev = valuesRef.current;
+    const collided = Object.keys(parsed).filter((k) =>
+      prev[k] !== undefined
+      && canonicalFieldValue(k, prev[k]) !== canonicalFieldValue(k, prevBase[k] ?? "")
+      && canonicalFieldValue(k, parsed[k]) !== canonicalFieldValue(k, prevBase[k] ?? "")
+      && canonicalFieldValue(k, prev[k]) !== canonicalFieldValue(k, parsed[k]));
+    if (collided.length > 0) {
+      setConflictKeys((cur) => [...new Set([...cur, ...collided])]);
+    }
+    baseRef.current = parsed;
     setBase(parsed);
+    const next = { ...parsed };
+    for (const k of Object.keys(parsed)) {
+      if (prev[k] !== undefined && prev[k] !== prevBase[k]) next[k] = prev[k];
+    }
+    valuesRef.current = next;
+    setValues(next);
   }, [signature]);
-  const dirty = Object.keys(base).some((k) => values[k] !== base[k]);
   const changed = () =>
-    Object.fromEntries(Object.entries(values).filter(([k, v]) => v !== base[k]));
+    Object.fromEntries(Object.entries(values)
+      .map(([k, v]) => [k, canonicalFieldValue(k, v)] as const)
+      .filter(([k, v]) => v !== canonicalFieldValue(k, base[k] ?? "")));
+  const changedNow = changed();
+  const dirty = Object.keys(changedNow).length > 0;
+  /* Konflik hanya menyala selagi field itu masih berbeda
+     dari nilai perangkat kini: menyamakan isian dengan
+     perangkat atau membatalkan suntingan memadamkannya. */
+  const conflict = conflictKeys.some((k) => k in changedNow);
   return {
-    values, dirty, changed,
-    set: (k: string, v: string) => setValues((s) => ({ ...s, [k]: v })),
-    reset: () => setValues(base),
+    values, dirty, changed, conflict,
+    set: (k: string, v: string) => {
+      valuesRef.current = { ...valuesRef.current, [k]: v };
+      setValues((s) => ({ ...s, [k]: v }));
+    },
+    reset: () => {
+      valuesRef.current = base;
+      setValues(base);
+      setConflictKeys([]);
+    },
   };
 }
 
-function ApplyBar({ dirty, busy, disabled, onApply, onCancel, label, blockedReason }: {
+/* Kata sandi write-only (Security, Voice) tidak terbaca
+   dari perangkat, jadi basisnya tidak pernah maju dan
+   nilai ketikan lama bertahan kotor sesudah job sukses:
+   ApplyBar tetap mengaku belum tersimpan dan kata sandi
+   yang sama bisa terkirim ulang. Sesudah job set-params
+   kartu ini sukses, isian kata sandinya dikosongkan
+   kembali ke basis "" (putaran 285; pola penanda job
+   FhSecurity putaran 281). */
+function useWriteOnlyClear(
+  jobId: number | null,
+  lastJob: { id: number; status: string; jobType: string; own: boolean } | null,
+  busy: boolean,
+  clear: () => void,
+) {
+  const [pending, setPending] = useState<{ jobIdBefore: number | null } | null>(null);
+  useEffect(() => {
+    if (!pending || busy) return;
+    if (lastJob && lastJob.id !== pending.jobIdBefore && lastJob.jobType === "tr069_set_params") {
+      /* Hanya sukses job kiriman sendiri yang membersihkan isian
+         kata sandi: sukses job adopsi 409 berarti payload tab ini
+         tidak pernah terkirim (putaran 289). */
+      if (jobStatusIs(lastJob.status, "success") && lastJob.own) clear();
+    }
+    setPending(null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, busy, lastJob]);
+  return () => setPending({ jobIdBefore: jobId });
+}
+
+function ApplyBar({ dirty, busy, disabled, onApply, onCancel, label, blockedReason, conflict }: {
   dirty: boolean; busy: boolean; disabled: boolean;
   onApply: () => void; onCancel: () => void;
   /* Nama kartu/baris pemilik perubahan: banyak ApplyBar bisa tampil
      bersamaan, jadi Apply dan Cancel harus menyebut sasarannya. */
   label: string;
+  /* Nilai perangkat berubah dari luar selagi operator
+     menyunting field yang sama (putaran 293): dinyatakan
+     di atas bilah, bukan ditimpa diam-diam oleh Apply. */
+  conflict?: boolean;
   /* Sebab Apply tertahan validasi (putaran 267): galatnya sudah
      menempel di isian penyebabnya, sebab ini menyusul di nama
      aksesibel tombol supaya tombol mati tidak terbaca tanpa
@@ -875,13 +1178,20 @@ function ApplyBar({ dirty, busy, disabled, onApply, onCancel, label, blockedReas
   }, [dirty]);
   if (!dirty) return null;
   return (
-    <div ref={rootRef} className="mt-4 flex flex-wrap items-center justify-end gap-x-2 gap-y-3 border-t border-subtle pt-4">
-      <span className="mr-auto text-xs font-medium text-warn" role="status">There are unapplied changes</span>
-      <Button size="sm" variant="secondary" disabled={busy} aria-label={`Cancel changes to ${label}`} onClick={onCancel}>Cancel</Button>
-      <Button size="sm" variant="primary" busy={busy} disabled={disabled} aria-label={blockedReason ? `Apply changes to ${label}: ${blockedReason}` : `Apply changes to ${label}`} onClick={onApply}>
-        Apply
-      </Button>
-    </div>
+    <>
+      {conflict && (
+        <NoticeBanner tone="warn" role="status" className="mt-4">
+          A value on the device changed while you were editing. Applying overwrites the device value with yours; review before applying.
+        </NoticeBanner>
+      )}
+      <div ref={rootRef} className="mt-4 flex flex-wrap items-center justify-end gap-x-2 gap-y-3 border-t border-subtle pt-4">
+        <span className="mr-auto text-xs font-medium text-warn" role="status">There are unapplied changes</span>
+        <Button size="sm" variant="secondary" disabled={busy} aria-label={`Cancel changes to ${label}`} onClick={onCancel}>Cancel</Button>
+        <Button size="sm" variant="primary" busy={busy} disabled={disabled} aria-label={blockedReason ? `Apply changes to ${label}: ${blockedReason}` : `Apply changes to ${label}`} onClick={onApply}>
+          Apply
+        </Button>
+      </div>
+    </>
   );
 }
 
@@ -901,7 +1211,11 @@ function ERow({ label, error, hint, children }: { label: string; error?: string;
   const labelId = `${id}-label`;
   const errorId = `${id}-error`;
   const hintId = `${id}-hint`;
-  const describedBy = [hint ? hintId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
+  /* Galat menggantikan petunjuk, pola Row ModalShell dan Field
+     Login (putaran 431): petunjuk kata sandi WiFi/SIP tampil
+     persis di atas galatnya (putaran 434), dan id petunjuk hanya
+     masuk aria-describedby selagi petunjuk itu tampil. */
+  const describedBy = [hint && !error ? hintId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
   const kids = Children.map(children, (c) =>
     isValidElement(c)
       ? cloneElement(c as React.ReactElement<{ id?: string; labelId?: string; ariaInvalid?: boolean; ariaDescribedBy?: string }>, {
@@ -919,16 +1233,21 @@ function ERow({ label, error, hint, children }: { label: string; error?: string;
       <label id={labelId} htmlFor={id} className="text-xs font-semibold leading-[19px] text-muted sm:w-[140px] sm:shrink-0">{label}</label>
       <span className="min-w-0 flex-1">
         {kids}
-        {hint && <span id={hintId} className={fieldHint}>{hint}</span>}
+        {hint && !error && <span id={hintId} className={fieldHint}>{hint}</span>}
         {error && <span id={errorId} className={fieldError} role="alert">{error}</span>}
       </span>
     </div>
   );
 }
 
-function EText({ value, onChange, disabled, mono, type, id, placeholder, ariaInvalid, ariaDescribedBy }: {
+function EText({ value, onChange, disabled, mono, exact, type, id, placeholder, ariaInvalid, ariaDescribedBy, min, max }: {
   value: string; onChange: (v: string) => void; disabled: boolean;
-  mono?: boolean; type?: string; id?: string; placeholder?: string;
+  mono?: boolean;
+  /* Nilai persis peka huruf tanpa rupa mono (SSID, nama web
+     user/admin): kapital dan koreksi ponsel dimatikan seperti
+     isian mono, huruf besar kecilnya bagian dari nilai yang
+     dikirim ke perangkat (putaran 350). */
+  exact?: boolean; type?: string; id?: string; placeholder?: string; min?: number; max?: number;
   ariaInvalid?: boolean; ariaDescribedBy?: string;
 }) {
   /* Batas lebar xl, bukan md: panel TR-069 selebar halaman,
@@ -936,14 +1255,23 @@ function EText({ value, onChange, disabled, mono, type, id, placeholder, ariaInv
      sedangkan baris baca membentang penuh (tangkapan putaran
      103). xl tetap membatasi baris isian panjang supaya nilai
      pendek tidak meregang selebar kartu. */
+  /* Batas min/max isian angka mencerminkan rentang validasinya
+     (VLAN 1-4094, port 1-65535, lease -1, channel/max devices
+     >= 0) supaya spinner dan pemilih bawaan tidak menawarkan
+     nilai yang pasti ditolak (putaran 338). */
   /* Isian angka membuka pad angka ponsel dan isian mono
      (IP, username, kode) tanpa cek eja seperti isian
      identitas rute lain (putaran 153-155): type=number saja
-     tidak menjamin pad angka di semua peramban ponsel. */
+     tidak menjamin pad angka di semua peramban ponsel.
+     Rentang ber-min negatif (lease time -1) memakai pad
+     decimal setoken ambang dBm Detail OLT: pad numeric
+     ponsel tidak menyediakan tanda minus, jadi nilai -1
+     yang sah tidak bisa diketik ulang di ponsel
+     (putaran 348). */
   return (
     <input id={id} className={`${input} max-w-xl ${mono ? "font-mono-num" : ""}`} autoComplete="off"
-           spellCheck={mono ? false : undefined} inputMode={type === "number" ? "numeric" : undefined}
-           type={type ?? "text"} value={value} disabled={disabled} placeholder={placeholder}
+           spellCheck={mono || exact ? false : undefined} autoCapitalize={mono || exact ? "none" : undefined} autoCorrect={mono || exact ? "off" : undefined} inputMode={type === "number" ? (min !== undefined && min < 0 ? "decimal" : "numeric") : undefined}
+           type={type ?? "text"} value={value} disabled={disabled} placeholder={placeholder} min={min} max={max}
            aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
            onChange={(e) => onChange(e.target.value)} />
   );
@@ -1089,7 +1417,7 @@ function GeneralCard({ dev, managed, busy, refreshBusy, refreshDisabled, refresh
       {/* Nilai dBm mono seperti bacaan Rx di seluruh
           aplikasi (putaran 149). */}
       <Row label="ACS optical power">{dev.optical_power == null ? dashSr("not read yet") : <><span className="font-mono-num">{fmt1(Number(dev.optical_power))}</span> dBm</>}</Row>
-      <ApplyBar label="General" dirty={form.dirty} busy={busy} disabled={dis || !!provCodeError} blockedReason={provCodeError} onCancel={form.reset}
+      <ApplyBar label="General" dirty={form.dirty} busy={busy} disabled={dis || !!provCodeError} blockedReason={provCodeError} onCancel={form.reset} conflict={form.conflict}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -1118,17 +1446,34 @@ function PppCard({ ppp, managed, busy, refreshBusy, refreshDisabled, refreshDisa
     vlan: str(ppp.vlan),
     nat: boolStr(ppp.nat),
   });
-  const dis = !managed || busy;
+  const editBlock = wanEditBlock(ppp);
+  const dis = !managed || busy || !!editBlock;
   const idx = wanIndexLabel(ppp.path, ppp.index);
   /* Username kosong dan VLAN di luar 1-4094 pasti ditolak
      backend (NONEMPTY_STRING_FIELDS dan _acs_vlan): tahan
      Apply dengan galat di isiannya (putaran 267). */
   const changedKeys = Object.keys(form.changed());
+  /* Kredensial PPPoE satu definisi dengan backend
+     core.pppoe (putaran 283, pola OnuModeModal putaran
+     267): username 1-64 [A-Za-z0-9@._-] dinilai sesudah
+     trim, password 1-64 tanpa spasi, ';', '?', atau
+     kontrol. Cek kosong/kontrol saja lama memasang
+     kredensial yang jalur Mode ONU OMCI tolak 422,
+     sehingga ONU tidak bisa berpindah metode. Nilai
+     warisan tak berubah tidak dinilai. */
   const usernameError = changedKeys.includes("username")
-    ? form.values.username === "" ? "Username must not be empty." : textFieldError(form.values.username, "Username")
+    ? form.values.username.trim() === "" ? "Username must not be empty."
+      : !/^[A-Za-z0-9@._-]{1,64}$/.test(form.values.username.trim())
+        ? "Username must be 1 to 64 characters: letters, numbers, @, dots, underscores, or hyphens." : undefined
     : undefined;
+  /* Batas 64 dinilai per code point seperti regex Python
+     backend: {1,64} regex JS menghitung unit UTF-16 dan
+     menolak kata sandi astral sah 33-64 code point
+     (putaran 285, pola passPatternBad OnuModeModal). */
   const passwordError = changedKeys.includes("password")
-    ? form.values.password === "" ? "Password must not be empty." : textFieldError(form.values.password, "Password")
+    ? form.values.password === "" ? "Password must not be empty."
+      : !/^[^\s;?\u0000-\u001f\u007f]+$/.test(form.values.password) || [...form.values.password].length > 64
+        ? "Password must be 1 to 64 characters without spaces, semicolons, or question marks." : undefined
     : undefined;
   const serviceNameError = changedKeys.includes("service_name")
     ? textFieldError(form.values.service_name, "PPPoE service name") : undefined;
@@ -1150,6 +1495,8 @@ function PppCard({ ppp, managed, busy, refreshBusy, refreshDisabled, refreshDisa
       )}
       onRefresh={onRefresh} refreshBusy={refreshBusy} refreshDisabled={refreshDisabled} refreshDisabledReason={refreshDisabledReason} refreshOnExpand={refreshOnExpand}>
       <Row label="Status"><Tr069StatusPill status={ppp.connection_status} /></Row>
+      <Row label="Connection role">{wanRoleLabel(ppp)}</Row>
+      {editBlock && <p className={`py-2 ${mutedText}`}>{editBlock}</p>}
       <Row label="Connection name">{orDashSr(ppp.name, "name not read yet")}</Row>
       <Row label="Connection type">{connTypeLabel(ppp.connection_type)}</Row>
       <ERow label="Username" error={usernameError}>
@@ -1167,7 +1514,7 @@ function PppCard({ ppp, managed, busy, refreshBusy, refreshDisabled, refreshDisa
       <Row label="External IP"><span className="font-mono-num">{orDashSr(ppp.external_ip, "IP not read yet")}</span></Row>
       <Row label="MAC"><span className="font-mono-num">{orDashSr(ppp.mac, "MAC not read yet")}</span></Row>
       <ERow label="VLAN" error={vlanError}>
-        <EText mono type="number" value={form.values.vlan} disabled={dis}
+        <EText mono type="number" min={1} max={4094} value={form.values.vlan} disabled={dis}
                onChange={(v) => form.set("vlan", v)} />
       </ERow>
       <ERow label="NAT">
@@ -1176,11 +1523,11 @@ function PppCard({ ppp, managed, busy, refreshBusy, refreshDisabled, refreshDisa
       <Row label="MRU">{ppp.mru == null ? dashSr("MRU not read yet") : <span className="font-mono-num">{String(ppp.mru)}</span>}{ppp.max_mru != null ? <> (max <span className="font-mono-num">{String(ppp.max_mru)}</span>)</> : ""}</Row>
       <Row label="Connection trigger">{orDashSr(ppp.trigger, "trigger not read yet")}</Row>
       <Row label="Connection uptime"><UptimeValue value={ppp.uptime} /></Row>
-      <ApplyBar label={`Interface PPP${idx ? ` ${idx}` : ""} · ${ppp.name ?? "PPPoE"}`} dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset}
+      <ApplyBar label={`Interface PPP${idx ? ` ${idx}` : ""} · ${ppp.name ?? "PPPoE"}`} dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={editBlock ?? blocked} onCancel={form.reset} conflict={form.conflict}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
-          if ("username" in c) fields.username = c.username;
+          if ("username" in c) fields.username = c.username.trim();
           if ("password" in c && c.password) fields.password = c.password;
           if ("service_name" in c) fields.svc_name = c.service_name;
           if ("vlan" in c) fields.vlan = Number(c.vlan);
@@ -1208,34 +1555,65 @@ function IpCard({ ip, managed, busy, refreshBusy, refreshDisabled, refreshDisabl
     vlan: str(ip.vlan),
     nat: boolStr(ip.nat),
   });
-  const dis = !managed || busy;
+  const editBlock = wanEditBlock(ip);
+  const dis = !managed || busy || !!editBlock;
   const isStatic = form.values.addressing_type === "Static";
   const idx = wanIndexLabel(ip.path, ip.index);
   /* Cerminan validator backend section ip (putaran 267):
      field yang berubah dinilai bentuknya (IPv4 unicast,
-     mask kontigu, daftar DNS, VLAN 1-4094), dan trio
-     IP+mask (+gateway bila ikut berubah) dinilai sebagai
-     kesatuan hanya bila keduanya dikirim, sama seperti
-     backend menilai suntingan parsial. */
+     mask kontigu, daftar DNS, VLAN 1-4094). Trio
+     IP+mask+gateway dinilai dari nilai efektif form begitu
+     SATU anggota berubah: mengubah hanya External IP ke
+     subnet lain lama lolos dengan gateway lama di luar
+     subnet (WAN tak terjangkau) karena trio menuntut IP
+     dan mask berubah bersama. Anggota tak berubah memakai
+     nilai perangkat dan tidak ikut terkirim; galat bentuk
+     anggota legacy hanya menahan suntingan anggotanya
+     sendiri (putaran 281). */
   const changedKeys = Object.keys(form.changed());
-  const trio = isStatic && changedKeys.includes("external_ip") && changedKeys.includes("subnet_mask")
+  /* Beralih Addressing ke Static mengaktifkan trio
+     warisan apa adanya: peralihan itu sendiri menyentuh
+     trio, galatnya tampil di ketiga isian, dan onApply
+     ikut mengirim trio supaya backend menilainya
+     sebagai kesatuan. Bentuk lama hanya mengirim
+     addressing_type, sehingga WAN beralih Static ber-IP
+     kosong/di luar subnet tanpa satu pun galat
+     (putaran 283). */
+  const switchingToStatic = changedKeys.includes("addressing_type") && isStatic;
+  /* Dirty dari payload efektif (putaran 285): trio hanya
+     terkirim pada mode Static, jadi trio lama yang tertinggal
+     sesudah beralih ke DHCP dan job sukses tidak lagi
+     menahan ApplyBar selamanya. */
+  const effDirty = changedKeys.some((k) => isStatic || !["external_ip", "subnet_mask", "gateway"].includes(k));
+  const trioTouched = switchingToStatic || changedKeys.includes("external_ip") || changedKeys.includes("subnet_mask") || changedKeys.includes("gateway");
+  const trio = isStatic && trioTouched
     ? staticTrioErrors(form.values.external_ip, form.values.subnet_mask,
-        changedKeys.includes("gateway") ? form.values.gateway : undefined,
+        form.values.gateway,
         { ipLabel: "External IP" })
     : {};
   /* Field statis hanya terkirim pada mode Static (onApply di
      bawah): galatnya tidak menahan penerapan DHCP. */
-  const ipError = isStatic ? trio.ip ?? (changedKeys.includes("external_ip") ? hostFieldError(form.values.external_ip, "External IP") : undefined) : undefined;
-  const maskError = isStatic ? trio.subnet ?? (changedKeys.includes("subnet_mask") ? maskFieldError(form.values.subnet_mask) : undefined) : undefined;
+  const ipError = isStatic ? ((switchingToStatic || changedKeys.includes("external_ip") || changedKeys.includes("subnet_mask")) ? trio.ip : undefined) ?? (changedKeys.includes("external_ip") ? hostFieldError(form.values.external_ip, "External IP") : undefined) : undefined;
+  const maskError = isStatic ? ((switchingToStatic || changedKeys.includes("external_ip") || changedKeys.includes("subnet_mask")) ? trio.subnet : undefined) ?? (changedKeys.includes("subnet_mask") ? maskFieldError(form.values.subnet_mask) : undefined) : undefined;
   const gatewayError = isStatic ? trio.gateway ?? (changedKeys.includes("gateway") ? hostFieldError(form.values.gateway, "Gateway") : undefined) : undefined;
   const dnsError = changedKeys.includes("dns") ? dnsListError(form.values.dns, "DNS") : undefined;
   const vlanError = changedKeys.includes("vlan") ? vlanFieldError(form.values.vlan) : undefined;
   const blocked = ipError ?? maskError ?? gatewayError ?? dnsError ?? vlanError;
+  /* Daftar DNS backend 287 bisa hasil saringan token sah:
+     kelengkapan dan primernya dinyatakan, bukan diklaim
+     sebagai daftar perangkat utuh. */
+  const dnsHint = ip.dns_absent && form.values.dns.trim() === ""
+    ? "The device reports no DNS servers."
+    : ip.dns && ip.dns_complete === false
+      ? ip.dns_first_valid === false
+        ? "The first DNS entry from the device could not be read; the entries shown may not include the primary DNS."
+        : "The device DNS list could not be read completely; only valid IPv4 entries are shown."
+      : undefined;
   return (
     <AccordionCard icon={<Globe size={16} aria-hidden />}
       /* Sama seperti kartu PPP: nama koneksi panjang tinggal di
          ringkasan, bukan judul yang terpotong mobile. */
-      title={`Interface IP${idx ? ` ${idx}` : ""}`} dirty={form.dirty}
+      title={`Interface IP${idx ? ` ${idx}` : ""}`} dirty={effDirty}
       summary={(
         <MetaSegments stackBelowSm segments={[
           <span key="name" className={monoBreak}>{breakableUnderscore(ip.name ?? "WAN IP")}</span>,
@@ -1245,6 +1623,8 @@ function IpCard({ ip, managed, busy, refreshBusy, refreshDisabled, refreshDisabl
       )}
       onRefresh={onRefresh} refreshBusy={refreshBusy} refreshDisabled={refreshDisabled} refreshDisabledReason={refreshDisabledReason} refreshOnExpand={refreshOnExpand}>
       <Row label="Status"><Tr069StatusPill status={ip.connection_status} /></Row>
+      <Row label="Connection role">{wanRoleLabel(ip)}</Row>
+      {editBlock && <p className={`py-2 ${mutedText}`}>{editBlock}</p>}
       <Row label="Connection type">{connTypeLabel(ip.connection_type)}</Row>
       <ERow label="Addressing">
         <ESelect value={form.values.addressing_type} disabled={dis}
@@ -1255,35 +1635,47 @@ function IpCard({ ip, managed, busy, refreshBusy, refreshDisabled, refreshDisabl
         <EText mono value={form.values.external_ip} disabled={dis || !isStatic}
                onChange={(v) => form.set("external_ip", v)} />
       </ERow>
-      <ERow label="Subnet mask" error={maskError} hint={!isStatic ? (form.values.addressing_type === "" ? "Addressing not read yet. Select Static to edit these fields." : "Only used with static addressing.") : undefined}>
+      <ERow label="Subnet mask" error={maskError} hint={!isStatic ? (form.values.addressing_type === "" ? "Addressing not read yet. Select Static to edit these fields." : "Only used with static addressing.") : ip.mask_absent && form.values.subnet_mask.trim() === "" ? "The device reports no subnet mask." : undefined}>
         <EText mono value={form.values.subnet_mask} disabled={dis || !isStatic}
                onChange={(v) => form.set("subnet_mask", v)} />
       </ERow>
-      <ERow label="Gateway" error={gatewayError} hint={!isStatic ? (form.values.addressing_type === "" ? "Addressing not read yet. Select Static to edit these fields." : "Only used with static addressing.") : undefined}>
+      <ERow label="Gateway" error={gatewayError} hint={!isStatic ? (form.values.addressing_type === "" ? "Addressing not read yet. Select Static to edit these fields." : "Only used with static addressing.") : ip.gateway_absent && form.values.gateway.trim() === "" ? "The device reports no gateway." : undefined}>
         <EText mono value={form.values.gateway} disabled={dis || !isStatic}
                onChange={(v) => form.set("gateway", v)} />
       </ERow>
-      <ERow label="DNS" error={dnsError}>
+      <ERow label="DNS" error={dnsError} hint={dnsHint}>
         <EText mono value={form.values.dns} disabled={dis}
                onChange={(v) => form.set("dns", v)} />
       </ERow>
       <Row label="MAC"><span className="font-mono-num">{orDashSr(ip.mac, "MAC not read yet")}</span></Row>
       <ERow label="VLAN" error={vlanError}>
-        <EText mono type="number" value={form.values.vlan} disabled={dis}
+        <EText mono type="number" min={1} max={4094} value={form.values.vlan} disabled={dis}
                onChange={(v) => form.set("vlan", v)} />
       </ERow>
       <ERow label="NAT">
         <EBool value={form.values.nat} disabled={dis} onChange={(v) => form.set("nat", v)} />
       </ERow>
-      <ApplyBar label={`Interface IP${idx ? ` ${idx}` : ""} · ${ip.name ?? "WAN IP"}`} dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset}
+      <ApplyBar label={`Interface IP${idx ? ` ${idx}` : ""} · ${ip.name ?? "WAN IP"}`} dirty={effDirty} busy={busy} disabled={dis || !!blocked} blockedReason={editBlock ?? blocked} onCancel={form.reset} conflict={form.conflict}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
           if ("addressing_type" in c) fields.addressing_type = c.addressing_type;
           if (isStatic) {
-            if ("external_ip" in c) fields.external_ip = c.external_ip;
-            if ("subnet_mask" in c) fields.subnet_mask = c.subnet_mask;
-            if ("gateway" in c) fields.gateway = c.gateway;
+            /* Peralihan ke Static ikut mengirim trio efektif
+               (gateway hanya bila terisi, backend menolak
+               gateway kosong sebagai IPv4 tidak sah) supaya
+               trio dinilai backend sebagai kesatuan, bukan
+               hanya addressing_type yang terkirim
+               (putaran 283). */
+            if (switchingToStatic) {
+              fields.external_ip = form.values.external_ip.trim();
+              fields.subnet_mask = form.values.subnet_mask.trim();
+              if (form.values.gateway.trim() !== "") fields.gateway = form.values.gateway.trim();
+            } else {
+              if ("external_ip" in c) fields.external_ip = c.external_ip;
+              if ("subnet_mask" in c) fields.subnet_mask = c.subnet_mask;
+              if ("gateway" in c) fields.gateway = c.gateway;
+            }
           }
           if ("dns" in c) fields.dns = c.dns;
           if ("vlan" in c) fields.vlan = Number(c.vlan);
@@ -1313,19 +1705,23 @@ function LanDhcpCard({ dev, managed, busy, refreshBusy, refreshDisabled, refresh
   const dis = !managed || busy;
   /* Cerminan validator backend section lan_dhcp (putaran
      267): alamat yang berubah wajib IPv4 unicast, subnet
-     kontigu, lease -1 sampai 2147483647 (kosong bukan 0),
-     rentang terbalik tertahan bila kedua ujung berubah, dan
-     trio LAN IP+subnet beserta rentang di dalam subnetnya
-     dinilai bila fieldnya ikut terkirim. */
+     kontigu, lease -1 sampai 2147483647 (kosong bukan 0).
+     Trio LAN IP+subnet dan rentang DHCP dinilai dari nilai
+     efektif form begitu satu anggota grup berubah:
+     mengubah hanya LAN IP lama menggeser subnet tanpa
+     menilai rentang lama yang kini di luar subnet, dan
+     rentang terbalik lama lolos bila hanya satu ujung
+     berubah. Grup legacy yang sudah tidak sah tidak
+     mengunci field tak terkait (putaran 281). */
   const changedKeys = Object.keys(form.changed());
-  const trio = changedKeys.includes("lan_ip") && changedKeys.includes("lan_subnet")
+  const trio = changedKeys.includes("lan_ip") || changedKeys.includes("lan_subnet")
     ? staticTrioErrors(form.values.lan_ip, form.values.lan_subnet, undefined, { ipLabel: "LAN IP" })
     : {};
   const lanIpError = trio.ip ?? (changedKeys.includes("lan_ip") ? hostFieldError(form.values.lan_ip, "LAN IP") : undefined);
   const lanSubnetError = trio.subnet ?? (changedKeys.includes("lan_subnet") ? maskFieldError(form.values.lan_subnet) : undefined);
   const rangeInSubnetError = (key: "dhcp_start" | "dhcp_end") => {
-    if (!changedKeys.includes("lan_ip") || !changedKeys.includes("lan_subnet")
-      || !changedKeys.includes("dhcp_start") || !changedKeys.includes("dhcp_end")) return undefined;
+    if (!changedKeys.includes("lan_ip") && !changedKeys.includes("lan_subnet")
+      && !changedKeys.includes(key)) return undefined;
     const prefix = netmaskPrefix(form.values.lan_subnet);
     if (prefix === null || !ipv4HostValid(form.values.lan_ip) || !ipv4HostValid(form.values[key])) return undefined;
     const size = 2 ** (32 - prefix);
@@ -1340,7 +1736,7 @@ function LanDhcpCard({ dev, managed, busy, refreshBusy, refreshDisabled, refresh
     ?? (changedKeys.includes("dhcp_start") ? hostFieldError(form.values.dhcp_start, "Range start") : undefined);
   const endError = rangeInSubnetError("dhcp_end")
     ?? (changedKeys.includes("dhcp_end") ? hostFieldError(form.values.dhcp_end, "Range end") : undefined)
-    ?? (changedKeys.includes("dhcp_start") && changedKeys.includes("dhcp_end")
+    ?? ((changedKeys.includes("dhcp_start") || changedKeys.includes("dhcp_end"))
       && ipv4HostValid(form.values.dhcp_start) && ipv4HostValid(form.values.dhcp_end)
       && ipv4ToNum(form.values.dhcp_start.trim()) > ipv4ToNum(form.values.dhcp_end.trim())
       ? "Range start must not be greater than the range end." : undefined);
@@ -1365,11 +1761,11 @@ function LanDhcpCard({ dev, managed, busy, refreshBusy, refreshDisabled, refresh
       <ERow label="LAN subnet" error={lanSubnetError}><EText mono value={form.values.lan_subnet} disabled={dis} onChange={(v) => form.set("lan_subnet", v)} /></ERow>
       <ERow label="Range start" error={startError}><EText mono value={form.values.dhcp_start} disabled={dis} onChange={(v) => form.set("dhcp_start", v)} /></ERow>
       <ERow label="Range end" error={endError}><EText mono value={form.values.dhcp_end} disabled={dis} onChange={(v) => form.set("dhcp_end", v)} /></ERow>
-      <ERow label="Lease time (seconds)" error={leaseError}><EText mono type="number" value={form.values.lease_time} disabled={dis} onChange={(v) => form.set("lease_time", v)} /></ERow>
+      <ERow label="Lease time (seconds)" error={leaseError}><EText mono type="number" min={-1} value={form.values.lease_time} disabled={dis} onChange={(v) => form.set("lease_time", v)} /></ERow>
       <ERow label="DNS server" error={dnsError}><EText mono value={form.values.dns_servers} disabled={dis} onChange={(v) => form.set("dns_servers", v)} /></ERow>
       <ERow label="Domain name" error={domainError}><EText mono value={form.values.domain_name} disabled={dis} onChange={(v) => form.set("domain_name", v)} /></ERow>
       <Row label="LAN gateway"><span className="font-mono-num">{orDashSr(lan.ip_routers, "gateway not read yet")}</span></Row>
-      <ApplyBar label="LAN DHCP Server" dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset}
+      <ApplyBar label="LAN DHCP Server" dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset} conflict={form.conflict}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -1429,7 +1825,7 @@ function LanPortRow({ port, managed, busy, onApply }: {
         <ERow label="L3"><EBool value={form.values.l3_enable} disabled={dis} onChange={(v) => form.set("l3_enable", v)} /></ERow>
         <ERow label="Flow control"><EBool value={form.values.flow_control} disabled={dis} onChange={(v) => form.set("flow_control", v)} /></ERow>
       </div>
-      <ApplyBar label={port.name ? `port LAN ${String(port.name)}` : "LAN port not read yet"} dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset}
+      <ApplyBar label={port.name ? `port LAN ${String(port.name)}` : "LAN port not read yet"} dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset} conflict={form.conflict}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -1476,11 +1872,21 @@ function WlanCard({ wlan, managed, busy, refreshBusy, refreshDisabled, refreshDi
      devices bilangan bulat unsigned. Kata sandi kosong
      berarti tidak diubah, jadi hanya nilai terisi dinilai. */
   const changedKeys = Object.keys(form.changed());
+  /* Dirty dari payload efektif (putaran 285): channel di
+     bawah auto-channel tidak terkirim, jadi nilai channel
+     lama tidak menahan ApplyBar sesudah auto-channel
+     diterapkan. */
+  const effDirty = changedKeys.some((k) => !(k === "channel" && autoCh));
   const ssidError = changedKeys.includes("ssid") ? ssidFieldError(form.values.ssid) : undefined;
   const passError = changedKeys.includes("password")
     ? form.values.password === "" ? "WiFi password must not be empty." : wifiPasswordError(form.values.password)
     : undefined;
-  const channelError = changedKeys.includes("channel")
+  /* Channel di bawah auto-channel tidak dinilai dan tidak
+     terkirim: isiannya mati, tetapi nilai channel yang
+     sempat diubah sebelum auto dinyalakan lama tetap
+     memblokir Apply dan ikut terkirim ke device yang
+     memilih channel sendiri (putaran 281). */
+  const channelError = !autoCh && changedKeys.includes("channel")
     ? intError(form.values.channel, 0, 4294967295, "Channel") : undefined;
   const maxDevicesError = changedKeys.includes("max_devices")
     ? intError(form.values.max_devices, 0, 4294967295, "Max devices") : undefined;
@@ -1498,7 +1904,7 @@ function WlanCard({ wlan, managed, busy, refreshBusy, refreshDisabled, refreshDi
     : ssidError ?? passError ?? channelError ?? maxDevicesError ?? regulatoryError ?? txPowerError;
   return (
     <AccordionCard icon={<Broadcast size={16} aria-hidden />}
-      title={`Wireless LAN ${wlan.index}${wlan.rf_band ? ` · ${String(wlan.rf_band)}` : ""}`} dirty={form.dirty}
+      title={`Wireless LAN ${wlan.index}${wlan.rf_band ? ` · ${String(wlan.rf_band)}` : ""}`} dirty={effDirty}
       summary={(
         /* SSID panjang mendapat barisnya sendiri di mobile,
            status menyusul di bawahnya (pola ringkasan kartu
@@ -1509,8 +1915,11 @@ function WlanCard({ wlan, managed, busy, refreshBusy, refreshDisabled, refreshDi
         ]} />
       )}
       onRefresh={onRefresh} refreshBusy={refreshBusy} refreshDisabled={refreshDisabled} refreshDisabledReason={refreshDisabledReason} refreshOnExpand={refreshOnExpand}>
-      <ERow label="SSID" error={ssidError}><EText value={form.values.ssid} disabled={dis} onChange={(v) => form.set("ssid", v)} /></ERow>
-      <ERow label="WiFi password" error={passError}>
+      <ERow label="SSID" error={ssidError}><EText exact value={form.values.ssid} disabled={dis} onChange={(v) => form.set("ssid", v)} /></ERow>
+      {/* Kata sandi terbaca tidak bisa dikosongkan dari
+          sini (backend menolak kosong): disebut di isian
+          sebelum operator mencoba (putaran 283). */}
+      <ERow label="WiFi password" error={passError} hint={wlan.password ? "The current password cannot be cleared here; type a new one to change it." : undefined}>
         <EPassword label="WiFi password" value={form.values.password} disabled={dis}
                    onChange={(v) => form.set("password", v)} />
       </ERow>
@@ -1540,7 +1949,7 @@ function WlanCard({ wlan, managed, busy, refreshBusy, refreshDisabled, refreshDi
       <Row label="Channel width">{wlan.channel_width === "Auto" ? "Auto" : orDashSr(wlan.channel_width, "channel width not read yet")}</Row>
       <ERow label="Automatic channel"><EBool value={form.values.auto_channel} disabled={dis} onChange={(v) => form.set("auto_channel", v)} /></ERow>
       <ERow label="Channel" error={channelError} hint={autoCh ? "The channel is selected automatically by the device." : undefined}>
-        <EText mono type="number" value={form.values.channel} disabled={dis || autoCh}
+        <EText mono type="number" min={0} value={form.values.channel} disabled={dis || autoCh}
                onChange={(v) => form.set("channel", v)} />
       </ERow>
       <ERow label="Country" error={regulatoryError}><EText mono value={form.values.regulatory_domain} disabled={dis} onChange={(v) => form.set("regulatory_domain", v)} /></ERow>
@@ -1552,7 +1961,7 @@ function WlanCard({ wlan, managed, busy, refreshBusy, refreshDisabled, refreshDi
                  options={txOptions.map((v) => ({ value: v, label: `${v} %` }))} />
       </ERow>
       <ERow label="SSID broadcast"><EBool value={form.values.ssid_broadcast} disabled={dis} onLabel="Yes" offLabel="No" onChange={(v) => form.set("ssid_broadcast", v)} /></ERow>
-      <ERow label="Max devices" error={maxDevicesError}><EText mono type="number" value={form.values.max_devices} disabled={dis} onChange={(v) => form.set("max_devices", v)} /></ERow>
+      <ERow label="Max devices" error={maxDevicesError}><EText mono type="number" min={0} value={form.values.max_devices} disabled={dis} onChange={(v) => form.set("max_devices", v)} /></ERow>
       <ERow label="MAC filter"><EBool value={form.values.mac_filter} disabled={dis} onChange={(v) => form.set("mac_filter", v)} /></ERow>
       <ERow label="WMM"><EBool value={form.values.wmm} disabled={dis} onChange={(v) => form.set("wmm", v)} /></ERow>
       <Row label="Connected devices">
@@ -1574,11 +1983,12 @@ function WlanCard({ wlan, managed, busy, refreshBusy, refreshDisabled, refreshDi
           <Segs parts={[dash(a.mac) === "—" ? dashSr("MAC not read yet") : <span className="font-mono-num">{dash(a.mac)}</span>, dash(a.ip) === "—" ? dashSr("IP not read yet") : <span className="font-mono-num">{dash(a.ip)}</span>, ...(a.signal != null ? [<>signal <span className="font-mono-num">{String(a.signal)}</span> dBm</>] : [])]} />
         </Row>
       ))}
-      <ApplyBar label={`Wireless LAN ${wlan.index}${wlan.ssid ? ` · ${wlan.ssid}` : ""}`} dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset}
+      <ApplyBar label={`Wireless LAN ${wlan.index}${wlan.ssid ? ` · ${wlan.ssid}` : ""}`} dirty={effDirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset} conflict={form.conflict}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
           for (const [k, v] of Object.entries(c)) {
+            if (k === "channel" && autoCh) continue;
             if (["enable", "radio_enabled", "auto_channel", "ssid_broadcast", "mac_filter", "wmm"].includes(k)) fields[k] = v === "true";
             else if (["channel", "tx_power", "max_devices"].includes(k)) fields[k] = Number(v);
             else if (k === "password") { if (v) fields.password = v; }
@@ -1590,8 +2000,10 @@ function WlanCard({ wlan, managed, busy, refreshBusy, refreshDisabled, refreshDi
   );
 }
 
-function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refreshDisabledReason, refreshOnExpand, onRefresh, onApply }: {
+function FhSecurityCard({ dev, managed, busy, jobId, lastJob, refreshBusy, refreshDisabled, refreshDisabledReason, refreshOnExpand, onRefresh, onApply }: {
   dev: DevSummary; managed: boolean; busy: boolean;
+  jobId: number | null;
+  lastJob: { id: number; status: string; jobType: string; own: boolean } | null;
   onRefresh: () => void; onApply: ApplyFn;
   refreshBusy: boolean; refreshDisabled: boolean; refreshDisabledReason?: string; refreshOnExpand?: boolean;
 }) {
@@ -1612,8 +2024,8 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
      meresetnya: rule lama yang snapshot-nya tidak terbaca
      utuh (field null/di luar domain backend) menahan Add
      sebelum job dibuat (putaran 273). */
-  const fhIpv4Canonical = (v: string) => ipv4Valid(v)
-    && v.split(".").every((o) => !(o.length > 1 && o.startsWith("0")));
+  /* IPv4 kanonis rentang ACL memakai ipv4Canonical bersama
+     (putaran 287), bukan salinan lokal kedua di kartu ini. */
   const fhUint = (v: unknown, hi: number) => {
     const n = typeof v === "number" && Number.isInteger(v) ? v
       : typeof v === "string" && /^\d+$/.test(v.trim()) ? Number(v.trim()) : null;
@@ -1634,9 +2046,9 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
        backend ke Rule.{index}: rule nyata berindeks tidak
        sah ikut menahan Add (putaran 273). */
     return ruleIndexValid(r) && r.enable != null && r.start_ip != null && r.end_ip != null
-      && (start === "" || fhIpv4Canonical(start))
-      && (end === "" || fhIpv4Canonical(end))
-      && !(start !== "" && end !== "" && fhIpv4Canonical(start) && fhIpv4Canonical(end) && ipv4ToNum(start) > ipv4ToNum(end))
+      && (start === "" || ipv4Canonical(start))
+      && (end === "" || ipv4Canonical(end))
+      && !(start !== "" && end !== "" && ipv4Canonical(start) && ipv4Canonical(end) && ipv4ToNum(start) > ipv4ToNum(end))
       && ["ALL", "TCP", "UDP", "ICMP"].includes((r.protocol ?? "").toUpperCase())
       && ["WAN", "LAN"].includes((r.interface ?? "").toUpperCase())
       && fhUint(r.direction, 4294967295) !== null
@@ -1655,7 +2067,23 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
   const [form, setForm] = useState({
     enable: "true", start_ip: "", end_ip: "", protocol: "ALL", interface: "WAN",
   });
-  const [confirmDelete, setConfirmDelete] = useState<number | null>(null);
+  /* Nilai rule asal saat Edit dibuka: update hanya mengirim
+     field yang berubah (backend menerima update parsial),
+     dan nilai legacy di luar pola kanonis tidak dinilai
+     selama tidak diubah operator (putaran 281). */
+  const [editBase, setEditBase] = useState<null | typeof form>(null);
+  /* Save rule menahan formulir sampai hasil job diketahui:
+     bentuk lama menutup formulir begitu job dibuat, jadi
+     job gagal menghilangkan isian operator (putaran 281). */
+  const [pendingSave, setPendingSave] = useState<null | { jobIdBefore: number | null }>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  /* Konfirmasi hapus sebaris membekukan identitas rule saat
+     dibuka, bukan indeksnya saja: indeks bisa bergeser atau
+     rule pada indeks yang sama berubah sesudah penyegaran,
+     dan Confirm delete lama menghapus rule yang kini di
+     indeks itu tanpa pernyataan (putaran 295, pola dialog
+     hapus port forward putaran 293). */
+  const [confirmDelete, setConfirmDelete] = useState<{ index: number; identity: string } | null>(null);
   const dis = !managed || busy;
   const focusFormFirst = () => {
     requestAnimationFrame(() => {
@@ -1664,11 +2092,13 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
   };
   const openAdd = () => {
     setForm({ enable: "true", start_ip: "", end_ip: "", protocol: "ALL", interface: "WAN" });
+    setEditBase(null);
+    setSaveError(null);
     setEditing({ index: null });
     focusFormFirst();
   };
   const openEdit = (r: (typeof rules)[number]) => {
-    setForm({
+    const base = {
       /* enable belum terbaca (null) bukan "false": bentuk lama
          membuka form dengan NO terpilih dan Save menulisnya
          sebagai rule nonaktif padahal device belum pernah
@@ -1680,7 +2110,10 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
       enable: boolStr(r.enable),
       start_ip: r.start_ip ?? "", end_ip: r.end_ip ?? "",
       protocol: r.protocol ?? "ALL", interface: r.interface ?? "WAN",
-    });
+    };
+    setForm(base);
+    setEditBase(base);
+    setSaveError(null);
     setEditing({ index: r.index });
     focusFormFirst();
   };
@@ -1709,10 +2142,38 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
   const closeEditing = (applied = false) => {
     const idx = editing?.index;
     setEditing(null);
+    setEditBase(null);
+    setPendingSave(null);
+    setSaveError(null);
     if (applied) { focusSecurityHead(); return; }
     if (idx === null || idx === undefined) focusRuleButton("Add ACL rule");
     else focusRuleButton(`Edit rule ${idx}`);
   };
+  /* Formulir rule bertahan sampai job Save selesai: sukses
+     menutupnya, gagal atau job tak tercipta mempertahankannya
+     dengan isian yang sama supaya operator bisa memperbaiki
+     dan menyimpan lagi (putaran 281). */
+  useEffect(() => {
+    if (!pendingSave || busy) return;
+    /* Job yang ditonton bisa job lain (409 job aktif, mis.
+       refresh yang baru mulai): hanya job set-params yang
+       lahir sesudah Save ini yang boleh menutup formulir
+       sebagai sukses (putaran 281). */
+    if (lastJob && lastJob.id !== pendingSave.jobIdBefore && lastJob.jobType === "tr069_set_params") {
+      if (jobStatusIs(lastJob.status, "success") && lastJob.own) { closeEditing(true); return; }
+      if (jobStatusIs(lastJob.status, "success")) {
+        setPendingSave(null);
+        setSaveError("Another TR-069 job was already running, so this change was not sent. Your values are kept; save again.");
+        return;
+      }
+      setPendingSave(null);
+      setSaveError("The save job did not succeed. Your values are kept; fix them and save again.");
+      return;
+    }
+    setPendingSave(null);
+    setSaveError("The save job could not be created. Your values are kept; save again.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingSave, busy, lastJob]);
   // Rentang IP per nilai utuh: string polos "10.0.0.1 – 10.0.0.9"
   // patah di tengah IP saat kolom sempit. Tanda rentang menempel
   // pada IP awal supaya bungkus hanya jatuh sesudah tanda itu.
@@ -1738,18 +2199,59 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
      sampai 255.255.255.255 tetap sah sebagai rentang.
      ipv4Valid polos meloloskan nol di depan menjadi galat
      umum backend (putaran 267). */
-  const ipv4Canonical = (v: string) => ipv4Valid(v)
-    && v.split(".").every((o) => !(o.length > 1 && o.startsWith("0")));
-  const startError = startIp !== "" && !ipv4Canonical(startIp)
+  /* ipv4Canonical bersama dari data.tsx (putaran 287). */
+  /* Update hanya menilai dan mengirim field yang berubah
+     dari nilai asal: IP legacy di luar pola kanonis tidak
+     mengunci toggle Active, dan Save mati selama belum ada
+     perubahan. Jalur Add menilai seluruh isian seperti
+     sebelumnya (putaran 281). */
+  const isUpdate = editing !== null && editing.index !== null && editBase !== null;
+  const ruleChanged = {
+    enable: !isUpdate || form.enable !== editBase.enable,
+    start_ip: !isUpdate || startIp !== editBase.start_ip.trim(),
+    end_ip: !isUpdate || endIp !== editBase.end_ip.trim(),
+    protocol: !isUpdate || form.protocol.toUpperCase() !== editBase.protocol.toUpperCase(),
+    interface: !isUpdate || form.interface.toUpperCase() !== editBase.interface.toUpperCase(),
+  };
+  const ruleDirty = Object.values(ruleChanged).some(Boolean);
+  const startError = ruleChanged.start_ip && startIp !== "" && !ipv4Canonical(startIp)
     ? "The start source IP must be a valid IPv4 address, or empty for all IPs." : undefined;
-  const endError = endIp !== "" && !ipv4Canonical(endIp)
+  const endError = ruleChanged.end_ip && endIp !== "" && !ipv4Canonical(endIp)
     ? "The end source IP must be a valid IPv4 address, or empty for all IPs."
-    : startIp !== "" && endIp !== "" && ipv4ToNum(startIp) > ipv4ToNum(endIp)
+    : (ruleChanged.start_ip || ruleChanged.end_ip) && startIp !== "" && endIp !== ""
+      && ipv4Canonical(startIp) && ipv4Canonical(endIp) && ipv4ToNum(startIp) > ipv4ToNum(endIp)
       ? "The start source IP must not be greater than the end source IP." : undefined;
   const enableError = editing?.index !== null && editing !== null && form.enable === ""
     ? "The active status of this rule has not been read yet. Select YES or NO."
     : undefined;
   const formError = startError ?? endError ?? enableError ?? null;
+  /* Rule yang sedang disunting bisa berubah di perangkat
+     selagi formulir terbuka (ringkasan menyegar sesudah job
+     lain): editBase membeku, jadi Save mengirim selisih
+     terhadap nilai asal lama dan menimpa perubahan luar
+     tanpa pernyataan. Nilai hidup rule yang sama dinilai
+     terhadap editBase; rule yang hilang menahan Save
+     (putaran 293, pola dialog hapus putaran 291). */
+  const liveRule = editing !== null && editing.index !== null
+    ? rules.find((r) => r.index === editing.index)
+    : undefined;
+  const fhRuleBase = (r: (typeof rules)[number]) => ({
+    enable: boolStr(r.enable),
+    start_ip: r.start_ip ?? "", end_ip: r.end_ip ?? "",
+    protocol: r.protocol ?? "ALL", interface: r.interface ?? "WAN",
+  });
+  const fhRuleIdentity = (r: (typeof rules)[number]) => JSON.stringify(fhRuleBase(r));
+  const liveRuleBase = liveRule ? fhRuleBase(liveRule) : null;
+  /* Rule pada indeks konfirmasi hapus hilang dari daftar:
+     konfirmasi yatim dibersihkan supaya tidak menempel ke
+     rule baru yang kelak muncul di indeks yang sama. */
+  useEffect(() => {
+    if (confirmDelete && !rules.some((r) => r.index === confirmDelete.index)) setConfirmDelete(null);
+  }, [confirmDelete, rules]);
+  const ruleGone = editing !== null && editing.index !== null && liveRule === undefined;
+  const ruleConflict = editBase !== null && liveRuleBase !== null
+    && JSON.stringify(liveRuleBase) !== JSON.stringify(editBase)
+    && JSON.stringify(liveRuleBase) !== JSON.stringify(form);
   /* Satu daftar aksi rule, dua rupa: sel tabel desktop dan kartu
      mobile memakai tombol yang sama (Edit quiet, Delete dangerQuiet
      seperti tabel lain), konfirmasi hapus sebaris di tempatnya. */
@@ -1759,10 +2261,14 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
        kedua ke baris pertama 6px saat sel aksi desktop membungkus
        (putaran 187); gap-x-1.5 dipertahankan. */
     <span className="flex flex-wrap justify-end gap-x-1.5 gap-y-2">
-      {confirmDelete === r.index ? (
+      {confirmDelete?.index === r.index ? (
         <>
-          <Button size="sm" variant="danger" busy={busy} disabled={dis || !ruleIndexValid(r)}
-                  aria-label={`Confirm deleting rule ${r.index}`}
+          {confirmDelete.identity !== fhRuleIdentity(r) && (
+            <span className={`w-full text-right ${mutedTextXs}`} role="status">This rule changed on the device; review it before deleting.</span>
+          )}
+          <Button size="sm" variant="danger" busy={busy} disabled={dis || !ruleIndexValid(r) || confirmDelete.identity !== fhRuleIdentity(r)}
+                  title={confirmDelete.identity !== fhRuleIdentity(r) ? "This rule changed on the device; cancel and review the current rule first" : undefined}
+                  aria-label={confirmDelete.identity !== fhRuleIdentity(r) ? `Confirm delete rule ${r.index}: this rule changed on the device, cancel and review the current rule first` : `Confirm delete rule ${r.index}`}
                   onClick={() => { setConfirmDelete(null); onApply("security_fh", { fields: { action: "delete", index: r.index } }); focusSecurityHead(); }}>
             Confirm delete
           </Button>
@@ -1786,7 +2292,7 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
           </Button>
           <Button size="sm" variant="dangerQuiet" disabled={dis || editing !== null || !ruleIndexValid(r)}
                   title={!ruleIndexValid(r) ? "The rule index is not valid yet; refresh the Security card first" : editing !== null ? "Finish the open rule form first" : undefined}
-                  aria-label={!ruleIndexValid(r) ? `Delete rule ${r.index}: the rule index is not valid yet; refresh the Security card first` : editing !== null ? `Delete rule ${r.index}: finish the open rule form first` : `Delete rule ${r.index}`} onClick={() => setConfirmDelete(r.index)}>
+                  aria-label={!ruleIndexValid(r) ? `Delete rule ${r.index}: the rule index is not valid yet; refresh the Security card first` : editing !== null ? `Delete rule ${r.index}: finish the open rule form first` : `Delete rule ${r.index}`} onClick={() => setConfirmDelete({ index: r.index, identity: fhRuleIdentity(r) })}>
             Delete
           </Button>
         </>
@@ -1814,7 +2320,7 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
                    onChange={(v) => master.set("remote_access", v)} />
         </ERow>
       )}
-      <ApplyBar label="Security main switch" dirty={master.dirty} busy={busy} disabled={dis} onCancel={master.reset}
+      <ApplyBar label="Security main switch" dirty={master.dirty} busy={busy} disabled={dis} onCancel={master.reset} conflict={master.conflict}
         onApply={() => {
           const c = master.changed();
           const fields: Record<string, unknown> = { action: "set_master" };
@@ -1912,7 +2418,7 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
                 <p className={cardMetaNext}>
                   <MetaSegments segments={[
                     <span key="pr" className="whitespace-nowrap">{orDashSr(r.protocol, "protocol not read yet")}</span>,
-                    <span key="if" className="whitespace-nowrap">{orDashSr(r.interface, "interface not read yet")}</span>,
+                    <span key="if" className={monoBreak}>{orDashSr(r.interface, "interface not read yet")}</span>,
                   ]} />
                 </p>
                 <div className="mt-2">{ruleActions(r)}</div>
@@ -1931,6 +2437,17 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
           <p className={`pt-2 ${titleSm}`}>
             {editing.index === null ? "Add rule" : `Edit rule ${editing.index}`}
           </p>
+          {saveError && <NoticeBanner tone="down" className="mt-2">{saveError}</NoticeBanner>}
+          {ruleGone && (
+            <NoticeBanner tone="warn" role="status" className="mt-2">
+              This rule no longer appears on the device, so it cannot be saved from here. Cancel and refresh the Security card.
+            </NoticeBanner>
+          )}
+          {ruleConflict && (
+            <NoticeBanner tone="warn" role="status" className="mt-2">
+              This rule changed on the device while you were editing. Saving overwrites the device rule with your values; review before saving.
+            </NoticeBanner>
+          )}
           <ERow label="Active" error={enableError}>
             <ERadios name="fh-acl-rule-enable" value={form.enable} disabled={dis}
                      onLabel="YES" offLabel="NO"
@@ -1960,21 +2477,22 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
                     onClick={() => closeEditing()}>
               Cancel
             </Button>
-            <Button size="sm" variant="primary" busy={busy} disabled={dis || formError !== null}
-                    aria-label={enableError ? `Save rule ${editing.index}: select YES or NO for the active status first` : formError !== null ? (editing.index === null ? "Save new rule: fix the source IP marked as invalid first" : `Save rule ${editing.index}: fix the source IP marked as invalid first`) : editing.index === null ? "Save new rule" : `Save rule ${editing.index}`}
+            <Button size="sm" variant="primary" busy={busy} disabled={dis || ruleGone || formError !== null || (isUpdate && !ruleDirty)}
+                    aria-label={ruleGone ? `Save rule ${editing.index}: this rule no longer appears on the device` : enableError ? `Save rule ${editing.index}: select YES or NO for the active status first` : formError !== null ? (editing.index === null ? "Save new rule: fix the source IP marked as invalid first" : `Save rule ${editing.index}: fix the source IP marked as invalid first`) : isUpdate && !ruleDirty ? `Save rule ${editing.index}: no changes yet` : editing.index === null ? "Save new rule" : `Save rule ${editing.index}`}
                     onClick={() => {
                       onApply("security_fh", {
                         fields: {
                           action: editing.index === null ? "add" : "update",
                           ...(editing.index === null ? {} : { index: editing.index }),
-                          enable: form.enable === "true",
-                          start_ip: form.start_ip.trim(),
-                          end_ip: form.end_ip.trim(),
-                          protocol: form.protocol,
-                          interface: form.interface,
+                          ...(ruleChanged.enable ? { enable: form.enable === "true" } : {}),
+                          ...(ruleChanged.start_ip ? { start_ip: startIp } : {}),
+                          ...(ruleChanged.end_ip ? { end_ip: endIp } : {}),
+                          ...(ruleChanged.protocol ? { protocol: form.protocol } : {}),
+                          ...(ruleChanged.interface ? { interface: form.interface } : {}),
                         },
                       });
-                      closeEditing(true);
+                      setSaveError(null);
+                      setPendingSave({ jobIdBefore: jobId });
                     }}>
               Save
             </Button>
@@ -1989,8 +2507,43 @@ function FhSecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refr
   );
 }
 
-function SecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refreshDisabledReason, refreshOnExpand, onRefresh, onApply }: {
+/* Kartu Security kosong harus menjelaskan sebabnya: subtree
+   belum terbaca, inform basi, atau WAN manajemen nonaktif
+   membuat refresh hanya terantre sampai inform berikutnya. */
+function securityEmptyNotice(
+  dev: DevSummary,
+  s: NonNullable<DevSummary["security"]>,
+): string | undefined {
+  const values = [
+    s.ftp_wan, s.ftp_lan, s.http_wan, s.http_lan, s.ssh_wan,
+    s.ssh_lan, s.samba_wan, s.samba_lan, s.telnet_wan,
+    s.telnet_lan, s.icmp_echo, s.firewall_level, s.ssh_enable,
+    s.telnet_access, s.cli_username,
+  ];
+  const empty = values.every((v) => v == null)
+    && (s.web_users ?? []).length === 0;
+  if (!empty) return undefined;
+  const mgmtDisabled = (dev.ip ?? []).some(
+    (e) => wanClass(e) === "non_internet" && e.enable === false);
+  const informAt = dev.last_inform ? Date.parse(dev.last_inform) : NaN;
+  const staleAfterMs = Math.max(
+    10 * 60_000, (dev.periodic_inform_interval ?? 300) * 2_000);
+  const stale = Number.isFinite(informAt)
+    && Date.now() - informAt > staleAfterMs;
+  if (!mgmtDisabled && !stale) return undefined;
+  const parts = ["Security data has not been read from the ONU yet."];
+  if (dev.last_inform) {
+    parts.push(`Last inform ${fmtDateTime(dev.last_inform)}.`);
+  }
+  if (mgmtDisabled) parts.push("The management WAN is disabled.");
+  parts.push("Refresh will run on the next inform.");
+  return parts.join(" ");
+}
+
+function SecurityCard({ dev, managed, busy, jobId, lastJob, refreshBusy, refreshDisabled, refreshDisabledReason, refreshOnExpand, onRefresh, onApply }: {
   dev: DevSummary; managed: boolean; busy: boolean;
+  jobId: number | null;
+  lastJob: { id: number; status: string; jobType: string; own: boolean } | null;
   onRefresh: () => void; onApply: ApplyFn;
   refreshBusy: boolean; refreshDisabled: boolean; refreshDisabledReason?: string; refreshOnExpand?: boolean;
 }) {
@@ -2021,6 +2574,11 @@ function SecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refres
     web_admin_name: str(webAdmin?.username),
     web_admin_password: "",
     mac_filter: boolStr(wlan0?.mac_filter ?? s.mac_filter),
+  });
+  const markPending = useWriteOnlyClear(jobId, lastJob, busy, () => {
+    form.set("cli_password", "");
+    form.set("web_user_password", "");
+    form.set("web_admin_password", "");
   });
   const dis = !managed || busy;
   /* Nama akun yang dikosongkan pasti ditolak backend
@@ -2066,6 +2624,9 @@ function SecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refres
         ]} />
       )}
       onRefresh={onRefresh} refreshBusy={refreshBusy} refreshDisabled={refreshDisabled} refreshDisabledReason={refreshDisabledReason} refreshOnExpand={refreshOnExpand}>
+      {securityEmptyNotice(dev, s) && (
+        <p className={`py-2 ${mutedText}`}>{securityEmptyNotice(dev, s)}</p>
+      )}
       {R("FTP access from WAN", "ftp_wan")}
       {R("FTP access from LAN", "ftp_lan")}
       {R("Web interface access from WAN", "http_wan")}
@@ -2085,20 +2646,20 @@ function SecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refres
                    onChange={(v) => form.set("cli_password", v)} />
       </ERow>
       {R("Web user account", "web_user_enable")}
-      <ERow label="Web user name" error={webUserError}><EText value={form.values.web_user_name} disabled={dis} onChange={(v) => form.set("web_user_name", v)} /></ERow>
+      <ERow label="Web user name" error={webUserError}><EText exact value={form.values.web_user_name} disabled={dis} onChange={(v) => form.set("web_user_name", v)} /></ERow>
       <ERow label="Web user password" error={webUserPassError}>
         <EPassword label="Web user password" value={form.values.web_user_password} disabled={dis}
                    onChange={(v) => form.set("web_user_password", v)} />
       </ERow>
       {R("Web admin account", "web_admin_enable")}
-      <ERow label="Web admin name" error={webAdminError}><EText value={form.values.web_admin_name} disabled={dis} onChange={(v) => form.set("web_admin_name", v)} /></ERow>
+      <ERow label="Web admin name" error={webAdminError}><EText exact value={form.values.web_admin_name} disabled={dis} onChange={(v) => form.set("web_admin_name", v)} /></ERow>
       <ERow label="Web admin password" error={webAdminPassError}>
         <EPassword label="Web admin password" value={form.values.web_admin_password} disabled={dis}
                    onChange={(v) => form.set("web_admin_password", v)} />
       </ERow>
       {R("WiFi MAC filter", "mac_filter")}
       <p className={`pt-1 ${mutedTextXs}`}>An empty password means no change.</p>
-      <ApplyBar label="Security" dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset}
+      <ApplyBar label="Security" dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset} conflict={form.conflict}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -2108,7 +2669,7 @@ function SecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refres
             else if (k === "cli_username" || k.endsWith("_name")) fields[k] = v;
             else fields[k] = v === "true";
           }
-          if (Object.keys(fields).length) onApply("security", { fields });
+          if (Object.keys(fields).length) { markPending(); onApply("security", { fields }); }
           if ("mac_filter" in c && wlan0 && !macFilterBlocked) {
             onApply("wlan", { wlan_index: wlan0Index, fields: { mac_filter: c.mac_filter === "true" } });
           }
@@ -2117,26 +2678,38 @@ function SecurityCard({ dev, managed, busy, refreshBusy, refreshDisabled, refres
   );
 }
 
-function VoiceCard({ dev, managed, busy, refreshBusy, refreshDisabled, refreshDisabledReason, refreshOnExpand, onRefresh, onApply }: {
+function VoiceCard({ dev, managed, busy, jobId, lastJob, refreshBusy, refreshDisabled, refreshDisabledReason, refreshOnExpand, sectionRead, onRefresh, onApply }: {
   dev: DevSummary; managed: boolean; busy: boolean;
+  jobId: number | null;
+  lastJob: { id: number; status: string; jobType: string; own: boolean } | null;
   onRefresh: () => void; onApply: ApplyFn;
+  /* Subtree VoiceService sudah dibaca ACS: daftar kosong
+     berarti device melaporkan tidak ada baris voice
+     (putaran 315). */
+  sectionRead?: boolean;
   refreshBusy: boolean; refreshDisabled: boolean; refreshDisabledReason?: string; refreshOnExpand?: boolean;
 }) {
   const lines = dev.voice ?? [];
   return (
     <AccordionCard icon={<PhoneCall size={16} aria-hidden />} title="Voice"
-      summary={lines.length === 0 ? "not read yet" : <><span className="font-mono-num">{lines.length}</span> {pluralUnit("line", lines.length)}</>} onRefresh={onRefresh} refreshBusy={refreshBusy} refreshDisabled={refreshDisabled} refreshDisabledReason={refreshDisabledReason} refreshOnExpand={refreshOnExpand}>
-      {lines.length === 0 && <p className={mutedText}>No voice lines read from the device yet.</p>}
+      summary={lines.length === 0 ? (sectionRead ? "No lines reported" : "not read yet") : <><span className="font-mono-num">{lines.length}</span> {pluralUnit("line", lines.length)}</>} onRefresh={onRefresh} refreshBusy={refreshBusy} refreshDisabled={refreshDisabled} refreshDisabledReason={refreshDisabledReason} refreshOnExpand={refreshOnExpand}>
+      {lines.length === 0 && <p className={mutedText}>{sectionRead ? "No voice lines were reported at the last read." : "No voice lines read from the device yet."}</p>}
+      {/* Kunci identitas baris (line_index), bukan indeks
+          larik: daftar yang berubah sesudah refetch lama
+          memindahkan state suntingan ke baris voice lain
+          (putaran 283). */}
       {lines.map((v, i) => (
-        <VoiceLine key={i} voice={v} managed={managed} busy={busy} onApply={onApply} />
+        <VoiceLine key={v.line_index != null ? String(v.line_index) : i} voice={v} managed={managed} busy={busy} jobId={jobId} lastJob={lastJob} onApply={onApply} />
       ))}
     </AccordionCard>
   );
 }
 
-function VoiceLine({ voice, managed, busy, onApply }: {
+function VoiceLine({ voice, managed, busy, jobId, lastJob, onApply }: {
   voice: NonNullable<DevSummary["voice"]>[number];
   managed: boolean; busy: boolean; onApply: ApplyFn;
+  jobId: number | null;
+  lastJob: { id: number; status: string; jobType: string; own: boolean } | null;
 }) {
   const form = useCardForm({
     enable: boolStr(voice.enable),
@@ -2144,6 +2717,7 @@ function VoiceLine({ voice, managed, busy, onApply }: {
     sip_username: str(voice.sip_username),
     sip_password: "",
   });
+  const markPending = useWriteOnlyClear(jobId, lastJob, busy, () => form.set("sip_password", ""));
   const dis = !managed || busy;
   /* Indeks baris adalah sasaran tulis backend (1-64):
      indeks hilang/nol tidak boleh menjadi baris 1 karangan
@@ -2172,11 +2746,15 @@ function VoiceLine({ voice, managed, busy, onApply }: {
       <ERow label="Line Active"><EBool value={form.values.enable} disabled={dis} onChange={(v) => form.set("enable", v)} /></ERow>
       <ERow label="Directory number" error={dirNumError}><EText mono value={form.values.directory_number} disabled={dis} onChange={(v) => form.set("directory_number", v)} /></ERow>
       <ERow label="SIP user" error={sipUserError}><EText mono value={form.values.sip_username} disabled={dis} onChange={(v) => form.set("sip_username", v)} /></ERow>
-      <ERow label="SIP password" error={sipPassError}>
+      {/* Kosong berarti tidak diubah (kata sandi SIP tidak
+          terbaca dari perangkat): disebut di isian seperti
+          kartu Security supaya tidak terbaca mengosongkan
+          kata sandi (putaran 283). */}
+      <ERow label="SIP password" error={sipPassError} hint="Leave empty to keep the current password.">
         <EPassword label="SIP password" value={form.values.sip_password} disabled={dis}
                    onChange={(v) => form.set("sip_password", v)} />
       </ERow>
-      <ApplyBar label={indexValid ? `voice line ${lineIndex}` : "voice line not read yet"} dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset}
+      <ApplyBar label={indexValid ? `voice line ${lineIndex}` : "voice line not read yet"} dirty={form.dirty} busy={busy} disabled={dis || !!blocked} blockedReason={blocked} onCancel={form.reset} conflict={form.conflict}
         onApply={() => {
           const c = form.changed();
           const fields: Record<string, unknown> = {};
@@ -2186,6 +2764,7 @@ function VoiceLine({ voice, managed, busy, onApply }: {
             else fields[k] = v;
           }
           if (Object.keys(fields).length && indexValid) {
+            markPending();
             onApply("voice", { fields, index: lineIndex });
           }
         }} />
@@ -2193,45 +2772,119 @@ function VoiceLine({ voice, managed, busy, onApply }: {
   );
 }
 
-function PortForwardCard({ dev, managed, busy, refreshBusy, refreshDisabled, refreshDisabledReason, refreshOnExpand, onRefresh, onApply, onDeleteMapping }: {
+/* Daftar mapping port forward rata dari ringkasan device,
+   satu sumber untuk kartu dan dialog hapusnya: dialog
+   menilai baris hidup pada path yang sama, bukan potret
+   path saja (putaran 293, pola dialog hapus putaran 291). */
+function pfMappingsOf(dev: DevSummary) {
+  return [
+    ...(dev.ppp ?? []).flatMap((p) => (p.port_mappings ?? []).map((m) => ({ ...m, wan: p.name ?? "PPPoE", wan_path: p.path }))),
+    ...(dev.ip ?? []).flatMap((p) => (p.port_mappings ?? []).map((m) => ({ ...m, wan: p.name ?? "WAN IP", wan_path: p.path }))),
+  ];
+}
+
+type PfMapping = ReturnType<typeof pfMappingsOf>[number];
+
+function pfIdentity(m: PfMapping) {
+  return JSON.stringify([m.protocol ?? null, m.external_port ?? null, m.external_port_end ?? null, m.internal_client ?? null, m.internal_port ?? null]);
+}
+
+function pfLabel(m: PfMapping) {
+  const ext = m.external_port == null ? "external port not read yet" : String(m.external_port);
+  const client = m.internal_client == null ? "internal client not read yet" : String(m.internal_client);
+  const intPort = m.internal_port == null ? "internal port not read yet" : String(m.internal_port);
+  return `${m.protocol ?? "protocol not read yet"} ${ext} to ${client}:${intPort} on ${m.wan}`;
+}
+
+function PortForwardCard({ dev, managed, busy, jobId, lastJob, refreshBusy, refreshDisabled, refreshDisabledReason, refreshOnExpand, sectionRead, onRefresh, onApply, onDeleteMapping }: {
   dev: DevSummary; managed: boolean; busy: boolean;
+  jobId: number | null;
+  lastJob: { id: number; status: string; jobType: string; own: boolean } | null;
   onRefresh: () => void; onApply: ApplyFn;
-  refreshBusy: boolean; refreshDisabled: boolean; refreshDisabledReason?: string; refreshOnExpand?: boolean; onDeleteMapping: (path: string) => void;
+  /* Subtree WANConnectionDevice sudah dibaca ACS: daftar
+     kosong berarti memang belum ada rule (putaran 315). */
+  sectionRead?: boolean;
+  refreshBusy: boolean; refreshDisabled: boolean; refreshDisabledReason?: string; refreshOnExpand?: boolean; onDeleteMapping: (mapping: PfMapping) => void;
 }) {
+  /* Hanya WAN internet terbukti yang bisa menerima port
+     forward; manajemen/unknown ditolak backend worker. */
   const wanBases = [
-    ...(dev.ppp ?? []).map((p) => {
+    ...(dev.ppp ?? []).filter((p) => wanClass(p) === "internet").map((p) => {
       const lbl = wanIndexLabel(p.path, p.index);
       return { path: p.path, label: `PPP${lbl ? ` ${lbl}` : ""} · ${p.name ?? "PPPoE"}` };
     }),
-    ...(dev.ip ?? []).map((p) => {
+    ...(dev.ip ?? []).filter((p) => wanClass(p) === "internet").map((p) => {
       const lbl = wanIndexLabel(p.path, p.index);
       return { path: p.path, label: `IP${lbl ? ` ${lbl}` : ""} · ${p.name ?? "WAN IP"}` };
     }),
   ];
-  const mappings = [
-    ...(dev.ppp ?? []).flatMap((p) => (p.port_mappings ?? []).map((m) => ({ ...m, wan: p.name ?? "PPPoE", wan_path: p.path }))),
-    ...(dev.ip ?? []).flatMap((p) => (p.port_mappings ?? []).map((m) => ({ ...m, wan: p.name ?? "WAN IP", wan_path: p.path }))),
-  ];
-  const [form, setForm] = useState({
+  const mappings = pfMappingsOf(dev);
+  const emptyForm = {
     wan_path: "", description: "", external_port: "", internal_client: "",
     internal_port: "", protocol: "TCP",
-  });
+  };
+  const [form, setForm] = useState(emptyForm);
+  /* Formulir Add bertahan sampai job-nya selesai (pola
+     FhSecurityCard putaran 281): sukses mengosongkannya,
+     gagal mempertahankannya dengan sebabnya. Bentuk lama
+     membiarkan isian terisi sesudah sukses sehingga
+     terbaca seolah penambahan belum terjadi dan klik Add
+     kedua mengantre job duplikat (putaran 283). */
+  const [pendingAdd, setPendingAdd] = useState<null | { jobIdBefore: number | null }>(null);
+  const [addError, setAddError] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pendingAdd || busy) return;
+    if (lastJob && lastJob.id !== pendingAdd.jobIdBefore && lastJob.jobType === "tr069_set_params") {
+      if (jobStatusIs(lastJob.status, "success") && lastJob.own) { setForm(emptyForm); setPendingAdd(null); setAddError(null); return; }
+      if (jobStatusIs(lastJob.status, "success")) {
+        setPendingAdd(null);
+        setAddError("Another TR-069 job was already running, so this rule was not sent. Your values are kept; add again.");
+        return;
+      }
+      setPendingAdd(null);
+      setAddError("The add job did not succeed. Your values are kept; fix them and add again.");
+      return;
+    }
+    setPendingAdd(null);
+    setAddError("The add job could not be created. Your values are kept; add again.");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAdd, busy, lastJob]);
   const dis = !managed || busy;
   const wanPath = form.wan_path || wanBases[0]?.path || "";
+  /* Pilihan WAN implisit (WAN pertama) dibekukan ke form
+     begitu operator mulai mengisi: tanpa itu penyegaran
+     ringkasan bisa mengganti WAN pertama dan Add mengirim
+     rule ke koneksi WAN lain dari yang terlihat saat isian
+     mulai diketik. WAN terpilih yang hilang dari ringkasan
+     menahan Add dengan sebabnya, bukan mengirim path basi
+     ke job (putaran 295). */
+  const formStarted = form.description !== "" || form.external_port !== "" || form.internal_client !== "" || form.internal_port !== "";
+  useEffect(() => {
+    if (form.wan_path === "" && formStarted && wanBases[0]) {
+      setForm((s) => (s.wan_path === "" ? { ...s, wan_path: wanBases[0].path } : s));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [formStarted, wanBases[0]?.path]);
+  const wanGone = form.wan_path !== "" && wanBases.length > 0 && !wanBases.some((w) => w.path === form.wan_path);
   // Port dan Internal IP divalidasi di klien: nilai di luar rentang
   // atau bukan IPv4 disebut di form, bukan gagal sesudah job ACS.
   const portValid = (v: string) => /^\d+$/.test(v.trim()) && Number(v) >= 1 && Number(v) <= 65535;
+  /* Nilai spasi saja adalah isian terisi yang tidak sah,
+     bukan kosong: penjaga trim lama meloloskannya ke Add
+     tanpa galat isian lalu gagal sebagai galat umum
+     backend (putaran 285). Galat dinilai dari nilai mentah
+     non-kosong terhadap bentuk ter-trim-nya. */
   const fieldErrors = {
     description: textFieldError(form.description, "Description"),
-    external_port: form.external_port.trim() !== "" && !portValid(form.external_port)
+    external_port: form.external_port !== "" && !portValid(form.external_port)
       ? "The external port must be a number from 1 to 65535." : undefined,
     /* Backend menilai internal_client dengan _ipv4_field
        (unicast kanonis): ipv4Valid polos meloloskan nol di
        depan dan alamat multicast menjadi galat umum
        (putaran 267). */
-    internal_client: form.internal_client.trim() !== "" && !ipv4HostValid(form.internal_client.trim())
+    internal_client: form.internal_client !== "" && !ipv4HostValid(form.internal_client.trim())
       ? "The internal IP must be a valid unicast IPv4 address." : undefined,
-    internal_port: form.internal_port.trim() !== "" && !portValid(form.internal_port)
+    internal_port: form.internal_port !== "" && !portValid(form.internal_port)
       ? "The internal port must be a number from 1 to 65535." : undefined,
   };
   /* Worker menolak ExternalPort+protokol yang sudah dipakai
@@ -2270,12 +2923,12 @@ function PortForwardCard({ dev, managed, busy, refreshBusy, refreshDisabled, ref
     const end = strictPort(m.external_port_end);
     return end !== null && end !== ext ? `${ext}-${end}` : String(ext);
   };
-  const addReady = !!wanPath && !!form.external_port && !!form.internal_client && !!form.internal_port
+  const addReady = !!wanPath && !wanGone && form.external_port.trim() !== "" && form.internal_client.trim() !== "" && form.internal_port.trim() !== ""
     && !fieldErrors.description && !fieldErrors.external_port && !fieldErrors.internal_client && !fieldErrors.internal_port;
   return (
     <AccordionCard icon={<ShareNetwork size={16} aria-hidden />} title="Port Forwarding"
-      summary={mappings.length === 0 ? "not read yet" : <><span className="font-mono-num">{mappings.length}</span> {pluralUnit("rule", mappings.length)}</>} onRefresh={onRefresh} refreshBusy={refreshBusy} refreshDisabled={refreshDisabled} refreshDisabledReason={refreshDisabledReason} refreshOnExpand={refreshOnExpand}>
-      {mappings.length === 0 && <p className={mutedText}>No port forward rules read from the device yet.</p>}
+      summary={mappings.length === 0 ? (sectionRead ? "No rules yet" : "not read yet") : <><span className="font-mono-num">{mappings.length}</span> {pluralUnit("rule", mappings.length)}</>} onRefresh={onRefresh} refreshBusy={refreshBusy} refreshDisabled={refreshDisabled} refreshDisabledReason={refreshDisabledReason} refreshOnExpand={refreshOnExpand}>
+      {mappings.length === 0 && <p className={mutedText}>{sectionRead ? "No port forward rules on this device yet. Add one below." : "No port forward rules read from the device yet."}</p>}
       {/* Baris bertombol Hapus: celah bungkus gap-y-2 setoken
           baris bungkus bertombol lain, bukan gap-y-1 yang
           menempelkan tombol ke meta saat membungkus
@@ -2291,10 +2944,27 @@ function PortForwardCard({ dev, managed, busy, refreshBusy, refreshDisabled, ref
             ...(m.description ? [<span key="d" className="break-words">{String(m.description)}</span>] : []),
             ...(m.remote_host ? [<span key="r" className="break-words">Remote host <span className="font-mono-num">{String(m.remote_host)}</span></span>] : []),
           ]} />
-          <span className="ml-auto">
+          <span className="ml-auto flex items-center gap-1">
+            {/* Toggle aktif per aturan (item 19 putaran 398):
+                aturan Inactive lama tidak punya jalan
+                mengaktifkan dari web, hanya Delete. Status
+                belum terbaca (enabled null) tidak diberi
+                toggle buta: pill-nya sudah jujur belum
+                terbaca, refresh dulu. Payload mengikuti pola
+                delete (action + path) plus field enabled
+                yang sudah ada di PORT_MAPPING_FIELDS. */}
+            {m.enabled != null && (
+              <Button size="sm" variant="quiet" disabled={dis}
+                      aria-label={`${m.enabled ? "Disable" : "Enable"} port forward ${m.protocol ?? "protocol not read yet"} ${externalPortText(m) ?? "external port not read yet"} to ${m.internal_client ?? "internal client not read yet"}:${m.internal_port ?? "internal port not read yet"}`}
+                      onClick={() => onApply("port_forward", {
+                        fields: { action: "update", path: m.path, enabled: !m.enabled },
+                      })}>
+                {m.enabled ? "Disable" : "Enable"}
+              </Button>
+            )}
             <Button size="sm" variant="dangerQuiet" disabled={dis}
                     aria-label={`Delete port forward ${m.protocol ?? "protocol not read yet"} ${externalPortText(m) ?? "external port not read yet"} to ${m.internal_client ?? "internal client not read yet"}:${m.internal_port ?? "internal port not read yet"}`}
-                    onClick={() => onDeleteMapping(m.path)}>
+                    onClick={() => onDeleteMapping(m)}>
               Delete
             </Button>
           </span>
@@ -2306,15 +2976,16 @@ function PortForwardCard({ dev, managed, busy, refreshBusy, refreshDisabled, ref
             Tambah terhalang oleh sebab itu, bukan oleh isian port:
             sebabnya disebut di baris ini dan di petunjuk tombol
             (putaran 207). */}
-        <ERow label="WAN Connection" hint={wanBases.length === 0 ? "No WAN connections read from the device yet; refresh the TR-069 panel first." : undefined}>
+        <ERow label="WAN Connection" hint={wanBases.length === 0 ? "No WAN connections read from the device yet; refresh the TR-069 panel first." : undefined}
+              error={wanGone ? "The selected WAN connection is no longer read from the device. Choose a WAN connection again." : undefined}>
           <ESelect value={wanPath} disabled={dis || wanBases.length === 0}
                    onChange={(v) => setForm((s) => ({ ...s, wan_path: v }))}
                    options={wanBases.map((w) => ({ value: w.path, label: w.label }))} />
         </ERow>
         <ERow label="Description" error={fieldErrors.description}><EText value={form.description} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, description: v }))} /></ERow>
-        <ERow label="External port" error={fieldErrors.external_port}><EText mono type="number" value={form.external_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, external_port: v }))} /></ERow>
+        <ERow label="External port" error={fieldErrors.external_port}><EText mono type="number" min={1} max={65535} value={form.external_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, external_port: v }))} /></ERow>
         <ERow label="Internal IP" error={fieldErrors.internal_client}><EText mono value={form.internal_client} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, internal_client: v }))} /></ERow>
-        <ERow label="Internal port" error={fieldErrors.internal_port}><EText mono type="number" value={form.internal_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, internal_port: v }))} /></ERow>
+        <ERow label="Internal port" error={fieldErrors.internal_port}><EText mono type="number" min={1} max={65535} value={form.internal_port} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, internal_port: v }))} /></ERow>
         <ERow label="Protocol">
           <ESelect value={form.protocol} disabled={dis} onChange={(v) => setForm((s) => ({ ...s, protocol: v }))}
                    options={["TCP", "UDP", "TCP/UDP"].map((v) => ({ value: v, label: v }))} />
@@ -2326,8 +2997,11 @@ function PortForwardCard({ dev, managed, busy, refreshBusy, refreshDisabled, ref
         {!addReady && !dis && !fieldErrors.description && !fieldErrors.external_port && !fieldErrors.internal_client && !fieldErrors.internal_port && (
           <p id="tr069-pf-hint" className={`mt-1.5 ${mutedTextXs}`}>{wanBases.length === 0
             ? "No WAN connections read from the device yet; refresh the TR-069 panel first."
-            : "Fill in the external port, internal IP, and internal port to add a rule."}</p>
+            : wanGone
+              ? "The selected WAN connection is no longer read from the device. Choose a WAN connection again."
+              : "Fill in the external port, internal IP, and internal port to add a rule."}</p>
         )}
+        {addError && <NoticeBanner tone="down" className="mt-2">{addError}</NoticeBanner>}
         {/* mt-4: total 24px of isian terakhir ke tombol
             (ERow py-2 8px + 16px) setoken baris aksi formulir
             rule ACL di kartu yang sama (pt-4 sesudah ERow):
@@ -2339,18 +3013,26 @@ function PortForwardCard({ dev, managed, busy, refreshBusy, refreshDisabled, ref
               sebabnya masuk nama aksesibel (putaran 209), galatnya
               sendiri tetap menempel ke isian lewat ERow. */}
           <Button id="tr069-pf-add" size="sm" variant="primary" className={btnWide} busy={busy} disabled={dis || !addReady}
-                  aria-label={!dis && (fieldErrors.description || fieldErrors.external_port || fieldErrors.internal_client || fieldErrors.internal_port) ? "Add port forward: fix the fields marked as invalid first" : undefined}
+                  aria-label={!dis && wanGone ? "Add port forward: the selected WAN connection is no longer read from the device, choose a WAN connection again" : !dis && (fieldErrors.description || fieldErrors.external_port || fieldErrors.internal_client || fieldErrors.internal_port) ? "Add port forward: fix the fields marked as invalid first" : undefined}
                   aria-describedby={!addReady && !dis && !fieldErrors.description && !fieldErrors.external_port && !fieldErrors.internal_client && !fieldErrors.internal_port ? "tr069-pf-hint" : undefined}
-                  onClick={() => onApply("port_forward", {
-                    fields: {
-                      action: "add", wan_path: wanPath,
-                      description: form.description,
-                      external_port: Number(form.external_port),
-                      internal_client: form.internal_client,
-                      internal_port: Number(form.internal_port),
-                      protocol: form.protocol,
-                    },
-                  })}>
+                  onClick={() => {
+                    setPendingAdd({ jobIdBefore: jobId });
+                    setAddError(null);
+                    onApply("port_forward", {
+                      fields: {
+                        /* Aturan baru langsung aktif (item 19
+                           putaran 398): tanpa enabled, perangkat
+                           membuat PortMappingEnabled false dan
+                           aturan tampil Inactive. */
+                        action: "add", wan_path: wanPath, enabled: true,
+                        description: form.description,
+                        external_port: Number(form.external_port),
+                        internal_client: form.internal_client.trim(),
+                        internal_port: Number(form.internal_port),
+                        protocol: form.protocol,
+                      },
+                    });
+                  }}>
             Add port forward
           </Button>
         </div>
@@ -2359,8 +3041,16 @@ function PortForwardCard({ dev, managed, busy, refreshBusy, refreshDisabled, ref
   );
 }
 
-function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, onRefresh, onApply, onDeleteMapping }: {
+function Tr069Sections({ dev, managed, busy, blockedReason, jobId, lastJob, refreshingKey, sectionTimestamps, onRefresh, onApply, onDeleteMapping }: {
   dev: DevSummary; managed: boolean; busy: boolean;
+  /** Sebab aksi terhalang keadaan (OLT nonaktif, putaran 282):
+   *  refresh per kartu mati beralasan ini. */
+  blockedReason?: string;
+  /** Job panel yang sedang ditonton dan job terakhir yang
+      selesai: kartu Security FiberHome menahan formulir
+      rule sampai hasil job-nya diketahui (putaran 281). */
+  jobId: number | null;
+  lastJob: { id: number; status: string; jobType: string; own: boolean } | null;
   /** Kunci bagian yang sedang di-refresh; spinner hanya di
       kartu itu, tombol kartu lain mati tanpa spinner. */
   refreshingKey: string | null;
@@ -2369,7 +3059,7 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
   sectionTimestamps?: SectionTimestamps;
   onRefresh: (key: string, paths: string[]) => void;
   onApply: ApplyFn;
-  onDeleteMapping: (path: string) => void;
+  onDeleteMapping: (mapping: PfMapping) => void;
 }) {
   const g: NonNullable<DevSummary["general"]> = dev.general ?? ({} as NonNullable<DevSummary["general"]>);
   const ports = dev.lan_ports ?? [];
@@ -2381,7 +3071,18 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
   const connectedPorts = knownStatusPorts.filter((p) => (p.status as string).trim().toLowerCase() === "up").length;
   const unknownStatusPorts = ports.length - knownStatusPorts.length;
   const hosts = dev.hosts ?? [];
+  const activeHosts = hosts.filter((h) => hostActive(h.active) === true).length;
+  const inactiveHosts = hosts.filter((h) => hostActive(h.active) === false).length;
+  const unknownHosts = hosts.length - activeHosts - inactiveHosts;
   const survey = dev.site_survey ?? [];
+  /* Cap waktu bagian membedakan "subtree sudah dibaca dari
+     ACS dan memang kosong" dari "belum pernah dibaca":
+     daftar kosong lama selalu mengaku "not read yet"
+     selamanya, termasuk Port Forward yang memang kosong di
+     kebanyakan ONU (putaran 315, pola aclNotRead kartu
+     Security FiberHome). Backend lama tanpa cap waktu
+     menjawab belum dibaca, arah gagal yang aman. */
+  const sectionRead = (path: string) => sectionTimestamps?.[path] != null;
   // Per bagian hanya subtree-nya sendiri yang di-refresh
   // (perintah pemilik 2026-12-09): WLAN Counters cukup
   // WLANConfiguration, LAN Devices cukup Hosts, Survey WiFi
@@ -2392,16 +3093,19 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
      ditolak backend 409, jadi tombol dan refresh-saat-buka
      ditahan sejak awal dengan sebab memasang profil TR-069
      (putaran 273), bukan hanya saat job lain berjalan. */
-  const rd = (key: string) => !managed || (busy && refreshingKey !== key);
-  const rr = !managed ? "Install a TR-069 profile from the app first" : undefined;
+  const rd = (key: string) => !!blockedReason || !managed || (busy && refreshingKey !== key);
+  const rr = blockedReason ?? (!managed ? "Install a TR-069 profile from the app first" : undefined);
   // Bagian basi di-refresh saat kartunya dibuka (sekali per
   // pasang kartu), bukan seluruh panel saat panel dibuka.
   const st = (paths: string[]) => anyStale(sectionTimestamps, paths);
-  // Hanya SSID aktif yang tampil sebagai kartu (perintah pemilik
-  // 2026-12-09): Inactive SSIDs bawaan device (fh_ssid2 dan
-  // sejenisnya) memenuhi panel tanpa dipakai. Inactive SSIDs
-  // tetap bisa dibuka lewat baris pengungkap di bawah daftar
-  // supaya operator masih bisa mengaktifkannya of panel.
+  // SSID aktif tampil sebagai kartu (perintah pemilik
+  // 2026-12-09), ditambah WLAN utama indeks 1 dan 5 selalu
+  // tampil walau nonaktif (perintah pemilik 2026-12-14: WLAN
+  // 1 dan 5 ONU 7266 terbaca ACS tetapi tersembunyi di grup
+  // Inactive SSIDs sehingga dianggap tidak terdeteksi).
+  // SSID nonaktif lain tetap di baris pengungkap Inactive
+  // SSIDs supaya panel tidak penuh SSID bawaan tak terpakai.
+  // Indeks 1/5 yang belum terbaca tidak dikarang kartunya.
   const wlanAll = dev.wlan ?? [];
   /* SSID ber-enable belum terbaca (null) bukan SSID
      nonaktif: bentuk lama menghitungnya di "Inactive
@@ -2409,9 +3113,16 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
      mengaku tidak ada SSID aktif (putaran 267). SSID belum
      terbaca tampil sebagai kartu langsung; pengungkap
      Inactive hanya untuk enable === false yang terbukti. */
-  const wlanEnabled = wlanAll.filter((w) => w.enable !== false);
-  const wlanDisabled = wlanAll.filter((w) => w.enable === false);
+  const wlanPrimary = (w: (typeof wlanAll)[number]) =>
+    Number(w.index) === 1 || Number(w.index) === 5;
+  const wlanEnabled = wlanAll.filter(
+    (w) => w.enable !== false || wlanPrimary(w));
+  const wlanDisabled = wlanAll.filter(
+    (w) => w.enable === false && !wlanPrimary(w));
+  const wlanActive = wlanAll.filter((w) => w.enable !== false);
   const [showDisabledSsid, setShowDisabledSsid] = useState(false);
+  const disabledSsidHeadId = useId();
+  const disabledSsidPanelId = useId();
   return (
     /* Jarak antar kartu akordeon gap-4 setoken tumpukan
        kartu mobile TableCard: gap-2.5 lama membuat
@@ -2428,7 +3139,8 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
                  refreshBusy={rb(`ppp:${p.path}`)} refreshDisabledReason={rr} refreshDisabled={rd(`ppp:${p.path}`)} refreshOnExpand={st([PATHS.wan])}
                  onRefresh={() => onRefresh(`ppp:${p.path}`, [p.path])} onApply={onApply} />
       ))}
-      <PortForwardCard dev={dev} managed={managed} busy={busy}
+      <PortForwardCard dev={dev} managed={managed} busy={busy} jobId={jobId} lastJob={lastJob}
+                       sectionRead={sectionRead(PATHS.wanConn)}
                        refreshBusy={rb("portforward")} refreshDisabledReason={rr} refreshDisabled={rd("portforward")} refreshOnExpand={st([PATHS.wanConn])}
                        onRefresh={() => onRefresh("portforward", [PATHS.wanConn])} onApply={onApply}
                        onDeleteMapping={onDeleteMapping} />
@@ -2441,18 +3153,18 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
                    refreshBusy={rb("landhcp")} refreshDisabledReason={rr} refreshDisabled={rd("landhcp")} refreshOnExpand={st([PATHS.lanDhcp])}
                    onRefresh={() => onRefresh("landhcp", [PATHS.lanDhcp])} onApply={onApply} />
       <AccordionCard icon={<PlugsConnected size={16} aria-hidden />} title="LAN Ports"
-        summary={ports.length === 0 ? "not read yet" : unknownStatusPorts > 0
+        summary={ports.length === 0 ? (sectionRead(PATHS.lanPorts) ? "No ports reported" : "not read yet") : unknownStatusPorts > 0
           ? <><span className="font-mono-num">{connectedPorts}</span> connected · <span className="font-mono-num">{unknownStatusPorts}</span> status not read yet</>
           : <><span className="font-mono-num">{connectedPorts}</span> of <span className="font-mono-num">{ports.length}</span> {pluralUnit("port", ports.length)} connected</>}
         onRefresh={() => onRefresh("lanports", [PATHS.lanPorts])} refreshBusy={rb("lanports")} refreshDisabledReason={rr} refreshDisabled={rd("lanports")} refreshOnExpand={st([PATHS.lanPorts])}>
-        {ports.length === 0 && <p className={mutedText}>LAN ports not read from the device yet.</p>}
+        {ports.length === 0 && <p className={mutedText}>{sectionRead(PATHS.lanPorts) ? "No LAN ports were reported at the last read." : "LAN ports not read from the device yet."}</p>}
         {ports.map((p) => (
           <LanPortRow key={String(p.index)} port={p} managed={managed} busy={busy} onApply={onApply} />
         ))}
       </AccordionCard>
       <AccordionCard icon={<ChartLine size={16} aria-hidden />} title="LAN Counters"
         summary="Traffic per LAN port" onRefresh={() => onRefresh("lancounters", [PATHS.lanPorts])} refreshBusy={rb("lancounters")} refreshDisabledReason={rr} refreshDisabled={rd("lancounters")} refreshOnExpand={st([PATHS.lanPorts])}>
-        {ports.length === 0 && <p className={mutedText}>No counters read yet.</p>}
+        {ports.length === 0 && <p className={mutedText}>{sectionRead(PATHS.lanPorts) ? "No LAN ports were reported at the last read, so there are no counters to show." : "No counters read yet."}</p>}
         {ports.map((p) => (
           <Row key={String(p.index)} label={p.name ? String(p.name) : "Port name not read yet"}>
             <MetaSegments segments={[
@@ -2470,22 +3182,32 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
                   onRefresh={() => onRefresh(`wlan:${String(w.index)}`, [PATHS.wlan(Number(w.index))])} onApply={onApply} />
       ))}
       {wlanDisabled.length > 0 && (
-        <button type="button" onClick={() => setShowDisabledSsid(!showDisabledSsid)}
-                aria-expanded={showDisabledSsid}
+        <button type="button" id={disabledSsidHeadId} onClick={() => setShowDisabledSsid(!showDisabledSsid)}
+                aria-expanded={showDisabledSsid} aria-controls={disabledSsidPanelId}
                 className="flex min-h-11 items-center justify-between gap-3 rounded-xl border border-dashed border-line px-4 py-2.5 text-left text-sm text-secondary transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle sm:px-5">
           <span>Inactive SSIDs <span className="font-mono-num">{wlanDisabled.length}</span></span>
           <CaretDown size={16} aria-hidden className={`shrink-0 text-muted transition-transform duration-[var(--motion-entrance)] ease-out motion-reduce:transition-none ${showDisabledSsid ? "rotate-180" : ""}`} />
         </button>
       )}
-      {showDisabledSsid && wlanDisabled.map((w) => (
-        <WlanCard key={String(w.index)} wlan={w} managed={managed} busy={busy}
-                  refreshBusy={rb(`wlan:${String(w.index)}`)} refreshDisabledReason={rr} refreshDisabled={rd(`wlan:${String(w.index)}`)} refreshOnExpand={st([PATHS.wlanAll])}
-                  onRefresh={() => onRefresh(`wlan:${String(w.index)}`, [PATHS.wlan(Number(w.index))])} onApply={onApply} />
-      ))}
+      {/* Region berlabel kepala pengungkapnya seperti panel
+          akordeon kartu ini: toggle ini satu-satunya
+          aria-expanded rute fokus tanpa aria-controls, jadi
+          pembaca layar tidak tahu kartu SSID mana yang baru
+          dibuka tombolnya (putaran 332). Pembungkus flex
+          gap-4 mempertahankan ritme antar kartu induknya. */}
+      {showDisabledSsid && (
+        <div id={disabledSsidPanelId} role="region" aria-labelledby={disabledSsidHeadId} className="flex flex-col gap-4">
+          {wlanDisabled.map((w) => (
+            <WlanCard key={String(w.index)} wlan={w} managed={managed} busy={busy}
+                      refreshBusy={rb(`wlan:${String(w.index)}`)} refreshDisabledReason={rr} refreshDisabled={rd(`wlan:${String(w.index)}`)} refreshOnExpand={st([PATHS.wlanAll])}
+                      onRefresh={() => onRefresh(`wlan:${String(w.index)}`, [PATHS.wlan(Number(w.index))])} onApply={onApply} />
+          ))}
+        </div>
+      )}
       <AccordionCard icon={<ChartLine size={16} aria-hidden />} title="WLAN Counters"
         summary="Traffic per active SSID" onRefresh={() => onRefresh("wlancounters", [PATHS.wlanAll])} refreshBusy={rb("wlancounters")} refreshDisabledReason={rr} refreshDisabled={rd("wlancounters")} refreshOnExpand={st([PATHS.wlanAll])}>
-        {wlanEnabled.length === 0 && <p className={mutedText}>{wlanAll.length === 0 ? "No WLAN counters read from the device yet." : "No active SSIDs. Inactive SSID counters are not shown."}</p>}
-        {wlanEnabled.map((w) => (
+        {wlanActive.length === 0 && <p className={mutedText}>{wlanAll.length === 0 ? (sectionRead(PATHS.wlanAll) ? "No WLAN interfaces were reported at the last read." : "No WLAN counters read from the device yet.") : "No active SSIDs. Inactive SSID counters are not shown."}</p>}
+        {wlanActive.map((w) => (
           <Row key={String(w.index)} label={w.ssid ? `SSID ${String(w.index)} · ${String(w.ssid)}` : `SSID ${String(w.index)} not read yet`}>
             <MetaSegments segments={[
               <span key="rx" className="whitespace-nowrap">Received <BytesText value={w.counters?.bytes_received} /></span>,
@@ -2496,8 +3218,8 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
         ))}
       </AccordionCard>
       <AccordionCard icon={<MagnifyingGlass size={16} aria-hidden />} title="WiFi Survey"
-        summary={survey.length === 0 ? "not read yet" : <><span className="font-mono-num">{survey.length}</span> {pluralUnit("network", survey.length)} visible</>} onRefresh={() => onRefresh("survey", [PATHS.survey])} refreshBusy={rb("survey")} refreshDisabledReason={rr} refreshDisabled={rd("survey")} refreshOnExpand={st([PATHS.survey])}>
-        {survey.length === 0 && <p className={mutedText}>No survey results read from the device yet.</p>}
+        summary={survey.length === 0 ? (sectionRead(PATHS.survey) ? "No results yet" : "not read yet") : <><span className="font-mono-num">{survey.length}</span> {pluralUnit("network", survey.length)} visible</>} onRefresh={() => onRefresh("survey", [PATHS.survey])} refreshBusy={rb("survey")} refreshDisabledReason={rr} refreshDisabled={rd("survey")} refreshOnExpand={st([PATHS.survey])}>
+        {survey.length === 0 && <p className={mutedText}>{sectionRead(PATHS.survey) ? "No neighboring networks were reported at the last read." : "No survey results read from the device yet."}</p>}
         {survey.map((s, i) => (
           <Row key={i} label={dash(s.ssid) === "—" ? "SSID not read yet" : dash(s.ssid)}>
             <Segs parts={[<>channel {s.channel == null ? dashSr("not read yet") : <span className="font-mono-num">{String(s.channel)}</span>}</>, <>signal {s.signal == null ? dashSr("not read yet") : <><span className="font-mono-num">{String(s.signal)}</span> dBm</>}</>, dash(s.security) === "—" ? dashSr("security not read yet") : dash(s.security), dash(s.bssid) === "—" ? dashSr("BSSID not read yet") : <span className="font-mono-num">{dash(s.bssid)}</span>]} />
@@ -2505,24 +3227,25 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
         ))}
       </AccordionCard>
       <AccordionCard icon={<Users size={16} aria-hidden />} title="LAN Devices"
-        summary={hosts.length === 0 ? "not read yet" : <><span className="font-mono-num">{hosts.length}</span> {pluralUnit("device", hosts.length)} on the LAN</>} onRefresh={() => onRefresh("hosts", [PATHS.hosts])} refreshBusy={rb("hosts")} refreshDisabledReason={rr} refreshDisabled={rd("hosts")} refreshOnExpand={st([PATHS.hosts])}>
-        {hosts.length === 0 && <p className={mutedText}>No hosts read from the device yet.</p>}
+        summary={hosts.length === 0 ? (sectionRead(PATHS.hosts) ? "No devices reported" : "not read yet") : inactiveHosts === 0 && unknownHosts === 0 ? <><span className="font-mono-num">{hosts.length}</span> {pluralUnit("device", hosts.length)} on the LAN</> : <><span className="font-mono-num">{activeHosts}</span> active{inactiveHosts > 0 && <> · <span className="font-mono-num">{inactiveHosts}</span> inactive</>}{unknownHosts > 0 && <> · <span className="font-mono-num">{unknownHosts}</span> active status not read yet</>}</>} onRefresh={() => onRefresh("hosts", [PATHS.hosts])} refreshBusy={rb("hosts")} refreshDisabledReason={rr} refreshDisabled={rd("hosts")} refreshOnExpand={st([PATHS.hosts])}>
+        {hosts.length === 0 && <p className={mutedText}>{sectionRead(PATHS.hosts) ? "No devices were reported on the LAN at the last read." : "No hosts read from the device yet."}</p>}
         {hosts.map((h, i) => (
           <Row key={i} label={h.hostname ? String(h.hostname) : h.ip ? String(h.ip) : "Host not read yet"}>
-            <Segs parts={[dash(h.mac) === "—" ? dashSr("MAC not read yet") : <span className="font-mono-num">{dash(h.mac)}</span>, dash(h.ip) === "—" ? dashSr("IP not read yet") : <span className="font-mono-num">{dash(h.ip)}</span>, dash(h.interface_type) === "—" ? dashSr("interface type not read yet") : dash(h.interface_type)]} />
+            <Segs parts={[activeText(hostActive(h.active)), dash(h.mac) === "—" ? dashSr("MAC not read yet") : <span className="font-mono-num">{dash(h.mac)}</span>, dash(h.ip) === "—" ? dashSr("IP not read yet") : <span className="font-mono-num">{dash(h.ip)}</span>, dash(h.interface_type) === "—" ? dashSr("interface type not read yet") : dash(h.interface_type)]} />
           </Row>
         ))}
       </AccordionCard>
       {dev.fh_acl != null ? (
-        <FhSecurityCard dev={dev} managed={managed} busy={busy}
+        <FhSecurityCard dev={dev} managed={managed} busy={busy} jobId={jobId} lastJob={lastJob}
                         refreshBusy={rb("security")} refreshDisabledReason={rr} refreshDisabled={rd("security")} refreshOnExpand={st([PATHS.security, dev.fh_acl != null ? `${IGD}.X_FH_ACL` : `${IGD}.X_HW_Security`])}
                         onRefresh={() => onRefresh("security", [`${IGD}.X_FH_ACL`, PATHS.security])} onApply={onApply} />
       ) : (
-        <SecurityCard dev={dev} managed={managed} busy={busy}
+        <SecurityCard dev={dev} managed={managed} busy={busy} jobId={jobId} lastJob={lastJob}
                       refreshBusy={rb("security")} refreshDisabledReason={rr} refreshDisabled={rd("security")} refreshOnExpand={st([PATHS.security, dev.fh_acl != null ? `${IGD}.X_FH_ACL` : `${IGD}.X_HW_Security`])}
                       onRefresh={() => onRefresh("security", [PATHS.security, `${IGD}.X_HW_Security`])} onApply={onApply} />
       )}
-      <VoiceCard dev={dev} managed={managed} busy={busy}
+      <VoiceCard dev={dev} managed={managed} busy={busy} jobId={jobId} lastJob={lastJob}
+                 sectionRead={sectionRead(PATHS.voice)}
                  refreshBusy={rb("voice")} refreshDisabledReason={rr} refreshDisabled={rd("voice")} refreshOnExpand={st([PATHS.voice])}
                  onRefresh={() => onRefresh("voice", [PATHS.voice])} onApply={onApply} />
       <AccordionCard icon={<Info size={16} aria-hidden />} title="Device Log"
@@ -2537,11 +3260,11 @@ function Tr069Sections({ dev, managed, busy, refreshingKey, sectionTimestamps, o
              merambat, gulir tegak mentok merambat alami ke
              halaman (contain penuh menahannya, keluhan pemilik
              2026-12-09). */
-          <pre tabIndex={0} aria-label="Device log" className="max-h-64 overflow-auto overscroll-x-contain whitespace-pre-wrap rounded-md bg-sunken p-3.5 font-mono-num text-xs text-ink [overflow-wrap:anywhere]">
+          <pre tabIndex={0} role="region" aria-label="Device log" className="max-h-64 overflow-auto overscroll-x-contain whitespace-pre-wrap rounded-md bg-sunken p-3.5 font-mono-num text-xs text-ink [overflow-wrap:anywhere]">
             {String(g.device_log)}
           </pre>
         ) : (
-          <p className={mutedText}>The device log is empty or not read yet.</p>
+          <p className={mutedText}>{sectionRead(PATHS.log) ? "The device log is empty." : "The device log has not been read yet."}</p>
         )}
       </AccordionCard>
     </div>
@@ -2552,15 +3275,28 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
   d: OnuDetail; onClose: () => void; onDone: (jobId: number) => void;
 }) {
   const toast = useToast();
+  /* Callback mutasi tidak memasang job ke konteks ONU lain
+     sesudah modal dilepas (putaran 287): toast tetap
+     menyebut serial pemilik job, onDone/onClose hanya
+     untuk instance yang masih terpasang. */
+  const mountedRef = useRef(true);
+  useEffect(() => { mountedRef.current = true; return () => { mountedRef.current = false; }; }, []);
   const [selected, setSelected] = useState<string | null>(null);
   const [vlanMode, setVlanMode] = useState<"management" | "internet" | null>(null);
+  /* Query modal menyegar 15 detik selagi modal terbuka:
+     banner konflik dan alreadyApplied menilai nilai hidup,
+     tetapi tanpa penyegaran nilai itu membeku dan pemasangan
+     operator lain tertimpa diam-diam (putaran 295, pola
+     modal Detail ONU putaran 291). */
   const tr069 = useQuery({
     queryKey: ["onu-tr069", d.id],
     queryFn: () => api<OnuTr069>(`/api/onus/${d.id}/tr069`),
+    refetchInterval: 15_000,
   });
   const profiles = useQuery({
     queryKey: ["tr069-profiles"],
-    queryFn: () => api<Tr069Profile[]>("/api/settings/tr069/profiles"),
+    queryFn: () => apiList<Tr069Profile>("/api/settings/tr069/profiles"),
+    refetchInterval: 15_000,
   });
   const act = useMutation({
     mutationFn: (body: { profile_id: number | null; vlan_mode?: string }) =>
@@ -2571,6 +3307,10 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
     // popup langsung tertutup sesudah job dibuat, panel TR-069
     // menonton hasilnya, dan toast memberi tahu bila pengguna pergi.
     onSuccess: (r) => {
+      if (!mountedRef.current) {
+        toast.info(`TR-069 profile job #${r.job_id} for ${d.serial_number} is running in the background`);
+        return;
+      }
       toast.info(`TR-069 profile job #${r.job_id} is running in the background`);
       onDone(r.job_id);
       onClose();
@@ -2580,6 +3320,10 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
     // tampilkan galat mentah "masih pending/running" ke pengguna.
     onError: (e) => {
       if (e instanceof ApiError && e.status === 409 && e.activeJobId) {
+        if (!mountedRef.current) {
+          toast.info(`TR-069 profile installation for ${d.serial_number} is already in progress.`);
+          return;
+        }
         toast.info("TR-069 profile installation is in progress. The result will be reported here; check the profile selection again when it finishes.");
         onDone(e.activeJobId);
         onClose();
@@ -2588,10 +3332,22 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
   });
 
   const t = tr069.data;
-  const managed = t?.config_method === "tr069";
-  const activeProfiles = (profiles.data ?? []).filter((p) => p.is_active);
+  const managed = kindIs(t?.config_method, "tr069");
+  const activeProfiles = (profiles.data?.items ?? []).filter((p) => p.is_active);
   const currentValue = managed && t?.profile ? String(t.profile.id) : "disable";
-  const value = selected ?? currentValue;
+  /* Baseline dibekukan saat data pertama tiba (putaran 289):
+     dirty lama menilai nilai hidup, jadi pemasangan operator
+     lain bisa mematikan Save tanpa sebab atau tertimpa
+     diam-diam. */
+  const [baseline, setBaseline] = useState<{ value: string; mode: "management" | "internet" } | null>(null);
+  useEffect(() => {
+    if (baseline === null && t) {
+      setBaseline({ value: currentValue, mode: kindIs(t.profile?.vlan_mode, "internet") ? "internet" : "management" });
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [t, baseline]);
+  const baseValue = baseline?.value ?? currentValue;
+  const value = selected ?? baseValue;
   /* Galat kirim lama tidak menetap selagi pilihan dikoreksi:
      galat di kaki modal terbaca sebagai penilaian atas pilihan
      yang baru diubah (pola drawer profil Settings putaran 125). */
@@ -2621,7 +3377,18 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
     ? "inactive"
     : (!!p.username) !== p.has_password ? "credentials incomplete" : null;
   const chosenBlock = chosen ? profileBlock(chosen) : null;
-  const mode = vlanMode ?? (chosen?.vlan_mode === "internet" ? "internet" : "management");
+  /* Profil terpilih (bukan profil terpasang) yang dihapus
+     atau dinonaktifkan operator lain selagi modal terbuka
+     hilang dari opsi: select kehilangan nilainya dan Simpan
+     lama mengirim id mati menjadi galat umum (putaran 299,
+     pola VLAN primer putaran 269). Daftar terpotong tidak
+     memvonis profil hilang: ia menyatakan daftar belum
+     lengkap dan menahan dengan sebab itu. */
+  const chosenGone = value !== "disable" && chosen === null
+    && !profiles.isPending && !profiles.isError && !profiles.data?.truncated;
+  const chosenUnverified = value !== "disable" && chosen === null
+    && !profiles.isPending && !profiles.isError && !!profiles.data?.truncated;
+  const mode = vlanMode ?? (kindIs(chosen?.vlan_mode, "internet") ? "internet" : "management");
   /* Gerbang jalur inform backend (_validate_tr069_push_path)
      dicerminkan persis: VLAN manajemen terpasang dipilih
      _pick_installed_mgmt_vlan dari nomor service_vlans yang
@@ -2634,25 +3401,38 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
      (putaran 273). */
   const vlansQ = useQuery({
     queryKey: ["vlans", d.olt_id],
-    queryFn: () => api<Vlan[]>(`/api/vlans?olt_id=${d.olt_id}`),
+    queryFn: () => apiList<Vlan>(`/api/vlans?olt_id=${d.olt_id}`),
+    refetchInterval: 15_000,
   });
+  /* Daftar VLAN gagal dimuat tidak boleh jatuh ke proksi
+     d.mgmt_vlan: gerbang jalur lalu menilai kandidat
+     pertama, bukan pilihan _pick_installed_mgmt_vlan
+     backend. Galatnya menahan Save beralasan seperti galat
+     profiles/tr069; proksi hanya selama daftar masih
+     dimuat (putaran 281). */
   const installedMgmt = (() => {
     if (!vlansQ.data) return d.mgmt_vlan ?? null;
     const eff = new Map<number, Vlan>();
-    for (const v of vlansQ.data) {
+    for (const v of vlansQ.data.items) {
       if (v.olt_id !== d.olt_id && v.olt_id != null) continue;
       const cur = eff.get(v.vlan_id);
       if (!cur || (v.olt_id !== null && cur.olt_id == null)) eff.set(v.vlan_id, v);
     }
     const serviceVlans = (d as { service_vlans?: { vlan_id: number }[] | null }).service_vlans ?? [];
     const candidates = serviceVlans.map((r) => r.vlan_id)
-      .filter((n) => eff.get(n)?.type === "management");
+      .filter((n) => kindIs(eff.get(n)?.type, "management"));
     if (candidates.length === 0) return null;
     return candidates.find((n) => eff.get(n)?.olt_id != null) ?? candidates[0];
   })();
+  /* Daftar VLAN terpotong plafon master (putaran 286):
+     kandidat management di luar baris termuat tidak terlihat,
+     jadi gerbang jalur belum terverifikasi, bukan vonis ONU
+     tidak punya Management IP. */
   const pathBlock = value === "disable" || !chosen ? null
-    : mode === "management"
-      ? chosen.mgmt_vlan != null && installedMgmt !== chosen.mgmt_vlan
+    : mode === "management" && vlansQ.data?.truncated
+      ? `The VLAN list is incomplete (first ${nf.format(vlansQ.data.items.length)} of ${nf.format(vlansQ.data.total ?? 0)} loaded), so the management path could not be verified yet.`
+      : mode === "management"
+        ? chosen.mgmt_vlan != null && installedMgmt !== chosen.mgmt_vlan
         ? `This profile specifies management VLAN ${chosen.mgmt_vlan}, but this ONU does not have a Management IP installed on that VLAN. Install a Management IP on VLAN ${chosen.mgmt_vlan} first, clear mgmt_vlan in the profile, or choose Follow Internet (PPPoE).`
         : installedMgmt == null
           ? "Management mode requires a Management IP installed on this ONU. Install a Management IP first or choose Follow Internet (PPPoE)."
@@ -2660,8 +3440,19 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
       : !d.vlan_id
         ? "Follow Internet (PPPoE) requires a primary VLAN on this ONU. Set the ONU VLAN first or choose Management."
         : null;
-  const dirty = value !== currentValue
-    || (value !== "disable" && mode !== (t?.profile?.vlan_mode === "internet" ? "internet" : "management"));
+  const liveMode = kindIs(t?.profile?.vlan_mode, "internet") ? "internet" : "management";
+  const baseMode = baseline?.mode ?? liveMode;
+  /* Pilihan operator sudah terpasang oleh perubahan lain:
+     Save tidak lagi berarti apa-apa dan dinyatakan, bukan
+     mati diam-diam (putaran 289). */
+  const alreadyApplied = baseline !== null && value === currentValue && mode === liveMode
+    && (value !== baseValue || mode !== baseMode);
+  const conflict = baseline !== null && !alreadyApplied
+    && (currentValue !== baseValue || liveMode !== baseMode)
+    && (value !== currentValue || mode !== liveMode)
+    && (value !== baseValue || mode !== baseMode);
+  const dirty = !alreadyApplied && (value !== baseValue
+    || (value !== "disable" && mode !== baseMode));
 
   return (
     <ModalShell
@@ -2670,17 +3461,35 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
       busy={act.isPending}
       error={act.error && !(act.error instanceof ApiError && act.error.status === 409 && act.error.activeJobId) ? act.error.message : null}
       dirty={dirty}
-      disabled={!dirty || profiles.isPending || tr069.isPending || vlansQ.isPending || profiles.isError || tr069.isError || chosenBlock !== null || pathBlock !== null}
-      disabledReason={profiles.isPending || tr069.isPending || vlansQ.isPending ? "Loading TR-069 profile options…"
-        : profiles.isError || tr069.isError ? "Failed to load TR-069 profile options."
-        : chosenBlock === "inactive" ? "The installed profile is inactive and cannot be pushed. Choose an active profile or Inactive."
-        : chosenBlock === "credentials incomplete" ? "This profile has an incomplete ACS username/password pair and cannot be pushed. Fix it in TR-069 settings first."
-        : pathBlock ?? undefined}
-      onSubmit={() => act.mutate(value === "disable"
+      disabled={d.olt_is_active === false || !dirty || profiles.isPending || tr069.isPending || vlansQ.isPending || profiles.isError || tr069.isError || vlansQ.isError || chosenBlock !== null || chosenGone || chosenUnverified || pathBlock !== null}
+      /* Sebab kaki hanya penahan yang belum tampil di mana
+         pun (putaran 593, pola modal ONU putaran 591):
+         memuat dan gagal profil tampil sebagai nota isian,
+         profil nonaktif, kredensial pincang, hilang, dan
+         belum terverifikasi sebagai galat isian Profile,
+         jalur VLAN sebagai galat isian VLAN, dan sudah
+         terpasang sebagai bannernya. Yang tinggal di kaki
+         OLT nonaktif dan daftar VLAN yang masih dimuat
+         sendirian, yang notanya memang tidak tampil.
+         Penahan Save tetap rantai penuh. */
+      disabledReason={d.olt_is_active === false ? `OLT ${oltDisplayName(d.olt_name, d.olt_host)} is inactive. Enable the OLT before running device actions.`
+        : vlansQ.isPending && !profiles.isPending && !tr069.isPending ? "Loading the VLAN list needed to verify the management path…"
+        : undefined}
+      onSubmit={() => { if (chosenGone || chosenUnverified) return; act.mutate(value === "disable"
         ? { profile_id: null }
-        : { profile_id: Number(value), vlan_mode: mode })}
+        : { profile_id: Number(value), vlan_mode: mode }); }}
     >
-      <ModalRow label="Profile" error={chosenBlock === "inactive" ? "The installed profile is inactive. Choose an active profile or Inactive." : chosenBlock === "credentials incomplete" ? "This profile has an incomplete ACS username/password pair. Fix it in TR-069 settings first." : undefined}>
+      {conflict && (
+        <NoticeBanner tone="warn" role="status" className="mb-4">
+          The installed TR-069 profile changed on the server while you were editing. Saving will overwrite that change with the selection below.
+        </NoticeBanner>
+      )}
+      {alreadyApplied && (
+        <NoticeBanner tone="warn" role="status" className="mb-4">
+          This profile was already installed by another change, so there is nothing left to save.
+        </NoticeBanner>
+      )}
+      <ModalRow label="Profile" error={chosenBlock === "inactive" ? "The installed profile is inactive. Choose an active profile or Inactive." : chosenBlock === "credentials incomplete" ? "This profile has an incomplete ACS username/password pair. Fix it in TR-069 settings first." : chosenGone ? "The selected profile is no longer available. Choose another profile or Inactive." : chosenUnverified ? "The profile list is incomplete, so the selected profile could not be verified yet." : undefined}>
         {/* Select tetap setinggi field selama pilihan dimuat atau
             gagal: cabang galat lama mengganti select dengan teks
             pendek sehingga modal menyusut lalu melompat saat
@@ -2689,8 +3498,11 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
             select async modal ONU putaran 125). */}
         <Select value={value} onChange={pickProfile} label="Profile" autoFocus
                 disabled={profiles.isPending || tr069.isPending || profiles.isError || tr069.isError}
-                ariaDescribedBy={profiles.isPending || tr069.isPending || profiles.isError || tr069.isError ? "onu-tr069-profile-note" : undefined}>
+                ariaDescribedBy={profiles.isPending || tr069.isPending || profiles.isError || tr069.isError || profiles.data?.truncated ? "onu-tr069-profile-note" : undefined}>
           <option value="disable">Inactive</option>
+          {(chosenGone || chosenUnverified) && (
+            <option value={value} disabled>Selected profile (id {value}) ({chosenGone ? "no longer available" : "not verified yet"})</option>
+          )}
           {profileOptions.map((p) => {
             const block = profileBlock(p);
             return (
@@ -2701,11 +3513,16 @@ export function Tr069ProfileModal({ d, onClose, onDone }: {
           })}
         </Select>
         <FilterStateNote id="onu-tr069-profile-note" loading={profiles.isPending || tr069.isPending}
-                         error={profiles.isError || tr069.isError ? "Failed to load TR-069 profile options." : null}
-                         onRetry={() => { profiles.refetch(); tr069.refetch(); }}
-                         retryBusy={profiles.isFetching || tr069.isFetching} label="TR-069 profile" />
+                         error={profiles.isError || tr069.isError ? "Failed to load TR-069 profile options." : vlansQ.isError ? "Failed to load the VLAN list needed to verify the management path." : null}
+                         onRetry={() => Promise.all([profiles.refetch(), tr069.refetch(), vlansQ.refetch()])}
+                         retryBusy={profiles.isFetching || tr069.isFetching || vlansQ.isFetching} label="TR-069 profile" truncated={listTruncation(profiles.data)} />
       </ModalRow>
-      <ModalRow label="VLAN" error={pathBlock ?? undefined}>
+      {/* Radio mati selagi profil Inactive terpilih menyebut
+          sebabnya di petunjuk barisnya: tanpa itu dua radio
+          abu-abu tidak menjelaskan mengapa mode VLAN tidak
+          bisa dipilih (putaran 311). */}
+      <ModalRow label="VLAN" error={pathBlock ?? undefined}
+                hint={value === "disable" ? "Choose a profile first; the VLAN mode applies only while a profile is installed." : undefined}>
         <Radios name="tr069-vlan" value={mode} onChange={pickMode}
                 options={[
                   { value: "management", label: "Management", disabled: value === "disable" },

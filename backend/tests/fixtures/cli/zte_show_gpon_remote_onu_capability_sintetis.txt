@@ -1,0 +1,6 @@
+show gpon remote-onu capability gpon-onu_1/4/1:11
+Ethernet UNI number  : 4 (10GE:0 GE:4 FE:0)
+POTS UNI number      : 1
+Video UNI number     : 0
+WIFI UNI number      : 4
+OLT#

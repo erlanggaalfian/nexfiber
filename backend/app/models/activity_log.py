@@ -1,7 +1,8 @@
 from datetime import datetime
 
 from sqlalchemy import (
-    BigInteger, Boolean, Computed, DateTime, ForeignKey, Identity, Index, String,
+    BigInteger, Boolean, CheckConstraint, Computed, DateTime, ForeignKey,
+    ForeignKeyConstraint, Identity, Index, String,
 )
 from sqlalchemy.dialects.postgresql import INET, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -20,8 +21,24 @@ from app.core.db import Base
 CATEGORY_CASE_SQL = (
     "CASE "
     "WHEN action = 'onu.authorize' THEN 'authorize' "
-    "WHEN action = 'onu.reboot' THEN 'reboot' "
-    "WHEN action LIKE '%.delete' OR action = 'onu.restore_factory' THEN 'delete' "
+    # Reboot/factory reset TR-069 sekategori dengan jalur CLI/job
+    # (putaran 505, migrasi e2130a000075): kategori menilai
+    # operasinya, bukan transportnya.
+    # Ejaan nama lain operasi yang sama (putaran 535, migrasi
+    # e2130a000077): reboot massal satu PON dan aksi langsung
+    # Detail ONU sekategori reboot/delete, bukan olt/service.
+    "WHEN action IN ('onu.reboot', 'onu.tr069_reboot', "
+    "'olt.pon_reboot_onus', 'onu.action.reboot') THEN 'reboot' "
+    # Akhiran _delete sekategori dengan .delete (putaran 520,
+    # migrasi e2130a000076): vpn.tunnel_delete dan
+    # tr069.profile_delete adalah penghapusan nyata yang
+    # sebelumnya jatuh ke service. Underscore pada pola LIKE
+    # di-escape supaya bukan wildcard satu karakter.
+    "WHEN action LIKE '%.delete' "
+    "OR action LIKE '%\\_delete' ESCAPE '\\' OR action IN "
+    "('onu.restore_factory', 'onu.tr069_factory_reset', "
+    "'onu.tr069_delete_device', 'onu.action.restore-factory') "
+    "THEN 'delete' "
     "WHEN action = 'user.login' THEN 'login' "
     "WHEN action = 'olt' OR action LIKE 'olt.%' THEN 'olt' "
     "WHEN action = 'user' OR action LIKE 'user.%' THEN 'user' "
@@ -90,6 +107,29 @@ class ActivityLog(Base):
         Index("ix_activity_logs_entity_trgm", "entity_id",
               postgresql_using="gin",
               postgresql_ops={"entity_id": "gin_trgm_ops"}),
+        # Putaran 277 (sisa B241): pasangan (onu_id, olt_id)
+        # ditegakkan DB seperti jobs. Log berpasangan lintas
+        # OLT sebelumnya tampil di riwayat OLT yang salah
+        # dan lolos saringan scope lewat olt_id-nya. CHECK
+        # pasangan menutup celah MATCH SIMPLE. Pra-cek
+        # produksi 2026-12-10: pasangan silang 0, onu tanpa
+        # olt 0, yatim 0.
+        ForeignKeyConstraint(
+            ["onu_id", "olt_id"], ["onus.id", "onus.olt_id"],
+            name="fk_activity_logs_onu_olt"),
+        CheckConstraint(
+            "onu_id IS NULL OR olt_id IS NOT NULL",
+            name="ck_activity_logs_onu_olt_pair"),
+        # before/after selalu objek atau SQL NULL (putaran
+        # 277): JSON 'null' warisan (4.841 baris produksi)
+        # di-backfill migrasi 056 dan none_as_null di kolom
+        # menjaga satu representasi kosong.
+        CheckConstraint(
+            "before IS NULL OR jsonb_typeof(before) = 'object'",
+            name="ck_activity_logs_before"),
+        CheckConstraint(
+            "after IS NULL OR jsonb_typeof(after) = 'object'",
+            name="ck_activity_logs_after"),
         {"postgresql_partition_by": "RANGE (created_at)"},
     )
 
@@ -99,7 +139,9 @@ class ActivityLog(Base):
     user_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
     job_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("jobs.id"), nullable=True)
     olt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("olts.id"), nullable=True)
-    onu_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("onus.id"), nullable=True)
+    # FK-nya gabungan (onu_id, olt_id) di __table_args__
+    # (putaran 277), bukan FK satuan ke onus.id.
+    onu_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     action: Mapped[str] = mapped_column(String(100), nullable=False)
     # Kategori filter Logs, dihitung Postgres dari action (generated
     # STORED, migrasi e2130a000016): satu definisi SQL yang tidak bisa
@@ -110,8 +152,10 @@ class ActivityLog(Base):
         String(20), Computed(CATEGORY_CASE_SQL, persisted=True), nullable=False)
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
     entity_id: Mapped[str | None] = mapped_column(String(50), nullable=True)
-    before: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
-    after: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    before: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True)
+    after: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True)
     raw_command: Mapped[str | None] = mapped_column(nullable=True)
     raw_output: Mapped[str | None] = mapped_column(nullable=True)
     success: Mapped[bool] = mapped_column(Boolean, nullable=False)

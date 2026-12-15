@@ -16,12 +16,12 @@
  *  tersedia lewat atribut `title`.
  */
 import { useEffect, useState } from "react";
-import { useOltSync, useSyncAll, isSyncActive, syncSummary } from "../lib/oltSync";
+import { useOltSync, useSyncAll, isSyncActive, syncStateIs, syncSummary } from "../lib/oltSync";
 import { syncElapsedMs, syncFinishedAt } from "../lib/oltSyncStages";
 import { formatJobError } from "../lib/jobError";
 import { useAuth } from "../lib/auth";
 import { Button } from "./ui/button";
-import { monoNowrap, mutedTextXs } from "./crud";
+import { monoNowrap, mutedTextXs, retryRestoringFocus } from "./crud";
 import { Bar, PctValue, fmtAgo, fmtDateTime, nf } from "./data";
 
 /** "mm:ss" (di bawah satu jam) atau "h:mm:ss". */
@@ -61,7 +61,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
     return (
       <p className="flex flex-wrap items-center gap-x-3 gap-y-2 text-xs text-down" role="alert">
         Failed to read sync progress.
-        <Button size="sm" variant="secondary" aria-label="Try again loading sync progress" onClick={() => q.refetch()} busy={q.isFetching}>Try Again</Button>
+        <Button size="sm" variant="secondary" aria-label="Try Again loading sync progress" onClick={(e) => void retryRestoringFocus(() => q.refetch(), e.currentTarget.closest("section, td, main"))} busy={q.isFetching}>Try Again</Button>
       </p>
     );
   }
@@ -70,7 +70,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
   const s = q.data;
   const { done, total, pct, running, failed, onu, started } = syncSummary(s);
   const active = isSyncActive(s);
-  if (!active && s.state === "success" && !showIdle) return null;
+  if (!active && syncStateIs(s.state, "success") && !showIdle) return null;
 
   // Rantai aktif tanpa satu pun tahap yang mulai masih menunggu queue:
   // "Sinkron 0/6, 0%, 00:00" terbaca seperti sinkron berjalan yang macet
@@ -82,7 +82,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
    * bukan progres: bar, persen, dan durasinya disembunyikan supaya kepala
    * Detail OLT tidak menampilkan bar 100% onboarding berminggu-minggu,
    * yang bertabrakan dengan "sinkron metrik" berkala di kartu lain. */
-  const staleSuccess = !active && s.state === "success" && finishedAt !== null
+  const staleSuccess = !active && syncStateIs(s.state, "success") && finishedAt !== null
     && now - Date.parse(finishedAt) > 3600_000;
   /* Kepala pita sebagai node: angka tahap mono, kata sans
      (putaran 163); salinan string untuk title dibuang bersama
@@ -91,12 +91,12 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
     ? "Sync waiting in queue"
     : active
       ? <>Sync <span className="font-mono-num">{done}/{total}</span>{running ? `: ${running.label}` : ""}</>
-      : s.state === "failed"
+      : syncStateIs(s.state, "failed")
         ? <>Sync failed <span className="font-mono-num">{done}/{total}</span></>
         : staleSuccess
           ? "Last full sync (onboarding)"
           : <>Last full sync completed <span className="font-mono-num">{total}/{total}</span></>;
-  const tone = s.state === "failed" ? "bg-down" : "bg-brand";
+  const tone = syncStateIs(s.state, "failed") ? "bg-down" : "bg-brand";
   const elapsed = formatElapsed(elapsedMs);
   const elapsedTitle = active ? "Elapsed time since the sync started" : "Duration of the last sync";
 
@@ -117,7 +117,7 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
             sm:truncate lama memotong ekor status sinkron di desktop
             tablet tanpa hover yang terjangkau keyboard. */}
         <span className="min-w-0 flex-1 break-words max-sm:basis-full">
-          <span className={s.state === "failed" ? "text-down" : ""}>
+          <span className={syncStateIs(s.state, "failed") ? "text-down" : ""}>
             {headNode}
             {/* Jumlah ONU hanya selama run aktif: sesudah selesai angka itu
                 milik run lama dan menyesatkan di samping status kini. */}
@@ -143,12 +143,16 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
                 tetap min-w-[4ch] menjaga bar dan waktu tidak
                 bergeser saat angka berubah. */}
             <span className="min-w-[4ch] shrink-0 text-right tabular-nums"><PctValue value={pct} /></span>
+            {/* aria-label pada span generik tidak terekspos ke
+                pembaca layar (kelas putaran 331): keterangan
+                waktu berjalan aktif dinyatakan teks sr-only,
+                cabang selesai sudah berlabel terlihat
+                "duration" (putaran 334). */}
             <span
               className="min-w-[5ch] shrink-0 text-right tabular-nums text-muted"
               title={elapsedTitle}
-              aria-label={`${elapsedTitle} ${elapsed}`}
             >
-              {active ? <span className="font-mono-num">{elapsed}</span> : <>duration <span className="font-mono-num">{elapsed}</span></>}
+              {active ? <><span className="sr-only">Elapsed time since the sync started </span><span className="font-mono-num">{elapsed}</span></> : <>duration <span className="font-mono-num">{elapsed}</span></>}
             </span>
           </>
         )}
@@ -161,12 +165,29 @@ export function OltSyncProgress({ oltId, showIdle = false }: { oltId: number; sh
         </span>
       )}
       {/* sync-all butuh admin di backend; peran User hanya melihat progresnya. */}
-      {s.state === "failed" && isManager && (
-        <Button size="sm" onClick={() => retry.mutate()} busy={retry.isPending}>
+      {/* Sibuk terlihat Queued…, jadi nama aksesibelnya diawali
+          Queued… juga dengan aksi asalnya tetap ikut, pola
+          tombol Sync Detail OLT putaran 354 (putaran 367). */}
+      {syncStateIs(s.state, "failed") && isManager && (
+        /* Try Again mutasi yang berhasil mengantrekan sinkron baru
+           melepas keadaan gagal ini dari DOM bersama tombol
+           terfokusnya, jadi fokus jatuh ke body tepat saat pita
+           progres berjalan lagi; helper bersama memulihkannya ke
+           kontrol aktif pertama yang terlihat di section, sel
+           tabel, atau main terdekat (wadah yang sama dengan Try
+           Again baca progres di atas), ditunda satu frame dan
+           hanya bila fokus sungguh di body. mutateAsync yang
+           gagal lagi ditangkap di sini supaya tidak jadi
+           penolakan tak tertangani dan tombolnya tetap tampil
+           untuk dipulihkan Button (putaran 523). */
+        <Button size="sm" aria-label={retry.isPending ? `Queued… (Try Again syncing OLT #${oltId})` : `Try Again syncing OLT #${oltId}`} onClick={(e) => void retryRestoringFocus(() => retry.mutateAsync(oltId).catch(() => undefined), e.currentTarget.closest("section, td, main"))} busy={retry.isPending}>
           {retry.isPending ? "Queued…" : "Try Again"}
         </Button>
       )}
-      {retry.isError && <span className="basis-full text-down">{formatJobError(retry.error.message)}</span>}
+      {/* Galat antre ulang adalah hasil aksi yang baru terjadi:
+          role alert seperti galat coba lagi lain, bukan teks
+          polos yang hanya terbaca bila dijelajahi (334). */}
+      {retry.isError && <span className="basis-full text-down" role="alert">{formatJobError(retry.error.message)}</span>}
     </div>
   );
 }
@@ -179,7 +200,7 @@ export function OltSyncProgressRow({ oltId, colSpan }: { oltId: number; colSpan:
   // Galat baca tetap dirender sebagai baris galat (OltSyncProgress),
   // bukan baris yang hilang diam-diam.
   if (!q.data && !q.isError) return null;
-  if (q.data?.state === "success") return null;
+  if (syncStateIs(q.data?.state, "success")) return null;
   return (
     <tr>
       <td className="px-3.5 pb-2 align-top" colSpan={colSpan}>

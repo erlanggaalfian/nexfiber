@@ -2,7 +2,11 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+
+from app.core.serial import serial_out
+from app.schemas.master_data import required_text_out
+from app.schemas.user import username_out
 
 LogCategory = Literal["authorize", "reboot", "service", "delete", "olt", "user", "login"]
 
@@ -11,8 +15,22 @@ LogCategory = Literal["authorize", "reboot", "service", "delete", "olt", "user",
 _CATEGORY_BY_ACTION: dict[str, LogCategory] = {
     "onu.authorize": "authorize",
     "onu.reboot": "reboot",
+    # Kategori tidak bergantung transport (putaran 505): reboot dan
+    # factory reset lewat ACS TR-069 adalah operasi yang sama dengan
+    # jalur CLI/job, jadi masuk Reboot/Delete yang sama, bukan
+    # Service. Penghapusan record ACS juga penghapusan.
+    "onu.tr069_reboot": "reboot",
+    # Ejaan nama lain operasi yang sama (putaran 535): reboot
+    # massal satu PON dan aksi langsung Detail ONU adalah reboot/
+    # factory reset yang sama, bukan olt/service. Baris intent
+    # (onu.action.*.intent) bukan operasi dan tetap service.
+    "olt.pon_reboot_onus": "reboot",
+    "onu.action.reboot": "reboot",
+    "onu.action.restore-factory": "delete",
     "onu.delete": "delete",
     "onu.restore_factory": "delete",
+    "onu.tr069_factory_reset": "delete",
+    "onu.tr069_delete_device": "delete",
     "onu.apply_speed_profile": "service",
     "onu.set_vlan": "service",
     "onu.set_state": "service",
@@ -28,7 +46,12 @@ def category_of(action: str) -> LogCategory:
     # adalah kategori "delete", dan user.login adalah "login", bukan
     # "user". Sebelumnya keduanya jatuh ke kategori prefix sehingga
     # filter Hapus menyembunyikan sebagian besar penghapusan.
-    if action.endswith(".delete") or action == "onu.restore_factory":
+    # Akhiran _delete adalah penghapusan yang sama (putaran 520):
+    # vpn.tunnel_delete dan tr069.profile_delete sebelumnya jatuh
+    # ke service hanya karena ejaan namanya; delete_reason dan
+    # delete_requested bukan penghapusan dan tidak ikut.
+    if action.endswith((".delete", "_delete")) \
+            or action == "onu.restore_factory":
         return "delete"  # type: ignore[return-value]
     if action == "user.login":
         return "login"  # type: ignore[return-value]
@@ -66,7 +89,12 @@ class LogRow(BaseModel):
     created_at: datetime
     username: str | None
     action: str
-    category: LogCategory
+    # str toleran, bukan Literal (306 B3): nilai datang dari
+    # kolom generated DB; migrasi masa depan yang menambah
+    # kategori lalu rollback kode tidak boleh menjatuhkan
+    # seluruh daftar Logs (dan Dashboard recent_activity)
+    # menjadi 500. LogCategory tetap tipe parameter filter.
+    category: str
     olt_id: int | None
     olt_name: str | None
     onu_id: int | None
@@ -82,6 +110,18 @@ class LogRow(BaseModel):
     raw_output: str | None
     has_raw: bool = False
     raw_truncated: bool = False
+
+    # Identitas hasil join kanonis seperti permukaan entitasnya
+    # (putaran 557): username strip+lowercase (UserOut 551),
+    # nama OLT strip maks 100 (OltOut 541), serial uppercase
+    # tanpa spasi tepi (normalize_serial). Nilai warisan di luar
+    # domain tulis tampil apa adanya, baris log tidak hilang.
+    _v_username_out = field_validator("username", mode="before")(
+        username_out)
+    _v_olt_name_out = field_validator("olt_name", mode="before")(
+        required_text_out(100))
+    _v_onu_serial_out = field_validator("onu_serial", mode="before")(
+        serial_out)
 
 
 class LogPage(BaseModel):

@@ -15,13 +15,10 @@ _REGISTRY: dict[tuple[str, str], type[OltDriver]] = {
     ("zte", "C300"): ZteC300Driver,
 }
 
-# Model ZTE yang didukung keluarga driver ZXA10 GPON. Tiap model
-# punya kelas driver sendiri (turunan ZteGponBaseDriver) supaya
-# divergensi firmware per model punya tempatnya dan model baru
-# cukup menambah kelas turunan + satu baris registry. Perintah CLI
-# dan OID SNMP C300/C320 sama (terverifikasi read-only di OLT SBI
-# C300 dan OLT WNG C320); perbedaan yang sudah diketahui dinyatakan
-# sebagai hook di kelas turunannya.
+# Model ZTE yang didukung. Tiap model punya berkas driver sendiri
+# yang terpisah penuh (perintah pemilik 2026-12-15): zte_c300.py
+# dan zte_c320.py tidak saling mewarisi dan tidak saling mengimpor,
+# jadi perubahan driver satu model tidak memengaruhi model lain.
 ZTE_MODELS = ("C320", "C300")
 
 

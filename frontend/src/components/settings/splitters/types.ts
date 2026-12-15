@@ -4,6 +4,9 @@
 export type TableQuery<T> = {
   isPending: boolean;
   isError: boolean;
+  /* Baris filter sebelumnya selagi filter baru dimuat: footer
+     tab ikut teredup seperti daftar lain (putaran 318). */
+  isPlaceholderData?: boolean;
   error: Error | null;
   data?: T;
   refetch: () => void;
@@ -17,5 +20,8 @@ export type OptionsState = {
   isPending: boolean;
   error: string | null;
   isFetching: boolean;
-  onRetry: () => void;
+  onRetry: () => Promise<unknown> | unknown;
+  /** Pilihan terpotong plafon master backend (putaran 286):
+      array yang diteruskan bukan seluruh pilihan. */
+  truncated?: { shown: number; total: number } | null;
 };

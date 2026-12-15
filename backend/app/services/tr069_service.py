@@ -14,8 +14,9 @@ import math
 import re
 import time
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
@@ -45,17 +46,18 @@ from app.core.payload_int import clean_vlan_numbers as _clean_vlan_numbers
 from app.core.payload_int import job_payload as _job_payload
 from app.core.payload_int import payload_int as _payload_int
 from app.core.payload_int import payload_int_or_default as _payload_int_or_default
-from app.core.pagination import require_limit
+from app.core.pagination import require_limit, require_limit_offset
 from app.core.payload_int import payload_id as _payload_id
 from app.core.payload_int import strict_int as _strict_int
-from app.core.pppoe import validate_pppoe_credentials
+from app.core.pppoe import resolve_pppoe_credentials, validate_pppoe_credentials
 from app.core.rbac import require_manager, require_superadmin, scope_olt_ids
 from app.core.security import decrypt_credential, decrypt_secret, encrypt_secret
+from app.core.serial import ascii_upper
 from app.drivers.base import OltDriver
 from app.drivers.errors import result_error
 from app.models.job import Job
 from app.models.olt import PonPort
-from app.models.onu import Onu
+from app.models.onu import GENIEACS_DEVICE_ID_MAX_LEN, Onu
 from app.models.setting import Setting
 from app.models.tr069 import Tr069Profile
 from app.models.user import User
@@ -69,6 +71,208 @@ from app.services.job_service import enqueue
 SETTING_KEY = "tr069"
 DEFAULTS = {"enabled": True, "nbi_url": acs.DEFAULT_NBI_URL,
             "cwmp_url": acs.DEFAULT_CWMP_URL}
+
+# Penantian task set-params yang hanya terantre di ACS (putaran
+# 387, item 8 antrean test ONU): job menunggu inform + terkurasnya
+# antrean maks 90 detik (pola penantian inform tr069_push), lalu
+# gagal sesaat supaya retry worker memberi jendela inform berkala
+# berikutnya (periodic inform 300 detik) tanpa menggantung job
+# tanpa batas. Percobaan habis = job failed jujur, bukan success
+# untuk perubahan yang belum sampai ke perangkat.
+ACS_QUEUED_WAIT_S = 90.0
+ACS_QUEUED_POLL_S = 5.0
+# Penantian bukti segar WAN tersimpan sesudah push-profile
+# (item 17 antrean test ONU): refresh WANDevice yang hanya
+# terantre menunggu inform bergerak maks 30 detik; sesudah itu
+# bukti pohon basi tidak menahan rantai pemasangan ulang.
+PUSH_WAN_FRESH_WAIT_S = 30.0
+PUSH_WAN_FRESH_POLL_S = 2.0
+# Penantian inform boot sesudah reboot ACS (item 20 antrean
+# test ONU): job reboot lama selesai begitu perintah terkirim,
+# padahal WAN PPPoE bisa hilang dari perangkat sesudah boot
+# dan tidak ada yang menilai niat WAN tersimpan terhadap pohon
+# ACS segar. Boot terukur kasus 26 sekitar 80 detik sesudah
+# perintah terkirim; task yang hanya terantre menunggu inform
+# berkala berikutnya (300 detik) yang mengeksekusinya lalu boot
+# lagi, jadi batasnya menutup kedua jalur. Job reboot
+# sekali-percobaan (max_attempts=1 dipaksa enqueue), jadi
+# penantian ini satu-satunya jendela pembuktiannya: inform
+# boot tidak terlihat berarti job gagal jujur, bukan retry.
+REBOOT_BOOT_WAIT_S = 420.0
+REBOOT_BOOT_POLL_S = 5.0
+# Inform sesi connection-request yang mengeksekusi reboot
+# bertimestamp awal sesi, dalam hitungan detik dari pengiriman;
+# inform yang jauh sesudah pengiriman selesai hanya bisa
+# inform boot (perangkat mati di antaranya).
+REBOOT_BOOT_MIN_S = 20.0
+# Penantian inform pendaftaran ulang sesudah delete-device
+# (item 21 antrean test ONU): device yang dihapus dari ACS
+# mendaftar ulang pada inform berikutnya (berkala 300 detik;
+# kasus 27 sekitar 3 menit) dengan pohon terpotong, PPP WAN
+# tidak tampil sampai refresh WANDevice manual. Batasnya
+# menutup satu siklus inform berkala plus margin, sama dengan
+# penantian boot reboot item 20.
+DELETE_DEVICE_REREGISTER_WAIT_S = 420.0
+DELETE_DEVICE_REREGISTER_POLL_S = 5.0
+# Penantian instance WAN baru sesudah addObject terantre (item 23
+# antrean test ONU): addObject yang hanya terantre (connection
+# request tidak memicu sesi, inform berkala diam) dulu langsung
+# failed_transient, dan backoff worker 15-60 detik membakar
+# 3 attempts jauh sebelum inform berkala berikutnya (300 detik)
+# mengeksekusi task itu, jadi pembuatan WAN PPP tidak pernah
+# sampai ke pengisian field. Job kini menunggu instance-nya
+# benar-benar muncul di pohon ACS maks satu siklus inform
+# berkala plus margin, pola reboot/delete-device; belum muncul
+# berarti gagal sesaat jujur untuk retry berikutnya.
+WAN_CREATE_WAIT_S = 420.0
+WAN_CREATE_POLL_S = 5.0
+# Task ACS yang mengubah perangkat: antrean terkuras dinilai dari
+# task-task ini saja; refreshObject yang ikut terantre tidak
+# mengubah nilai dan tidak menahan keberhasilan set-params.
+_ACS_WRITE_TASK_NAMES = frozenset({
+    "setParameterValues", "addObject", "deleteObject",
+    "reboot", "factoryReset"})
+
+
+async def _await_acs_queue_drain(client, device_id: str,
+                                 sent_from: datetime,
+                                 sent_until: datetime) -> bool:
+    """True bila ONU inform dan task tulis lama sudah terkuras.
+
+    Bukti terpasang adalah dua-duanya: _lastInform bergerak
+    sesudah pengiriman dimulai DAN tidak ada lagi task tulis
+    bertimestamp sebelum/sama dengan akhir pengiriman di antrean
+    ACS. Antrean kosong tanpa inform bisa berarti task dihapus
+    operator di ACS; inform tanpa antrean terkuras bisa berarti
+    sesi berakhir di tengah (fault session_terminated terbukti
+    live). NBI sesaat tidak terbaca bukan bukti apa pun: penantian
+    lanjut ke poll berikutnya sampai tenggat, lalu False supaya
+    job di-retry worker. Klien tanpa pembaca antrean/inform tidak
+    bisa membuktikan apa pun: False.
+    """
+    pending_tasks = getattr(client, "pending_tasks", None)
+    get_device = getattr(client, "get_device", None)
+    if pending_tasks is None or get_device is None:
+        return False
+    deadline = asyncio.get_running_loop().time() + ACS_QUEUED_WAIT_S
+    while True:
+        try:
+            pending = await pending_tasks(device_id)
+            raw = await get_device(device_id, projection="_lastInform")
+        except acs.AcsError:
+            pending, raw = None, None
+        if pending is not None and isinstance(raw, dict):
+            inform_at = acs.parse_last_inform(raw.get("_lastInform"))
+            drained = not any(
+                task.get("name") in _ACS_WRITE_TASK_NAMES
+                and (acs.parse_last_inform(task.get("timestamp"))
+                     is None
+                     or acs.parse_last_inform(task.get("timestamp"))
+                     <= sent_until)
+                for task in pending)
+            if drained and inform_at is not None \
+                    and inform_at >= sent_from:
+                return True
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            return False
+        await asyncio.sleep(min(ACS_QUEUED_POLL_S, remaining))
+
+
+async def _await_reboot_boot(client, device_id: str,
+                             sent_from: datetime,
+                             sent_until: datetime,
+                             *, queued: bool) -> bool:
+    """True bila inform boot sesudah reboot terbukti terlihat.
+
+    Dua inform dibedakan: inform sesi yang mengeksekusi task
+    reboot (connection-request untuk perintah terkirim, inform
+    berkala berikutnya untuk task terantre) dan inform boot
+    sesudah perangkat menyala lagi. Bukti boot adalah inform
+    yang bergerak melewati inform sesi itu selagi tidak ada
+    lagi task reboot lama di antrean ACS; pada jalur terkirim,
+    inform yang jauh sesudah pengiriman selesai juga bukti
+    boot karena inform sesi bertimestamp awal sesi. Inform
+    sesi saja bukan bukti perangkat sudah menyala lagi, dan
+    pohon ACS saat itu masih pohon pra-reboot. NBI sesaat
+    tidak terbaca bukan bukti apa pun: penantian lanjut ke
+    poll berikutnya sampai tenggat, lalu False. Klien tanpa
+    pembaca antrean/inform tidak bisa membuktikan apa pun:
+    False, pola _await_acs_queue_drain.
+    """
+    pending_tasks = getattr(client, "pending_tasks", None)
+    get_device = getattr(client, "get_device", None)
+    if pending_tasks is None or get_device is None:
+        return False
+    deadline = asyncio.get_running_loop().time() + REBOOT_BOOT_WAIT_S
+    session_inform = None
+    while True:
+        try:
+            pending = await pending_tasks(device_id)
+            raw = await get_device(device_id,
+                                   projection="_lastInform")
+        except acs.AcsError:
+            pending, raw = None, None
+        if pending is not None and isinstance(raw, dict):
+            inform_at = acs.parse_last_inform(raw.get("_lastInform"))
+            reboot_pending = any(
+                task.get("name") == "reboot"
+                and (acs.parse_last_inform(task.get("timestamp"))
+                     is None
+                     or acs.parse_last_inform(task.get("timestamp"))
+                     <= sent_until)
+                for task in pending)
+            if inform_at is not None and not reboot_pending:
+                if session_inform is not None \
+                        and inform_at > session_inform:
+                    return True
+                if not queued and inform_at >= sent_from \
+                        and (inform_at - sent_until).total_seconds() \
+                        > REBOOT_BOOT_MIN_S:
+                    return True
+                if inform_at >= sent_from and session_inform is None:
+                    session_inform = inform_at
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            return False
+        await asyncio.sleep(min(REBOOT_BOOT_POLL_S, remaining))
+
+
+async def _await_device_reregistration(
+        client, device_id: str, deleted_from: datetime) -> bool:
+    """True bila device terdaftar ulang sesudah delete-device.
+
+    Bukti pendaftaran ulang adalah device yang sama muncul lagi
+    di ACS dengan inform sesudah DELETE dimulai: inform itulah
+    yang mendaftarkannya kembali. Device yang belum muncul
+    atau inform-nya masih inform lama bukan bukti, dan pohon
+    pendaftaran ulang itu sendiri terpotong (item 21), jadi
+    pemanggil wajib me-refresh WANDevice sebelum menilai WAN
+    tersimpan. NBI sesaat tidak terbaca bukan bukti apa pun:
+    penantian lanjut ke poll berikutnya sampai tenggat, lalu
+    False. Klien tanpa pembaca device tidak bisa membuktikan
+    apa pun: False, pola _await_reboot_boot.
+    """
+    get_device = getattr(client, "get_device", None)
+    if get_device is None:
+        return False
+    deadline = asyncio.get_running_loop().time() \
+        + DELETE_DEVICE_REREGISTER_WAIT_S
+    while True:
+        try:
+            raw = await get_device(device_id,
+                                   projection="_lastInform")
+        except acs.AcsError:
+            raw = None
+        if isinstance(raw, dict):
+            inform_at = acs.parse_last_inform(raw.get("_lastInform"))
+            if inform_at is not None and inform_at >= deleted_from:
+                return True
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            return False
+        await asyncio.sleep(
+            min(DELETE_DEVICE_REREGISTER_POLL_S, remaining))
 
 
 def _validate_service_url(value: object, label: str, *,
@@ -122,28 +326,17 @@ def _validate_service_url(value: object, label: str, *,
     if port is not None and not (1 <= port <= 65535):
         raise ValidationAppError(
             f"URL {label} is invalid: port out of range")
-    host = parsed.hostname
-    if ":" in host:
-        import ipaddress
+    # Penilaian host satu definisi dengan builder CLI
+    # (core.ipv4.validate_url_host, putaran 372), path-nya juga
+    # (validate_url_path, putaran 656).
+    from app.core.ipv4 import validate_url_host, validate_url_path
 
-        try:
-            addr = ipaddress.ip_address(host)
-        except ValueError:
-            raise ValidationAppError(
-                f"URL {label} is invalid: invalid IPv6 host") from None
-        if addr.is_unspecified or addr.is_multicast or (
-                not allow_loopback
-                and (addr.is_loopback or addr.is_link_local)):
-            raise ValidationAppError(
-                f"URL {label} is invalid: host must be a valid unicast address")
-    else:
-        from app.core.ipv4 import StaticIpv4Error, normalize_host_token
-
-        try:
-            normalize_host_token(host, f"Host URL {label}",
-                                 allow_loopback=allow_loopback)
-        except StaticIpv4Error as exc:
-            raise ValidationAppError(str(exc)) from exc
+    try:
+        validate_url_host(parsed.hostname, label,
+                          allow_loopback=allow_loopback)
+        validate_url_path(parsed.path, label)
+    except StaticIpv4Error as exc:
+        raise ValidationAppError(str(exc)) from exc
 
 
 def _coerce_settings(stored: dict) -> dict:
@@ -174,8 +367,13 @@ def _coerce_settings(stored: dict) -> dict:
 
 
 async def get_settings(db: AsyncSession) -> dict:
-    row = await db.get(Setting, SETTING_KEY)
-    stored = row.value if row is not None and isinstance(row.value, dict) else {}
+    # Hanya kolom value yang dinilai koersi (pola
+    # get_advanced_settings putaran 270): entitas Setting penuh
+    # ikut menarik description/updated_by/cap waktu pada tiap
+    # permintaan TR-069 yang membangun klien ACS (putaran 276 E).
+    value = await db.scalar(
+        select(Setting.value).where(Setting.key == SETTING_KEY))
+    stored = value if isinstance(value, dict) else {}
     return _coerce_settings(stored)
 
 
@@ -233,26 +431,175 @@ async def _client(db: AsyncSession) -> acs.GenieAcsClient:
 
 # ---------------------------------------------------------------- profil
 
+def _description_out(value) -> str | None:
+    """Description tersimpan -> bentuk kanonis jalur tulis profil.
+
+    Domain tulis _apply_profile_body: spasi tepi dibuang, kosong
+    menjadi None, panjang bentuk tersimpan maks 255, kontrol
+    selain newline/tab ditolak. Baris warisan/suntingan manual
+    di luar domain itu menjadi None (putaran 529, pola note
+    putaran 514), bukan tampil apa adanya lalu ditolak 422 saat
+    form menyimpannya kembali. Newline/tab di dalam teks tetap
+    sah, jadi definisi teks opsional master yang menolak semua
+    kontrol tidak dipakai di sini."""
+    if not isinstance(value, str):
+        return None
+    desc = value.strip()
+    if not desc or len(desc) > 255 or any(
+            (ord(c) < 32 and c not in "\n\t") or ord(c) == 127
+            for c in desc):
+        return None
+    return desc
+
+
+def _profile_name_out(value):
+    """Name tersimpan -> strip bila sah (domain tulis maks 100
+    tanpa kontrol); di luar domain tampil apa adanya, teks wajib
+    tidak dikarang (pola required_text_out putaran 541)."""
+    if not isinstance(value, str):
+        return value
+    name = value.strip()
+    if not name or len(name) > 100 or any(
+            ord(c) < 32 or ord(c) == 127 for c in name):
+        return value
+    return name
+
+
+def _acs_username_out(value) -> str | None:
+    """Username ACS tersimpan -> token kanonis jalur tulis
+    (_acs_token maks 100); opsional di luar domain menjadi None,
+    bukan tampil lalu ditolak 422 saat form disimpan kembali."""
+    if not isinstance(value, str):
+        return None
+    username = value.strip()
+    if not username or len(username) > 100 or any(
+            c.isspace() or ord(c) < 32 or ord(c) == 127
+            for c in username) or "?" in username\
+            or '"' in username or ";" in username:
+        return None
+    return username
+
+
+def _acs_url_out(value) -> str:
+    """acs_url tersimpan -> bentuk aman untuk respons profil.
+
+    Jalur tulis menolak kredensial tertanam, query, dan fragment
+    karena URL ini tampil ke manager (daftar profil, detail ONU),
+    tetapi baris warisan/suntingan manual meneruskannya mentah:
+    password tertanam ikut bocor (putaran 544). Nilai tanpa
+    bagian rahasia tampil sesudah strip apa adanya (baris warisan
+    tidak hilang); nilai berbagian rahasia/kontrol/melebihi kolom
+    dibangun ulang dari skema, host, port, dan path yang aman
+    saja, atau kosong bila originnya tidak bisa dinilai."""
+    if not isinstance(value, str):
+        return ""
+    url = value.strip()
+    from urllib.parse import urlsplit, urlunsplit
+
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        return ""
+    rahasia = parsed.username or parsed.password\
+        or parsed.query or parsed.fragment
+    from app.core.ipv4 import validate_url_host, validate_url_path
+
+    try:
+        # Hanya URL http/https berhost yang dinilai path-nya:
+        # nilai warisan bukan URL ("acs.example:7547") tampil apa
+        # adanya seperti sebelumnya, barisnya tidak hilang.
+        if parsed.scheme in ("http", "https") and parsed.hostname:
+            validate_url_path(parsed.path, "ACS")
+        path_sah = True
+    except StaticIpv4Error:
+        # Path bukan URI sah (putaran 656): tampil apa adanya
+        # membuat form yang menyimpannya kembali tertahan 422
+        # validator simpan, jadi path rusak dibuang di bawah
+        # seperti path berkontrol/quote/semicolon.
+        path_sah = False
+    if not rahasia and path_sah and len(url) <= 255 and '"' not in url\
+            and ";" not in url and not any(
+                c.isspace() or ord(c) < 32 or ord(c) == 127
+                for c in url):
+        return url
+    if parsed.scheme not in ("http", "https") or not parsed.hostname:
+        return ""
+
+    try:
+        # Loopback dibiarkan tampil: yang dibuang bagian
+        # rahasianya, bukan penilaian jalur tulisnya.
+        validate_url_host(parsed.hostname, "ACS", allow_loopback=True)
+    except StaticIpv4Error:
+        return ""
+    host = f"[{parsed.hostname}]" if ":" in parsed.hostname\
+        else parsed.hostname
+    netloc = f"{host}:{port}" if port is not None else host
+    path = parsed.path
+    if not path_sah or any(c.isspace() or ord(c) < 32 or ord(c) == 127
+           for c in path) or '"' in path or ";" in path:
+        path = ""
+    out = urlunsplit((parsed.scheme, netloc, path, "", ""))
+    if len(out) > 255:
+        out = urlunsplit((parsed.scheme, netloc, "", "", ""))
+    return out if len(out) <= 255 else ""
+
+
 def _profile_out(p: Tr069Profile) -> dict:
+    # has_password dari bacaan kolom gerbang/detail (putaran
+    # 594) yang hanya menilai keberadaan password_enc di SQL;
+    # entitas penuh jalur daftar/simpan tidak membawa atribut
+    # itu dan dinilai dari nilainya seperti sebelumnya.
+    has_password = getattr(p, "has_password", None)
+    if has_password is None:
+        has_password = p.password_enc is not None
     return {
-        "id": p.id, "name": p.name, "acs_url": p.acs_url,
-        "username": p.username, "has_password": p.password_enc is not None,
+        "id": p.id, "name": _profile_name_out(p.name),
+        "acs_url": _acs_url_out(p.acs_url),
+        "username": _acs_username_out(p.username),
+        "has_password": has_password,
         "periodic_inform_interval": p.periodic_inform_interval,
         "mgmt_vlan": p.mgmt_vlan, "mgmt_priority": p.mgmt_priority,
         "vlan_mode": p.vlan_mode, "is_default": p.is_default,
-        "is_active": p.is_active, "description": p.description,
+        "is_active": p.is_active, "description": _description_out(p.description),
         "created_at": p.created_at, "updated_at": p.updated_at,
     }
 
 
-async def list_profiles(db: AsyncSession, user: User) -> list[dict]:
-    # Gerbang peran service cermin router manager (putaran 160):
-    # daftar profil memuat username ACS tiap profil.
+async def list_profiles_page(db: AsyncSession, user: User, *,
+                             limit=None, offset=0) -> tuple[list[dict], int]:
+    """Halaman daftar profil TR-069 + total (putaran 286):
+    jalur API terplafon MASTER_LIST_MAX tanpa limit,
+    gerbang manager yang sama dengan list_profiles."""
+    from app.core.pagination import master_limit_offset
+
     require_manager(user)
-    rows = (await db.execute(
-        select(Tr069Profile).order_by(
-            Tr069Profile.is_default.desc(), Tr069Profile.name, Tr069Profile.id))).scalars().all()
-    return [_profile_out(p) for p in rows]
+    limit, offset = master_limit_offset(limit, offset)
+    # Halaman + total satu statement CTE (putaran 308 B2, pola
+    # list_jobs_with_total): count terpisah membaca snapshot
+    # lain dari halamannya, jadi profil yang dibuat/dihapus di
+    # antara keduanya membuat X-Total-Count tidak menjumlah
+    # ke baris yang disajikan. Ekor paginasi tetap membawa
+    # total lewat baris berprofil NULL dari LEFT JOIN total.
+    page = (select(Tr069Profile.id)
+            .order_by(Tr069Profile.is_default.desc(),
+                      Tr069Profile.name, Tr069Profile.id)
+            .limit(limit).offset(offset).cte("page"))
+    total_cte = (select(func.count().label("n"))
+                 .select_from(Tr069Profile).cte("total"))
+    stmt = (select(Tr069Profile, total_cte.c.n)
+            .select_from(total_cte)
+            .outerjoin(page, true())
+            .outerjoin(Tr069Profile,
+                       Tr069Profile.id == page.c.id)
+            .order_by(Tr069Profile.is_default.desc(),
+                      Tr069Profile.name, Tr069Profile.id))
+    rows = list(await db.execute(stmt))
+    if not rows:
+        return [], 0
+    total = int(rows[0][1] or 0)
+    return [_profile_out(row[0]) for row in rows
+            if row[0] is not None], total
 
 
 async def _clear_default(db: AsyncSession, keep_id: int | None) -> None:
@@ -265,19 +612,33 @@ async def _clear_default(db: AsyncSession, keep_id: int | None) -> None:
 def _acs_token(value: str, label: str, max_len: int = 255) -> str:
     """Token tunggal perintah tr069-mgmt (cermin _validate_acs_token
     driver): URL/username/password ACS masuk perintah CLI apa adanya,
-    jadi nilai ber-spasi, berkarakter kontrol, atau ber-'?' harus
-    ditolak 422 saat profil disimpan, bukan baru gagal sebagai job
-    push di worker sesudah profil terlanjur tersimpan. Batas panjang
-    per kolom (username String(100), sisanya 255): batas seragam 255
+    jadi nilai ber-spasi, berkarakter kontrol, ber-'?', ber-'"',
+    atau ber-';' harus ditolak 422 saat profil disimpan, bukan
+    baru gagal sebagai job push di worker sesudah profil
+    terlanjur tersimpan (paritas driver putaran 299 D2: builder
+    menolak '"' dan ';', lapisan simpan lama meloloskannya).
+    Batas panjang per kolom (username String(100), sisanya 255): batas seragam 255
     lama meloloskan username 101-255 karakter menjadi DataError
     kolom, bukan 422 berlabel field (putaran 115)."""
     value = value.strip()
+    # Surogat tunggal bukan spasi/kontrol sehingga lolos cek di
+    # bawah, tetapi tidak bisa dikodekan UTF-8: password ACS
+    # meledak UnicodeEncodeError di encrypt_secret dan username
+    # ditolak kolom Postgres, keduanya 500 bukan 422 berlabel
+    # (paritas validator SSID/WPA putaran 288, putaran 613).
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise ValidationAppError(
+            f"{label} is invalid: contains characters that "
+            "cannot be encoded") from None
     if not value or len(value) > max_len or any(
             c.isspace() or ord(c) < 32 or ord(c) == 127
-            for c in value) or "?" in value:
+            for c in value) or "?" in value or '"' in value\
+            or ";" in value:
         raise ValidationAppError(
             f"{label} is invalid: no spaces, control characters, "
-            "or question marks")
+            "question marks, quotes, or semicolons")
     return value
 
 
@@ -650,7 +1011,7 @@ def _ip_serial_map(devices: list[dict]) -> dict[str, str]:
                 host = acs.cr_url_host(url)
                 if host:
                     by_host.setdefault(host, set()).add(
-                        str(serial).upper())
+                        ascii_upper(str(serial)))
                 break
     return {host: next(iter(serials))
             for host, serials in by_host.items() if len(serials) == 1}
@@ -663,15 +1024,42 @@ async def _match_devices(db: AsyncSession, user: User,
     Mengembalikan peta serial-terbaca (huruf besar, termasuk bentuk
     alt) ke ONU. Device ACS yang ONU-nya di luar scope tidak masuk
     peta, jadi pemanggil non-Superadmin tidak pernah melihatnya.
+
+    Ambiguitas dinilai GLOBAL, bukan hanya dalam scope pemanggil
+    (putaran 316): serial yang sama sah terdaftar di OLT dua
+    Admin, dan bentuk lama menyaring kandidat ke scope lebih
+    dulu sehingga penjaga ambigu hanya melihat satu kandidat
+    dan device tenant lain teratribusi ke ONU pemanggil.
+    Atribusi kini binding dulu: device terikat ke ONU aktif X
+    hanya teratribusi ke X (dan hanya tampil bila X dalam
+    scope); device tak terikat hanya teratribusi bila tepat
+    satu ONU aktif di seluruh DB cocok dengan kuncinya.
     """
     scope = scope_olt_ids(user)
+    # Keanggotaan scope pemenang atribusi dinilai kolom boolean
+    # in_scope pada statement kandidat di bawah (putaran 578 E),
+    # bukan materialisasi id scope sebagai statement tersendiri
+    # di depan (putaran 316): subquery scope yang sama persis
+    # dinilai per baris kandidat global, jadi status/daftar/
+    # faults TR-069 ter-scope kehilangan satu round trip dan
+    # daftar tanpa serial tidak membayar statement apa pun.
+    # Peta diisi dari baris kandidat; Superadmin (scope None)
+    # tanpa batas seperti sebelumnya.
+    in_scope_by_id: dict[int, bool] = {}
+
+    def _in_scope(onu: Onu) -> bool:
+        return scope is None or in_scope_by_id.get(onu.id, False)
+
+    # Kunci serial dilipat ASCII saja (putaran 665, pola 654):
+    # str.upper() memetakan ß menjadi SS sehingga device ACS
+    # ber-serial non-ASCII teratribusi ke ONU pelanggan lain.
     serials = {}
     for d in devices:
         # Identitas serial satu definisi dengan device_identity
         # (kedua akar model data), bukan bacaan IGD terpisah di sini.
         _device_id, serial = acs.device_identity(d)
         if serial:
-            serials[str(serial).upper()] = d
+            serials[ascii_upper(str(serial))] = d
     # Cadangan IP manajemen (keputusan 2026-12-05): serial pabrik
     # sebagian ONT tidak berhubungan dengan serial GPON, jadi host
     # ConnectionRequestURL yang persis IP manajemen ONU ikut
@@ -691,22 +1079,36 @@ async def _match_devices(db: AsyncSession, user: User,
                     candidates.add(variant)
         cond = func.upper(Onu.serial_number).in_(candidates)
         if ip_to_serial:
-            # Perbandingan INET langsung atas IP kanonis: cabang
-            # ini bisa dijawab indeks ix_onus_ip_active dan
-            # digabung BitmapOr dengan cabang serial, berbeda
-            # dengan CAST teks lama yang memaksa pemindaian penuh.
-            cond = or_(cond, Onu.ip_address.in_(set(ip_to_serial)))
+            # Host INET atas IP kanonis (putaran 661): kolom
+            # ip_address sah ber-netmask (10.0.0.5/24) dan
+            # kesamaan INET polos menilai netmask juga, jadi
+            # baris pemegang ber-netmask tidak termuat dan
+            # device-nya tak teratribusi atau teratribusi ke
+            # pemegang polos saja. Indeks ekspresi
+            # ix_onus_ip_host_active memberi cabang ini probe
+            # indeks yang sama (BitmapOr cabang serial),
+            # berbeda dengan CAST teks lama yang memaksa
+            # pemindaian penuh.
+            cond = or_(cond, func.host(Onu.ip_address).in_(
+                set(ip_to_serial)))
         # Hanya kolom yang dibaca pencocokan dan daftar device
-        # (id, serial, IP manajemen, nama, metode konfigurasi):
-        # entitas penuh ikut menarik bytes kredensial terenkripsi
-        # dan JSONB tiap ONU cocok pada tiap muat status/daftar/
-        # faults TR-069 (putaran 57).
+        # (id, serial, IP manajemen, nama, metode konfigurasi,
+        # binding device): entitas penuh ikut menarik bytes
+        # kredensial terenkripsi dan JSONB tiap ONU cocok pada
+        # tiap muat status/daftar/faults TR-069 (putaran 57).
+        # Kandidat dibaca GLOBAL tanpa saringan scope (putaran
+        # 316): hitungan ambiguitas dan pemegang binding harus
+        # melihat ONU tenant lain supaya device-nya tidak
+        # teratribusi ke pemanggil; scope hanya menentukan
+        # apakah pemenang atribusi boleh tampil.
         stmt = (select(Onu)
                 .options(load_only(Onu.serial_number, Onu.ip_address,
-                                   Onu.name, Onu.config_method, Onu.olt_id))
+                                   Onu.name, Onu.config_method, Onu.olt_id,
+                                   Onu.genieacs_device_id))
                 .where(Onu.deleted_at.is_(None), cond))
         if scope is not None:
-            stmt = stmt.where(Onu.olt_id.in_(scope))
+            stmt = stmt.add_columns(
+                Onu.olt_id.in_(scope).label("in_scope"))
         # Kunci ambigu (serial sama di dua OLT dalam scope, atau IP
         # manajemen sama dipakai dua ONU) tidak boleh memilih ONU
         # sembarang menurut urutan baris DB: device akan teratribusi
@@ -714,8 +1116,43 @@ async def _match_devices(db: AsyncSession, user: User,
         # kandidat dibuang dari peta (device tampil tak teratribusi,
         # semantik sama dengan resolusi serial batch histori).
         by_key: dict[str, dict[int, Onu]] = {}
-        for onu in (await db.execute(stmt)).scalars().all():
-            key = (onu.serial_number or "").upper()
+        ip_claims: list[tuple[str, Onu]] = []
+        bound_onu_by_device: dict[str, Onu] = {}
+        if scope is None:
+            rows = (await db.execute(stmt)).scalars().all()
+        else:
+            rows = []
+            for onu, in_scope in await db.execute(stmt):
+                in_scope_by_id[onu.id] = bool(in_scope)
+                rows.append(onu)
+        for onu in rows:
+            bound_id = getattr(onu, "genieacs_device_id", None)
+            if bound_id:
+                bound_onu_by_device[str(bound_id)] = onu
+        device_ids_by_key: dict[str, list[str]] = {}
+        for d in devices:
+            dev_id, dev_serial = acs.device_identity(d)
+            if dev_id and dev_serial:
+                device_ids_by_key.setdefault(
+                    ascii_upper(str(dev_serial)), []).append(str(dev_id))
+
+        def _bound_winner(k: str) -> Onu | None:
+            # Device terikat menentukan atribusi kuncinya: pemegang
+            # binding aktif adalah pemiliknya, bukan kandidat
+            # serial mana pun. Pemegang di luar scope berarti
+            # kunci ini tidak teratribusi ke pemanggil sama sekali.
+            for dev_id in device_ids_by_key.get(k, []):
+                holder = bound_onu_by_device.get(dev_id)
+                if holder is not None:
+                    return holder if _in_scope(holder) else None
+            return None
+
+        def _key_has_bound_device(k: str) -> bool:
+            return any(dev_id in bound_onu_by_device
+                       for dev_id in device_ids_by_key.get(k, []))
+
+        for onu in rows:
+            key = ascii_upper(onu.serial_number or "")
             keys = [key] if key in serials else []
             # Pemetaan hasil juga dua arah: ONU berserial hex harus
             # menemukan device ACS berserial HWTC lewat vendor_serial,
@@ -724,15 +1161,104 @@ async def _match_devices(db: AsyncSession, user: User,
             for variant in (acs.alt_serial(key), acs.vendor_serial(key)):
                 if variant and variant in serials:
                     keys.append(variant)
-            onu_ip = acs.canonical_ip(onu.ip_address) or ""
-            if onu_ip and onu_ip in ip_to_serial:
-                keys.append(ip_to_serial[onu_ip])
             for k in keys:
                 by_key.setdefault(k, {})[onu.id] = onu
+            onu_ip = acs.canonical_ip(onu.ip_address) or ""
+            if onu_ip and onu_ip in ip_to_serial:
+                ip_claims.append((ip_to_serial[onu_ip], onu))
+        serial_matched_ids: set[int] = set()
         for k, candidates in by_key.items():
-            if len(candidates) == 1:
-                matched[k] = next(iter(candidates.values()))
+            if _key_has_bound_device(k):
+                winner = _bound_winner(k)
+                if winner is not None:
+                    matched[k] = winner
+                    serial_matched_ids.add(winner.id)
+            elif len(candidates) == 1:
+                only = next(iter(candidates.values()))
+                if _in_scope(only):
+                    matched[k] = only
+                    serial_matched_ids.add(only.id)
+        # Cadangan IP hanya untuk ONU yang tidak punya device
+        # cocok-serial dan hanya ke kunci serial yang tidak
+        # diklaim jalur serial (putaran 291 D4): bentuk lama
+        # menambahkan kunci IP ke ONU yang sama dengan kunci
+        # serialnya, sehingga device tak dikenal yang host IP
+        # manajemennya kebetulan IP ONU ini (lease berpindah)
+        # teratribusi ke ONU ini juga — daftar device/faults
+        # menampilkan CPE pelanggan lain sebagai miliknya dan
+        # scope-nya bocor ke admin ter-scope ONU ini.
+        # Kunci yang diklaim jalur serial dinilai dari potret
+        # sebelum klaim IP masuk: kunci IP yang sama dari dua
+        # ONU harus tetap ambigu dan dibuang di bawah, bukan
+        # dimenangkan klaim IP pertama yang kebetulan masuk.
+        serial_keys = set(by_key)
+        for k, onu in ip_claims:
+            if onu.id in serial_matched_ids or k in serial_keys:
+                continue
+            by_key.setdefault(k, {})[onu.id] = onu
+        for k, candidates in by_key.items():
+            if k in matched:
+                continue
+            if _key_has_bound_device(k):
+                winner = _bound_winner(k)
+                if winner is not None:
+                    matched[k] = winner
+            elif len(candidates) == 1:
+                only = next(iter(candidates.values()))
+                if _in_scope(only):
+                    matched[k] = only
     return matched
+
+
+def _winning_device_ids(devices: list[dict],
+                        matched: dict[str, Onu]) -> set[str]:
+    """Device pemenang per kunci serial teratribusi (putaran 316).
+
+    Satu CPE bisa terdaftar dua kali di ACS (product class
+    berubah sesudah firmware): record basi tidak boleh ikut
+    teratribusi ke ONU yang sama di daftar/faults/status.
+    Pemenang adalah device terikat ONU cocoknya; tanpa binding,
+    aturan _pick_verified_device jalur aksi (rank serial lalu
+    _lastInform terbaru, seri ambigu tanpa pemenang)."""
+    # Kelompok per serial kanonis (putaran 316): record CPE
+    # yang sama bisa melaporkan bentuk hex 48575443xxxx pada
+    # satu record dan HWTCxxxx pada record lain; mengelompokkan
+    # bentuk mentahnya membuat keduanya menang sendiri-sendiri
+    # dan cek binding tidak menolong karena device terikat
+    # berada di kelompok bentuk satunya. vendor_serial
+    # memetakan kedua bentuk ke identitas yang sama, sama
+    # seperti penilaian _match_devices.
+    def _canon(serial: str) -> str:
+        return acs.vendor_serial(serial) or serial
+
+    matched_canon = {_canon(k): onu for k, onu in matched.items()}
+    by_serial: dict[str, list[tuple[str, str, dict]]] = {}
+    for d in devices:
+        device_id, serial_raw = acs.device_identity(d)
+        serial = ascii_upper(str(serial_raw or ""))
+        if serial and device_id:
+            by_serial.setdefault(_canon(serial), []).append(
+                (str(device_id), serial, d))
+    winners: set[str] = set()
+    for canon, group in by_serial.items():
+        onu = matched_canon.get(canon)
+        if onu is None:
+            continue
+        bound = str(getattr(onu, "genieacs_device_id", None) or "")
+        ids = [dev_id for dev_id, _serial, _raw in group]
+        if bound and bound in ids:
+            winners.add(bound)
+            continue
+        if len(group) == 1:
+            winners.add(group[0][0])
+            continue
+        onu_serial = ascii_upper(onu.serial_number or "")
+        picked = acs._pick_verified_device([
+            (0 if serial == onu_serial else 1, dev_id, raw)
+            for dev_id, serial, raw in group])
+        if picked is not None:
+            winners.add(picked[0])
+    return winners
 
 
 async def _scoped_device_ids(db: AsyncSession, user: User,
@@ -743,15 +1269,9 @@ async def _scoped_device_ids(db: AsyncSession, user: User,
     if scope_olt_ids(user) is None:
         return None
     matched = await _match_devices(db, user, devices)
-    ids = set()
-    for d in devices:
-        # Identitas saja (putaran 57): ringkasan penuh per device
-        # membangun semua kartu hanya untuk membaca serial dan id.
-        device_id, serial_raw = acs.device_identity(d)
-        serial = str(serial_raw or "").upper()
-        if serial in matched and device_id:
-            ids.add(str(device_id))
-    return ids
+    # Hanya device pemenang per serial (putaran 316): record
+    # basi berserial sama tidak ikut masuk scope faults/status.
+    return _winning_device_ids(devices, matched)
 
 
 async def status(db: AsyncSession, user: User) -> dict:
@@ -776,10 +1296,17 @@ async def status(db: AsyncSession, user: User) -> dict:
                 devices = [d for d in devices
                            if str(d.get("_id") or "") in allowed]
                 device_count = len(devices)
-            cutoff = datetime.now(UTC) - timedelta(hours=24)
+            # Umur dinilai dua sisi (putaran 481, pola heartbeat
+            # worker putaran 426): cap _lastInform masa depan
+            # (jam ACS melompat, record basi/manual) berumur
+            # negatif dan lolos batas bawah saja selamanya
+            # sampai cap itu lewat, mengklaim device online
+            # dalam 24 jam padahal capnya belum terjadi.
+            now = datetime.now(UTC)
+            cutoff = now - timedelta(hours=24)
             for d in devices:
                 ts = acs.parse_last_inform(d.get("_lastInform"))
-                if ts is not None and ts > cutoff:
+                if ts is not None and cutoff < ts <= now:
                     online_24h += 1
             # Hitungan faults eksak dari himpunan lengkap hasil
             # paginasi klien (putaran 190): plafon 5000 lama
@@ -846,14 +1373,20 @@ async def _device_candidates(db: AsyncSession, user: User) -> list[tuple]:
     # scope-nya (putaran 28): device tenant lain dan device tak
     # dikenal tidak bocor nomor seri dan device id-nya.
     scoped = scope_olt_ids(user) is not None
+    # Record basi berserial sama tidak teratribusi (putaran
+    # 316): hanya device pemenang per serial yang membawa ONU
+    # cocoknya; record lain tampil tanpa atribusi (Superadmin)
+    # atau tersaring keluar (ter-scope).
+    winners = _winning_device_ids(devices, matched)
     candidates = []
     for d in devices:
         # Saring scope dari identitas dulu (putaran 57): ringkasan
         # penuh hanya dibangun untuk device yang benar-benar tampil,
         # bukan untuk device tenant lain yang akan dibuang.
         device_id, serial_raw = acs.device_identity(d)
-        serial = str(serial_raw or "").upper()
-        onu = matched.get(serial)
+        serial = ascii_upper(str(serial_raw or ""))
+        onu = matched.get(serial) if str(device_id or "") in winners\
+            else None
         if scoped and onu is None:
             continue
         candidates.append((d, onu, serial_raw, device_id))
@@ -900,34 +1433,29 @@ async def list_devices_page(db: AsyncSession, user: User,
     membayar ringkasan ribuan device. Kini halaman dipotong dari
     kandidat terurut dan device_list_row hanya berjalan untuk
     baris halaman; total adalah jumlah kandidat ter-scope.
-    limit None = seluruh daftar seperti sebelumnya (A253-4).
+    limit None = seluruh daftar seperti sebelumnya (A253-4),
+    kini terplafon MASTER_LIST_MAX pada jalur API
+    (putaran 286); total tetap jumlah kandidat ter-scope.
     """
-    from app.core.pagination import require_limit, require_offset
+    from app.core.pagination import master_limit_offset
 
-    if limit is not None:
-        limit = require_limit(limit, limit_max=1000)
-    offset = require_offset(offset)
+    limit, offset = master_limit_offset(limit, offset, explicit_max=1000)
     candidates = await _device_candidates(db, user)
-    page = (candidates[offset:] if limit is None
-            else candidates[offset:offset + limit])
+    page = candidates[offset:offset + limit]
     return ([_device_row(d, onu) for d, onu, _s, _i in page],
             len(candidates))
 
 
-async def list_devices(db: AsyncSession, user: User) -> list[dict]:
-    rows, _total = await list_devices_page(db, user)
-    return rows
-
-
-async def list_faults(db: AsyncSession, user: User,
-                      limit: int = 50) -> list[dict]:
+async def list_faults_page(db: AsyncSession, user: User,
+                           limit: int = 50,
+                           offset: int = 0) -> tuple[list[dict], int]:
     # Cermin router GET /api/settings/tr069/faults (limit 1..200)
     # sebelum klien ACS dibuat: limit negatif sebelumnya memotong
     # daftar ter-scope dari ujung yang salah ([: -1] membuang fault
     # terakhir) dan limit 0 menjawab daftar kosong diam-diam,
     # sedangkan jalur Superadmin meneruskannya ke cache faults
     # GenieACS yang memotong dengan cara yang sama.
-    limit = require_limit(limit, limit_max=200)
+    limit, offset = require_limit_offset(limit, offset, limit_max=200)
     # Gerbang peran service cermin router manager (putaran 121).
     require_manager(user)
     client = await _client(db)
@@ -968,29 +1496,48 @@ async def list_faults(db: AsyncSession, user: User,
         key=lambda f: (
             acs.parse_last_inform(f.get("timestamp")) or epoch,
             str(f.get("_id") or "")),
-        reverse=True)[:limit]
+        reverse=True)
+    # Total sebelum pemotongan halaman (putaran 296): bentuk
+    # lama memotong [:limit] tanpa menyampaikan total, jadi
+    # fault lebih tua dari limit tidak terjangkau dan klien
+    # tidak bisa membedakan ACS bersih dari daftar terpotong.
+    total = len(faults)
+    faults = faults[offset:offset + limit]
     # Skalar baris dinilai bentuknya di sini (putaran 154):
     # nilai mentah ACS (code int 9007, timestamp int, retries
     # float/bool) sebelumnya meneruskan ke skema respons dan
     # satu fault rusak menjatuhkan seluruh daftar dengan
     # ValidationError 500, atau bool menyamar retries 1.
     def _text(value):
+        # Batas yang sama dengan _acs_text skema (putaran 277):
+        # float inf/NaN menjadi teks "inf" dan int raksasa
+        # menjadi string tanpa batas adalah nilai karangan,
+        # bukan teks perangkat.
         if isinstance(value, str):
             return value
         if isinstance(value, bool):
             return None
-        if isinstance(value, int | float):
-            return str(value)
+        if isinstance(value, int):
+            return str(value) if abs(value) < 10 ** 18 else None
+        if isinstance(value, float):
+            return str(value) if math.isfinite(value) else None
         return None
 
     def _retries(value):
+        # Batas AcsCounter yang sama dengan penghitung ACS lain
+        # (putaran 277): retries negatif atau di atas 2^53-1
+        # (termasuk float integral 1e300 menjadi int 300 digit)
+        # tidak terbaca, bukan angka mustahil di panel.
         if isinstance(value, bool):
             return None
         if isinstance(value, int):
-            return value
-        if isinstance(value, float) and value.is_integer():
-            return int(value)
-        return None
+            number = value
+        elif isinstance(value, float) and math.isfinite(value) \
+                and value.is_integer():
+            number = int(value)
+        else:
+            return None
+        return number if 0 <= number <= 2 ** 53 - 1 else None
 
     # Pesan dan detail fault adalah teks perangkat: fault
     # setParameterValues 9007 bisa menggemakan nilai yang
@@ -1000,7 +1547,11 @@ async def list_faults(db: AsyncSession, user: User,
     # D4). Redaksi mendahului pemotongan, dan detail diredaksi
     # rekursif supaya struktur nilai parameter tidak lolos
     # lewat objek mentahnya.
-    from app.drivers.errors import redact_secrets
+    from app.drivers.errors import (
+        is_secret_key_name,
+        pair_name_is_secret,
+        redact_secrets,
+    )
 
     def _redacted_detail(value, depth: int = 0):
         if isinstance(value, str):
@@ -1009,10 +1560,33 @@ async def list_faults(db: AsyncSession, user: User,
             # Kunci ikut diredaksi dan dipotong (putaran 265):
             # kunci dict dari pohon rusak bisa membawa teks
             # rahasia atau panjang tanpa batas ke respons.
-            return {redact_secrets(str(k))[:200]:
-                    _redacted_detail(v, depth + 1)
-                    for k, v in list(value.items())[:20]}
+            # Nilai berkunci rahasia disensor sensor nama kunci
+            # terstruktur yang sama dengan payload job
+            # (putaran 287 D2): redaksi teks bebas tidak
+            # mengenali nilai telanjang {"Password": "x"}
+            # karena tidak ada kata kunci/pemisah di nilainya.
+            # Pasangan {path, value} berpath rahasia disensor
+            # dengan pola _scrub_value yang sama.
+            path_secret = is_secret_key_name(value.get("path"))
+            # Kunci nama selain "path" dinilai definisi
+            # bersama yang sama (342 C342-1).
+            path_secret = path_secret or pair_name_is_secret(value)
+            out = {}
+            for k, v in list(value.items())[:20]:
+                key = redact_secrets(str(k))[:200]
+                if is_secret_key_name(k) or (path_secret and k == "value"):
+                    out[key] = None
+                else:
+                    out[key] = _redacted_detail(v, depth + 1)
+            return out
         if isinstance(value, list) and depth < 4:
+            # Tripel parameterValues GenieACS [path, value, type]:
+            # elemen nilai tripel berpath rahasia disensor
+            # (putaran 287 D2); daftar lain diredaksi per elemen.
+            if len(value) >= 2 and isinstance(value[0], str) \
+                    and is_secret_key_name(value[0]):
+                return [_redacted_detail(value[0], depth + 1), None] + [
+                    _redacted_detail(v, depth + 1) for v in value[2:20]]
             return [_redacted_detail(v, depth + 1) for v in value[:20]]
         if isinstance(value, bool) or value is None:
             return value
@@ -1032,13 +1606,20 @@ async def list_faults(db: AsyncSession, user: User,
         text = _text(value)
         return redact_secrets(text)[:500] if text is not None else None
 
+    def _field(value):
+        # Field identitas baris fault adalah teks perangkat
+        # juga: redaksi dan potongan yang sama dengan kunci
+        # detail (putaran 265/277), bukan string tanpa batas.
+        text = _text(value)
+        return redact_secrets(text)[:200] if text is not None else None
+
     return [{
-        "id": _text(f.get("_id")), "device_id": _text(f.get("device")),
-        "code": _text(f.get("code")), "message": _message(f.get("message")),
+        "id": _field(f.get("_id")), "device_id": _field(f.get("device")),
+        "code": _field(f.get("code")), "message": _message(f.get("message")),
         "detail": _redacted_detail(f.get("detail")),
-        "timestamp": _text(f.get("timestamp")),
+        "timestamp": _field(f.get("timestamp")),
         "retries": _retries(f.get("retries")),
-    } for f in faults]
+    } for f in faults], total
 
 
 # ---------------------------------------------------------------- per ONU
@@ -1075,14 +1656,110 @@ async def _active_genieacs_holder(
             Onu.id != exclude_onu_id).limit(1))
 
 
+async def _device_foreign(db: AsyncSession, onu: Onu, device_id: str,
+                          raw: dict, client: acs.GenieAcsClient,
+                          mgmt_ip: str | None) -> str | None:
+    """Alasan device ter-resolusi bukan milik ONU ini, atau None.
+
+    Resolusi _verified_device membuktikan kecocokan serial/IP/
+    PPPoE terhadap ONU ini, tetapi serial yang sama sah
+    terdaftar di OLT Admin lain (putaran 316): tanpa penjaga
+    ini panel TR-069 ONU tenant B menampilkan pohon CPE tenant
+    A lengkap dengan kredensial PPPoE/WiFi-nya, dan aksi tulis
+    B menyasar CPE A. Alasan "holder": terikat ke ONU aktif
+    lain. Alasan "ambiguous": tak terikat dan bukti
+    kecocokannya ambigu secara global (lebih dari satu ONU
+    aktif cocok dengan bukti yang sama: varian serial, IP
+    manajemen, atau username PPPoE), atau bukti PPPoE positif
+    milik pelanggan lain. Device terikat ke ONU ini sendiri
+    tidak asing. Panel dan hapus-device memperlakukan semua
+    alasan sebagai belum terdaftar; jalur tulis mempertahankan
+    pesan panduan lama khusus alasan holder."""
+    if await _active_genieacs_holder(db, device_id, onu.id) is not None:
+        return "holder"
+    if onu.genieacs_device_id == device_id:
+        return None
+    serial_matches = getattr(client, "serial_matches", None)
+    if serial_matches is None:
+        # Klien palsu tes lama tanpa pencocokan serial (pola
+        # toleransi _verified_device): bukti holder di atas
+        # adalah satu-satunya penilaian yang bisa dibuat.
+        return None
+    # Bukti positif milik pelanggan PPPoE lain menolak device
+    # walau serialnya cocok (fase serial find_device_id tidak
+    # menilai konflik ini; fase IP/PPPoE-nya menilai sesudah
+    # refresh). Device terikat ke ONU ini sudah lolos di atas,
+    # jadi username basi pohon terikat tidak ikut tertolak.
+    pppoe_conflicts = getattr(client, "pppoe_conflicts", None)
+    if pppoe_conflicts is not None and pppoe_conflicts(
+            getattr(onu, "pppoe_username", None), raw):
+        return "ambiguous"
+    if serial_matches(onu.serial_number, raw):
+        serial = ascii_upper(onu.serial_number or "")
+        variants = {serial}
+        for variant in (acs.alt_serial(serial), acs.vendor_serial(serial)):
+            if variant:
+                variants.add(ascii_upper(variant))
+        count = await db.scalar(
+            select(func.count()).select_from(Onu).where(
+                Onu.deleted_at.is_(None),
+                func.upper(Onu.serial_number).in_(variants)))
+        return None if int(count or 0) == 1 else "ambiguous"
+    ip_matches = getattr(client, "ip_matches", None)
+    if mgmt_ip and ip_matches is not None and ip_matches(mgmt_ip, raw):
+        # Host INET, bukan kesamaan INET polos (putaran 661):
+        # pemegang ber-netmask (10.0.0.5/24) tidak terhitung
+        # bentuk lama, jadi IP yang diperebutkan dua ONU
+        # terhitung satu dan device asing dinilai tak ambigu.
+        count = await db.scalar(
+            select(func.count()).select_from(Onu).where(
+                Onu.deleted_at.is_(None),
+                func.host(Onu.ip_address) == mgmt_ip))
+        return None if int(count or 0) == 1 else "ambiguous"
+    username = getattr(onu, "pppoe_username", None)
+    pppoe_matches = getattr(client, "pppoe_matches", None)
+    if username and pppoe_matches is not None\
+            and pppoe_matches(username, raw):
+        count = await db.scalar(
+            select(func.count()).select_from(Onu).where(
+                Onu.deleted_at.is_(None),
+                Onu.pppoe_username == username))
+        return None if int(count or 0) == 1 else "ambiguous"
+    return "ambiguous"
+
+
 async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
     # Gerbang peran service cermin router manager (putaran 121).
     require_manager(user)
     onu = await _scoped_onu(db, onu_id, user)
     profile = None
     if onu.tr069_profile_id:
-        p = await db.get(Tr069Profile, onu.tr069_profile_id)
-        profile = _profile_out(p) if p else None
+        # Panel hanya menampilkan profil (putaran 594): kolom
+        # _profile_out dibaca langsung dan keberadaan password
+        # dinilai di SQL, nilai password_enc tidak ikut termuat
+        # seperti db.get entitas penuh sebelumnya. Baris hilang
+        # tetap profile None.
+        row = (await db.execute(
+            select(Tr069Profile.id, Tr069Profile.name,
+                   Tr069Profile.acs_url, Tr069Profile.username,
+                   Tr069Profile.password_enc.is_not(None)
+                   .label("has_password"),
+                   Tr069Profile.periodic_inform_interval,
+                   Tr069Profile.mgmt_vlan,
+                   Tr069Profile.mgmt_priority,
+                   Tr069Profile.vlan_mode, Tr069Profile.is_default,
+                   Tr069Profile.is_active, Tr069Profile.description,
+                   Tr069Profile.created_at, Tr069Profile.updated_at)
+            .where(Tr069Profile.id == onu.tr069_profile_id))).first()
+        profile = _profile_out(SimpleNamespace(
+            id=row.id, name=row.name, acs_url=row.acs_url,
+            username=row.username, has_password=row.has_password,
+            periodic_inform_interval=row.periodic_inform_interval,
+            mgmt_vlan=row.mgmt_vlan, mgmt_priority=row.mgmt_priority,
+            vlan_mode=row.vlan_mode, is_default=row.is_default,
+            is_active=row.is_active, description=row.description,
+            created_at=row.created_at, updated_at=row.updated_at)) \
+            if row is not None else None
     device = None
     section_ts: dict[str, int | None] = {}
     acs_error = None
@@ -1117,6 +1794,12 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
             client, onu, mgmt_ip, budget_s=8.0,
             allow_stale_refresh=False,
             projection=acs.PANEL_PROJECTION)
+        if device_id and raw and await _device_foreign(
+                db, onu, device_id, raw, client, mgmt_ip):
+            # Device milik ONU aktif lain / bukti ambigu global
+            # (putaran 316): panel menjawab belum terdaftar,
+            # bukan menampilkan pohon CPE tenant lain.
+            device_id, raw = None, None
         if device_id and raw:
             device = acs.device_summary(raw)
             section_ts = acs.section_timestamps(raw)
@@ -1140,16 +1823,36 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
             # OMCI yang device-nya memang terdaftar di ACS:
             # metode dan id-nya tidak berubah selama resolusi,
             # jadi id hasil pencarian tetap disimpan.
-            # ID ACS melebihi lebar kolom (100) tidak disimpan,
+            # ID ACS melebihi lebar kolom tidak disimpan,
             # pola _resolve_device_raw.
-            if len(device_id) <= 100\
+            # Binding hanya dipersist dari bukti serial/IP
+            # (putaran 291 D2): resolusi panel menerima kandidat
+            # PPPoE dari pohon tersimpan tanpa bukti segar untuk
+            # tampilan (allow_stale_refresh False), dan
+            # mempersist kandidat seperti itu mengubah penerimaan
+            # tampilan menjadi binding permanen yang cabang
+            # percaya jalur tulis perlakukan sebagai terverifikasi
+            # — pohon basi ber-username lama bisa mengikat CPE
+            # pelanggan lain. Kandidat PPPoE saja tetap tampil di
+            # panel; bindingnya menunggu jalur job/derive yang
+            # me-refresh dan membuktikan username segar.
+            if len(device_id) <= GENIEACS_DEVICE_ID_MAX_LEN\
+                    and (client.serial_matches(onu.serial_number, raw)
+                         or client.ip_matches(mgmt_ip, raw))\
                     and onu.genieacs_device_id != device_id\
                     and await lock_acs_device(db, device_id)\
                     and await client.get_device(device_id) is not None\
                     and await _active_genieacs_holder(
                         db, device_id, onu.id) is None:
+                # synchronize_session=False (putaran 300): sinkronisasi
+                # bawaan mengedaluarsakan atribut instance cocok,
+                # dan bacaan onu.* di return sesudahnya meledak
+                # MissingGreenlet pada sesi async. Objek sesi
+                # dikelola manual di bawah (genieacs_device_id
+                # diset bila rowcount).
                 result = await db.execute(
-                    update(Onu).where(
+                    update(Onu).execution_options(
+                        synchronize_session=False).where(
                         Onu.id == onu.id,
                         Onu.serial_number == onu.serial_number,
                         Onu.config_method == snap_method,
@@ -1158,6 +1861,15 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
                         else Onu.genieacs_device_id == snap_device_id,
                         Onu.deleted_at.is_(None),
                     ).values(genieacs_device_id=device_id))
+                if result.rowcount:
+                    # Record lama yang terdisplace binding baru
+                    # dibersihkan dalam transaksi yang sama
+                    # (putaran 295); guard potret UPDATE di atas
+                    # membuktikan snap_device_id adalah id yang
+                    # benar-benar tergantikan.
+                    await _enqueue_displaced_cleanup(
+                        db, onu, snap_device_id, device_id,
+                        created_by=getattr(user, "id", None))
                 await db.commit()
                 if result.rowcount:
                     onu.genieacs_device_id = device_id
@@ -1173,11 +1885,11 @@ async def onu_detail(db: AsyncSession, onu_id: int, user: User) -> dict:
 
 _WAN_BASE_RE = {
     "ppp": re.compile(
-        r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
-        r"\.WANPPPConnection\.\d+$"),
+        r"^InternetGatewayDevice\.WANDevice\.[0-9]+\.WANConnectionDevice\.[0-9]+"
+        r"\.WANPPPConnection\.[0-9]+$"),
     "ip": re.compile(
-        r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
-        r"\.WANIPConnection\.\d+$"),
+        r"^InternetGatewayDevice\.WANDevice\.[0-9]+\.WANConnectionDevice\.[0-9]+"
+        r"\.WANIPConnection\.[0-9]+$"),
 }
 WAN_MODE_FIELDS = {
     "onu_mode": ("", "xsd:string", "string"),
@@ -1291,6 +2003,14 @@ def _has_control_chars(value: str) -> bool:
 # atas 65535 tidak pernah sah di perangkat mana pun.
 _PORT_FIELDS = {"external_port": (0, 65535), "internal_port": (1, 65535),
                 "telnet_port": (1, 65535)}
+# Rentang domain int section lain (putaran 291 D7): Channel
+# TR-098 0 (auto) sampai 255 (sejajar _acs_channel skema panel),
+# TransmitPower adalah persen, MaxMRUSize PPP adalah nilai
+# 16-bit dengan lantai praktis 128. Di luar rentang ini nilai
+# tidak pernah diterima perangkat dan sebelumnya baru gagal
+# sebagai fault perangkat sesudah job antre.
+_INT_RANGES = {"channel": (0, 255), "tx_power": (0, 100),
+               "max_mru": (128, 65535)}
 _UINT_MAX = 4_294_967_295
 
 # Domain enum TR-098 untuk field teks section: nilai di luar daftar
@@ -1310,6 +2030,7 @@ _LAN_DUPLEX_MODES = ("Auto", "Full", "Half")
 _IP_ADDRESSING_TYPES = ("DHCP", "Static")
 _IP_CONNECTION_TYPES = ("Unconfigured", "IP_Routed", "IP_Bridged")
 _PPP_TRIGGERS = ("AlwaysOn", "OnDemand", "Manual")
+_PPP_CONNECTION_TYPES = ("Unconfigured", "IP_Routed", "PPPoE_Bridged")
 
 
 def _ipv4_field(value, label: str) -> str:
@@ -1330,11 +2051,11 @@ def _enum_field(key: str, value, allowed: tuple[str, ...]) -> None:
         raise ValidationAppError(
             f"Field {key} must be one of " + ", ".join(allowed))
 _VOICE_BASE_RE = re.compile(
-    r"^InternetGatewayDevice\.Services\.VoiceService\.\d+"
-    r"\.VoiceProfile\.\d+\.Line\.\d+$")
+    r"^InternetGatewayDevice\.Services\.VoiceService\.[0-9]+"
+    r"\.VoiceProfile\.[0-9]+\.Line\.[0-9]+$")
 _PORT_MAPPING_PATH_RE = re.compile(
-    r"^InternetGatewayDevice\.WANDevice\.\d+\.WANConnectionDevice\.\d+"
-    r"\.WAN(?:PPP|IP)Connection\.\d+\.PortMapping\.\d+$")
+    r"^InternetGatewayDevice\.WANDevice\.[0-9]+\.WANConnectionDevice\.[0-9]+"
+    r"\.WAN(?:PPP|IP)Connection\.[0-9]+\.PortMapping\.[0-9]+$")
 # Satu definisi dengan pertahanan worker di genieacs_service:
 # validator enqueue dan worker tidak boleh menyimpang daftar tipe
 # atau batas itemnya (putaran 104 D3).
@@ -1342,14 +2063,103 @@ _GENERIC_TYPES = acs.GENERIC_TYPES
 
 
 def _valid_datetime(value: str) -> bool:
-    try:
-        datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
-    except ValueError:
-        return False
-    return True
+    # Satu definisi dengan pertahanan worker (putaran 348 D3):
+    # bentuk bukan xsd:dateTime ditolak di pintu masuk, bukan
+    # menjadi fault perangkat sesudah job antre.
+    return acs.valid_xsd_datetime(value)
 
 
-def _validate_set_params(payload: dict) -> None:
+def _validate_generic_domain(path: str, value) -> None:
+    """Domain nilai generic per suffix path yang dikenal.
+
+    Hanya suffix yang validator section-nya sudah menegakkan
+    domain yang sama; suffix lain tetap bebas (jalur generic
+    memang untuk parameter di luar kartu panel)."""
+    suffix = path.rsplit(".", 1)[-1]
+    if suffix == "SSID":
+        # Domain section wlan yang sama (putaran 348 D2):
+        # SSID kosong atau bukan teks (tipe xsd lain) dan
+        # SSID di atas batas 802.11 32 byte UTF-8 sebelumnya
+        # lolos jalur generic ke ACS sebagai fault perangkat.
+        if not isinstance(value, str) or not 1 <= len(
+                value.encode("utf-8", "surrogatepass")) <= 32:
+            raise ValidationAppError(
+                f"Value {path} must be 1-32 bytes")
+    elif suffix == "KeyPassphrase":
+        # Frasa WPA section wlan yang sama: 8-63 byte ASCII
+        # tercetak atau PSK mentah 64 heksa.
+        if not isinstance(value, str):
+            raise ValidationAppError(
+                f"Value {path} must be text")
+        is_psk_hex = len(value) == 64 and all(
+            c in "0123456789abcdefABCDEF" for c in value)
+        try:
+            passphrase_bytes = len(value.encode("utf-8"))
+        except UnicodeEncodeError:
+            passphrase_bytes = -1
+        is_passphrase = 8 <= passphrase_bytes <= 63\
+            and all(0x20 <= ord(c) <= 0x7E for c in value)
+        if not (is_passphrase or is_psk_hex):
+            raise ValidationAppError(
+                f"Value {path} must be 8-63 printable ASCII bytes "
+                "(or 64 hex for a raw PSK)")
+    elif suffix in ("TransmitPower", "MaxMRUSize", "TelnetPort",
+                    "ExternalPortEndRange"):
+        # Rentang section yang sama (_INT_RANGES/_PORT_FIELDS
+        # putaran 291 D7): persen tx_power, MRU 16-bit lantai
+        # 128, port telnet, dan ujung rentang port eksternal
+        # (0 = sama dengan ExternalPort) sebelumnya hanya
+        # dinilai xsd:unsignedInt di jalur generic.
+        lo, hi = {"TransmitPower": (0, 100),
+                  "MaxMRUSize": (128, 65535),
+                  "TelnetPort": (1, 65535),
+                  "ExternalPortEndRange": (0, 65535)}[suffix]
+        number = _strict_int(value)
+        if number is None or not lo <= number <= hi:
+            raise ValidationAppError(
+                f"Value {path} must be a number {lo}-{hi}")
+    elif suffix == "Channel":
+        number = _strict_int(value)
+        if number is None or not 0 <= number <= 255:
+            raise ValidationAppError(
+                f"Value {path} must be a number 0-255")
+    elif suffix in ("ExternalIPAddress", "DefaultGateway",
+                    "InternalClient"):
+        if not isinstance(value, str):
+            raise ValidationAppError(
+                f"Value {path} must be a valid IPv4 address")
+        _ipv4_field(value.strip(), f"Value {path}")
+    elif suffix == "SubnetMask":
+        if not isinstance(value, str):
+            raise ValidationAppError(
+                f"Value {path} must be a valid subnet mask")
+        try:
+            normalize_netmask(value.strip())
+        except StaticIpv4Error:
+            raise ValidationAppError(
+                f"Value {path} must be a valid subnet mask") from None
+    elif suffix == "DNSServers":
+        parts = [p.strip() for p in str(value).split(",") if p.strip()]
+        if not parts:
+            raise ValidationAppError(
+                f"Value {path} must be comma-separated IPv4 addresses")
+        for part in parts:
+            _ipv4_field(part, f"Value {path}")
+    elif suffix in ("ExternalPort", "InternalPort"):
+        number = _strict_int(value)
+        lo = 0 if suffix == "ExternalPort" else 1
+        if number is None or not lo <= number <= 65535:
+            raise ValidationAppError(
+                f"Value {path} must be a number {lo}-65535")
+    elif suffix in ("VLANID", "X_HW_VLAN"):
+        number = _strict_int(value)
+        if number is None or not 1 <= number <= 4094:
+            raise ValidationAppError(
+                f"Value {path} must be a number 1-4094")
+
+
+def _validate_set_params(payload: dict, *,
+                         pppoe_password_kept: bool = False) -> None:
     """Validasi set-params saat enqueue, bukan sesudah job antre.
 
     Tanpa ini kunci field salah ketik diam-diam diabaikan worker,
@@ -1359,6 +2169,29 @@ def _validate_set_params(payload: dict) -> None:
     di pintu masuk.
     """
     section = payload["section"]
+    # Bentuk silang fields/items dan base_path tak relevan
+    # (putaran 292): worker hanya menjalankan satu jalur
+    # (generic membaca items, section lain membaca fields) dan
+    # base tetap dipakai section non-WAN, jadi bentuk lain yang
+    # ikut terkirim sebelumnya dibuang diam-diam sementara job
+    # sukses. Pola relevansi yang sama dengan
+    # TR069_ACTION_FIELDS per kind di router, diturunkan ke
+    # tingkat section.
+    if section == "generic":
+        _cross_fields = payload.get("fields")
+        if _cross_fields:
+            if not isinstance(_cross_fields, dict):
+                raise ValidationAppError("fields must be an object")
+            if acs.present_fields(_cross_fields):
+                raise ValidationAppError(
+                    "fields is not used by section generic; use items")
+    elif payload.get("items"):
+        raise ValidationAppError(
+            f"items is not used by section {section}; use fields")
+    if payload.get("base_path") and section not in (
+            "ppp", "ip", "voice", "port_forward"):
+        raise ValidationAppError(
+            f"base_path is not used by section {section}")
     if section == "generic":
         items = payload.get("items") or []
         if not isinstance(items, list) or any(
@@ -1395,6 +2228,12 @@ def _validate_set_params(payload: dict) -> None:
             if path in seen_paths:
                 raise ValidationAppError(f"Duplicate path: {short_repr(path)}")
             seen_paths.add(path)
+            # value wajib hadir (putaran 290): item tanpa value
+            # sebelumnya dinilai string kosong dan mengosongkan
+            # parameter teks perangkat diam-diam.
+            if "value" not in item:
+                raise ValidationAppError(
+                    f"Value {path} is required")
             typ = str(item.get("type") or "xsd:string")
             if typ not in _GENERIC_TYPES:
                 raise ValidationAppError(
@@ -1430,6 +2269,15 @@ def _validate_set_params(payload: dict) -> None:
                 # perangkat; parameter TR-069 sah (URL, kunci, nama)
                 # jauh di bawah batas ini.
                 raise ValidationAppError(f"Value {path} is too long")
+            # Domain per suffix yang dikenal (putaran 291 D6):
+            # jalur generic sebelumnya hanya menilai tipe xsd,
+            # jadi SSID 33 byte, Channel 99999, dan
+            # ExternalIPAddress "banana" terkirim ke ACS dan baru
+            # gagal sebagai fault perangkat — atau lebih buruk,
+            # trio statis tidak sah terpasang sebagian. Suffix
+            # yang sama dinilai validator section; nilai di sini
+            # sudah lolos cek tipe di atas.
+            _validate_generic_domain(path, value)
         return
     base = payload.get("base_path")
     if section in _WAN_BASE_RE:
@@ -1440,11 +2288,11 @@ def _validate_set_params(payload: dict) -> None:
             raise ValidationAppError(
                 "base_path WAN "
                 f"{'PPP' if section == 'ppp' else 'IP'} is required")
-        if base and not _WAN_BASE_RE[section].match(str(base)):
+        if base and not _WAN_BASE_RE[section].fullmatch(str(base)):
             raise ValidationAppError(
                 "base_path must be a WAN "
                 f"{'PPP' if section == 'ppp' else 'IP'} device instance")
-    if section == "voice" and base and not _VOICE_BASE_RE.match(str(base)):
+    if section == "voice" and base and not _VOICE_BASE_RE.fullmatch(str(base)):
         # Worker memakai base_path voice apa adanya sebagai awalan
         # path: base bebas (mis. ManagementServer) menulis suffix
         # voice seperti Enable ke subtree lain dan menembus larangan
@@ -1472,29 +2320,98 @@ def _validate_set_params(payload: dict) -> None:
         raise ValidationAppError("set-params field names must be text")
     if section == "port_forward":
         action = str(fields.get("action") or "add")
-        if action not in ("add", "delete"):
+        if action not in ("add", "delete", "update"):
             # Action asing sebelumnya diperlakukan sebagai add
             # diam-diam sampai worker (putaran 139).
             raise ValidationAppError("unknown port forward action")
+        # Field lintas-action (putaran 292): worker add membuang
+        # path sebelum kirim dan worker delete hanya meneruskan
+        # path, jadi field action lain yang ikut terkirim
+        # sebelumnya diabaikan diam-diam sementara job sukses —
+        # add ber-path mapping lama tidak mengubah mapping itu,
+        # delete ber-external_port lain tetap menghapus berdasar
+        # path saja.
+        _pf_present = acs.present_fields(fields)
         if action == "delete":
+            _pf_foreign = sorted(set(_pf_present) & (
+                set(acs.PORT_MAPPING_FIELDS) | {"wan_path"}))
+            if _pf_foreign:
+                raise ValidationAppError(
+                    "Field is not used by port forward delete: "
+                    + short_names(_pf_foreign))
+            if base:
+                raise ValidationAppError(
+                    "base_path is not used by port forward delete")
             path = str(fields.get("path") or "")
-            if not _PORT_MAPPING_PATH_RE.match(path):
+            if not _PORT_MAPPING_PATH_RE.fullmatch(path):
                 raise ValidationAppError("invalid PortMapping path")
+        elif action == "update":
+            # Toggle/sunting aturan existing (item 19): sasaran
+            # hanya path instance, wan_path/base_path milik add
+            # dan tidak boleh ikut terabaikan diam-diam.
+            if "wan_path" in _pf_present:
+                raise ValidationAppError(
+                    "Field wan_path is not used by port forward update")
+            if base:
+                raise ValidationAppError(
+                    "base_path is not used by port forward update")
+            path = str(fields.get("path") or "")
+            if not _PORT_MAPPING_PATH_RE.fullmatch(path):
+                raise ValidationAppError("invalid PortMapping path")
+            if not any(key in _pf_present
+                       for key in acs.PORT_MAPPING_FIELDS):
+                raise ValidationAppError(
+                    "Port forward update requires at least one "
+                    "mapping field")
         else:
+            if "path" in _pf_present:
+                raise ValidationAppError(
+                    "Field path is not used by port forward add")
             # UI mengirim WAN terpilih sebagai fields.wan_path,
             # worker menerimanya sebagai cadangan base_path:
             # validator harus menilai base efektif yang sama,
             # bukan menolak setiap tambah port forward dari UI.
             effective_base = base or fields.get("wan_path")
             if not effective_base or not any(
-                    _WAN_BASE_RE[s].match(str(effective_base))
+                    _WAN_BASE_RE[s].fullmatch(str(effective_base))
                     for s in ("ppp", "ip")):
                 raise ValidationAppError(
                     "base_path must be a WAN PPP or IP device instance")
+            # Identitas mapping wajib lengkap (putaran 291 D7):
+            # add hanya external_port sebelumnya membuat instance
+            # PortMapping tanpa InternalClient dan job menjawab
+            # sukses "sent" untuk mapping yang tidak pernah
+            # meneruskan apa pun.
+            missing = [key for key in ("external_port", "internal_port",
+                                       "internal_client")
+                       if key not in _pf_present]
+            if missing:
+                raise ValidationAppError(
+                    "Port forward add requires "
+                    + ", ".join(missing))
     if section == "security_fh":
         action = str(fields.get("action") or "set_master")
         if action not in ("set_master", "add", "update", "delete"):
             raise ValidationAppError("unknown FiberHome ACL action")
+        # Field lintas-action (putaran 292): worker set_master
+        # hanya membaca acl_enable/remote_access, delete hanya
+        # index, add/update hanya field aturan, jadi field
+        # action lain yang ikut terkirim sebelumnya diabaikan
+        # diam-diam — add ber-remote_access=false menambah
+        # aturan tanpa mematikan akses web WAN sementara job
+        # sukses menyembunyikan saklar yang tidak diterapkan.
+        _fh_allowed = {
+            "set_master": {"action", "acl_enable", "remote_access"},
+            "add": {"action", *acs.FH_ACL_RULE_FIELDS},
+            "update": {"action", "index", *acs.FH_ACL_RULE_FIELDS},
+            "delete": {"action", "index"},
+        }[action]
+        _fh_foreign = sorted(
+            set(acs.present_fields(fields)) - _fh_allowed)
+        if _fh_foreign:
+            raise ValidationAppError(
+                f"Field is not used by FiberHome ACL action {action}: "
+                + short_names(_fh_foreign))
         if action == "set_master" and _strict_bool(fields.get("acl_enable")) is None\
                 and _strict_bool(fields.get("remote_access")) is None:
             raise ValidationAppError("acl_enable or remote_access must be boolean")
@@ -1503,12 +2420,29 @@ def _validate_set_params(payload: dict) -> None:
             if index is None or not 1 <= index <= 64:
                 raise ValidationAppError("rule index must be a number 1-64")
         if action in ("add", "update"):
-            protocol = str(fields.get("protocol") or "ALL").upper()
+            # Aturan tanpa satu pun field aturan bukan suntingan
+            # (putaran 291 D7): add hanya action sebelumnya
+            # menjalankan addObject yang mereset aturan lama di
+            # firmware lalu gagal "No fields to change" sesudah
+            # perangkat berubah; update hanya index tidak
+            # mengubah apa pun. Nilai bawaan protocol/interface
+            # di bawah hanya menilai field yang memang dikirim
+            # sebagian, bukan mengarang aturan dari ketiadaan.
+            present = acs.present_fields(fields)
+            if not any(key in present
+                       for key in acs.FH_ACL_RULE_FIELDS):
+                raise ValidationAppError(
+                    "ACL rule add/update requires at least one rule field")
+            # ascii_upper, bukan upper() (putaran 668, pola
+            # 654): "ıcmp" tidak boleh lolos sebagai ICMP.
+            protocol = ascii_upper(
+                str(fields.get("protocol") or "ALL"))
             if protocol not in acs.FH_ACL_PROTOCOLS:
                 raise ValidationAppError(
                     "ACL protocol must be one of "
                     + ", ".join(acs.FH_ACL_PROTOCOLS))
-            interface = str(fields.get("interface") or "WAN").upper()
+            interface = ascii_upper(
+                str(fields.get("interface") or "WAN"))
             if interface not in acs.FH_ACL_INTERFACES:
                 raise ValidationAppError("ACL interface must be WAN or LAN")
             start = str(fields.get("start_ip") or "").strip()
@@ -1545,8 +2479,8 @@ def _validate_set_params(payload: dict) -> None:
             number = _strict_int(value)
             if number is None:
                 raise ValidationAppError(f"Field {key} must be an integer")
-            if key in _PORT_FIELDS:
-                lo, hi = _PORT_FIELDS[key]
+            if key in _PORT_FIELDS or key in _INT_RANGES:
+                lo, hi = _PORT_FIELDS.get(key) or _INT_RANGES[key]
                 if not lo <= number <= hi:
                     raise ValidationAppError(
                         f"Field {key} must be a number {lo}-{hi}")
@@ -1624,6 +2558,8 @@ def _validate_set_params(payload: dict) -> None:
             fields[key] = _ipv4_field(value, f"Field {key}")
         elif section == "ppp" and key == "trigger":
             _enum_field(key, value, _PPP_TRIGGERS)
+        elif section == "ppp" and key == "connection_type":
+            _enum_field(key, value, _PPP_CONNECTION_TYPES)
         elif section == "port_forward" and key == "internal_client":
             fields[key] = _ipv4_field(value, f"Field {key}")
         elif section == "port_forward" and key == "remote_host":
@@ -1642,7 +2578,16 @@ def _validate_set_params(payload: dict) -> None:
             if _has_control_chars(value):
                 raise ValidationAppError(
                     "Field ssid must not contain control characters")
-            if not 1 <= len(value.encode("utf-8")) <= 32:
+            # Surogat tunggal tidak bisa dikodekan UTF-8:
+            # UnicodeEncodeError bukan ValidationAppError sehingga
+            # sebelumnya menjadi 500 (putaran 288).
+            try:
+                ssid_bytes = len(value.encode("utf-8"))
+            except UnicodeEncodeError:
+                raise ValidationAppError(
+                    "Field ssid contains characters that cannot be "
+                    "encoded") from None
+            if not 1 <= ssid_bytes <= 32:
                 raise ValidationAppError(
                     "Field ssid must be 1-32 bytes")
         elif section == "wlan" and key == "password":
@@ -1654,7 +2599,11 @@ def _validate_set_params(payload: dict) -> None:
             # Frasa WPA dihitung byte ASCII tercetak (802.11):
             # 63 karakter multibyte bisa 252 byte dan pasti
             # ditolak perangkat (putaran 157).
-            is_passphrase = 8 <= len(value.encode("utf-8")) <= 63\
+            try:
+                passphrase_bytes = len(value.encode("utf-8"))
+            except UnicodeEncodeError:
+                passphrase_bytes = -1
+            is_passphrase = 8 <= passphrase_bytes <= 63\
                 and all(0x20 <= ord(c) <= 0x7E for c in value)
             if not (is_passphrase or is_psk_hex):
                 raise ValidationAppError(
@@ -1716,14 +2665,16 @@ def _validate_set_params(payload: dict) -> None:
                         f"Field {_key} must be a host address in the subnet "
                         f"LAN {lan_net}")
     if section == "wan_mode":
-        normalized = _validate_wan_mode_fields(effective)
+        normalized = _validate_wan_mode_fields(
+            effective, pppoe_password_kept=pppoe_password_kept)
         if normalized:
             # Payload job menyimpan bentuk kanonis, bukan teks mentah
             # operator (spasi tepi/nol di depan tidak sampai ACS).
             fields.update(normalized)
 
 
-def _validate_wan_mode_fields(fields: dict) -> dict | None:
+def _validate_wan_mode_fields(fields: dict, *,
+                              pppoe_password_kept: bool = False) -> dict | None:
     """Mode ONU/Setup WAN via TR-069: enum dan isian wajib per mode.
 
     Mengembalikan field statis terkanonisasi untuk mode static
@@ -1802,10 +2753,24 @@ def _validate_wan_mode_fields(fields: dict) -> dict | None:
         # Bentuk kredensial satu definisi dengan gerbang authorize
         # dan penerapan OMCI (core.pppoe): kredensial yang hanya
         # sah lewat ACS tetapi ditolak OMCI membuat ONU yang sama
-        # tidak bisa berpindah metode konfigurasi.
+        # tidak bisa berpindah metode konfigurasi. Pengecualian
+        # sempit pertahankan-kredensial (putaran 282): password
+        # yang dipertahankan dari simpanan dan sudah hidup di
+        # perangkat lewat ACS tidak dipaksa pola token CLI,
+        # cukup bisa dikirim ACS; password ketikan tetap pola
+        # penuh. Resolusi simpanan terjadi di enqueue/worker
+        # yang memegang baris ONU; di sini fields sudah membawa
+        # pasangan teresolusi.
         try:
-            validate_pppoe_credentials(fields.get("pppoe_username"),
-                                       fields.get("pppoe_password"))
+            if pppoe_password_kept:
+                resolve_pppoe_credentials(
+                    fields.get("pppoe_username"), None,
+                    fields.get("pppoe_username"),
+                    fields.get("pppoe_password"),
+                    enforce_password_pattern=False)
+            else:
+                validate_pppoe_credentials(fields.get("pppoe_username"),
+                                           fields.get("pppoe_password"))
         except ValueError as exc:
             raise ValidationAppError(str(exc)) from exc
     if wan_mode == "static":
@@ -1916,7 +2881,11 @@ async def _reject_duplicate_static_ip_section(
         ip = normalize_ipv4(raw_ip, "WAN IP Address")
     except StaticIpv4Error:
         return
-    vlan = _strict_int(fields.get("vlan")) or onu.wan_vlan
+    # _vlan_scope_wide (generic VLANEnable false): VLAN tidak
+    # diterapkan, jadi lingkup se-OLT; jatuh ke wan_vlan lama
+    # menilai lingkup yang salah.
+    vlan = None if fields.get("_vlan_scope_wide") else (
+        _strict_int(fields.get("vlan")) or onu.wan_vlan)
     await _reject_static_wan_ip_holder(db, onu, ip, vlan, lock=lock)
 
 
@@ -1925,8 +2894,23 @@ async def _reject_duplicate_static_generic(
         lock: bool = False) -> None:
     """Penjaga yang sama untuk jalur generic: item path
     WANIPConnection ExternalIPAddress/AddressingType/X_HW_VLAN
-    adalah suntingan section ip yang sama lewat path mentah."""
-    by_base: dict[str, dict] = {}
+    adalah suntingan section ip yang sama lewat path mentah.
+    VLANID native TR-098 ikut dinilai (putaran 291 D6): bentuk
+    lama hanya mengenal X_HW_VLAN, jadi generic yang memasang
+    IP pemegang statis lain bersama VLANID VLAN pemegang itu
+    dinilai pada lingkup wan_vlan ONU ini dan lolos. VLANEnable
+    false eksplisit berarti VLAN tidak diterapkan: lingkup
+    penilaian melebar ke se-OLT, bukan wan_vlan lama."""
+    # Klaim per base dikumpulkan sebagai himpunan, bukan
+    # ditimpa per item (putaran 293): X_HW_VLAN dan VLANID
+    # memetakan kunci vlan yang sama, dan vendor device
+    # menentukan mana yang diterapkan (Huawei membaca
+    # X_HW_VLAN, FiberHome membaca VLANID), jadi klaim
+    # bertentangan yang diselesaikan urutan item membuat
+    # penjaga menilai VLAN yang salah dan IP duplikat
+    # terpasang di VLAN pemegangnya. Setiap klaim IP x VLAN
+    # yang berbeda dinilai; hasil tidak bergantung urutan.
+    by_base: dict[str, dict[str, set]] = {}
     for item in items or []:
         if not isinstance(item, dict):
             continue
@@ -1935,13 +2919,50 @@ async def _reject_duplicate_static_generic(
             continue
         for suffix, key in (("ExternalIPAddress", "external_ip"),
                             ("AddressingType", "addressing_type"),
-                            ("X_HW_VLAN", "vlan")):
+                            ("X_HW_VLAN", "vlan"),
+                            ("VLANID", "vlan"),
+                            ("VLANEnable", "vlan_enable")):
             if path.endswith("." + suffix):
                 base = path[:-(len(suffix) + 1)]
-                by_base.setdefault(base, {})[key] = item.get("value")
-    for fields in by_base.values():
-        await _reject_duplicate_static_ip_section(
-            db, onu, fields, lock=lock)
+                value = item.get("value")
+                by_base.setdefault(base, {}).setdefault(key, set()).add(
+                    value if isinstance(value, str | int | float | bool)
+                    or value is None else repr(value))
+    for claims in by_base.values():
+        addressing = claims.get("addressing_type") or set()
+        base_fields: dict = {}
+        if addressing:
+            # Klaim addressing bertentangan dinilai konservatif:
+            # ada klaim static berarti penjaga berlaku.
+            base_fields["addressing_type"] = (
+                "static" if any(
+                    str(v).strip().lower() == "static" for v in addressing)
+                else next(iter(addressing)))
+        scope_wide = any(
+            _strict_bool(v) is False
+            for v in (claims.get("vlan_enable") or set()))
+        ips = sorted({str(v) for v in (claims.get("external_ip") or set())
+                      if v not in (None, "")}) or [None]
+        vlans = sorted({v for v in (
+            _strict_int(v) for v in (claims.get("vlan") or set()))
+            if v is not None})
+        for ip in ips:
+            if scope_wide or not vlans:
+                fields = dict(base_fields)
+                if ip is not None:
+                    fields["external_ip"] = ip
+                if scope_wide:
+                    fields["_vlan_scope_wide"] = True
+                await _reject_duplicate_static_ip_section(
+                    db, onu, fields, lock=lock)
+                continue
+            for vlan in vlans:
+                fields = dict(base_fields)
+                if ip is not None:
+                    fields["external_ip"] = ip
+                fields["vlan"] = vlan
+                await _reject_duplicate_static_ip_section(
+                    db, onu, fields, lock=lock)
 
 
 async def _installed_mgmt_vlan(db: AsyncSession, onu: Onu) -> int | None:
@@ -1964,10 +2985,12 @@ async def _installed_mgmt_vlan(db: AsyncSession, onu: Onu) -> int | None:
     # sehingga nomor yang master OLT-nya internet tetap terpilih
     # dari baris global management-nya dan push memasang
     # infrastruktur manajemen di VLAN pelanggan.
-    rows = (await db.execute(select(Vlan).where(
+    # Tiga kolom (putaran 595): tipe efektif per nomor saja.
+    rows = (await db.execute(select(
+        Vlan.vlan_id, Vlan.olt_id, Vlan.type).where(
         or_(Vlan.olt_id == onu.olt_id, Vlan.olt_id.is_(None)),
         Vlan.vlan_id.in_(numbers),
-    ))).scalars()
+    ))).all()
     eff = onu_repo.effective_vlan_types(
         [(int(r.vlan_id), r.olt_id, r.type) for r in rows], onu.olt_id)
     return _pick_installed_mgmt_vlan(numbers, eff)
@@ -1990,6 +3013,23 @@ def _pick_installed_mgmt_vlan(numbers, eff) -> int | None:
         if eff[n][0] is not None:
             return n
     return candidates[0]
+
+
+async def _wan_vlan_context(db, onu, internet_vlan=None):
+    """Konteks VLAN klasifikasi WAN: (mgmt terpasang, internet).
+
+    VLAN internet tujuan baru menang atas simpanan baris ONU.
+    Kegagalan membaca VLAN manajemen terpasang bukan bukti
+    apa pun: konteks manajemen kosong dan klasifikasi jatuh
+    ke nama/service, unknown tetap dilewati jalur tulis.
+    """
+    internet = _as_vlan(internet_vlan) or _as_vlan(
+        getattr(onu, "wan_vlan", None))
+    try:
+        mgmt = await _installed_mgmt_vlan(db, onu)
+    except Exception:
+        mgmt = None
+    return mgmt, internet
 
 
 async def _resolve_mgmt_vlan(db: AsyncSession, onu: Onu,
@@ -2040,8 +3080,12 @@ async def _validate_tr069_push_path(db: AsyncSession, onu: Onu,
             "Internet mode requires a primary VLAN on the ONU; set the "
             "ONU VLAN first or choose management mode")
     from app.models.vlan import Vlan
-    vlan_row = await db.get(Vlan, onu.vlan_id)
-    if vlan_row is None:
+    # Hanya keberadaan baris master yang dinilai (putaran
+    # 594): probe id, bukan entitas penuh ber-JSONB
+    # uplink_ports.
+    vlan_exists = await db.scalar(
+        select(Vlan.id).where(Vlan.id == onu.vlan_id))
+    if vlan_exists is None:
         raise ValidationAppError(
             "Primary ONU VLAN was not found in the VLAN master; "
             "fix the ONU VLAN first or choose management mode")
@@ -2072,7 +3116,8 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
     # invariant yang sama dengan aksi ONU satuan): dialog UI
     # saja tidak menghentikan panggilan API keliru. Dinilai
     # sesudah scope supaya ONU di luar cakupan tetap 404.
-    if kind in ("factory-reset", "delete-device") \
+    # reboot ikut wajib confirm (putaran 300).
+    if kind in ("factory-reset", "delete-device", "reboot") \
             and body.get("confirm") is not True:
         raise ValidationAppError(
             f"Action {kind} writes to the device: requires confirm=true")
@@ -2091,7 +3136,26 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
             # galat tipe bigint. Id digit sah dikanonikkan menjadi int
             # supaya payload job menyimpan satu bentuk.
             profile_id = _payload_id(profile_id, "profile_id")
-            p = await db.get(Tr069Profile, profile_id)
+            # Gerbang enqueue hanya menilai is_active, pasangan
+            # username/password, name untuk pesan, vlan_mode,
+            # dan mgmt_vlan di _validate_tr069_push_path
+            # (putaran 594): keberadaan password dinilai di SQL
+            # supaya nilai password_enc tidak ikut termuat
+            # seperti db.get entitas penuh. Worker push tetap
+            # memuat entitas terkunci karena passwordnya memang
+            # didekripsi untuk builder.
+            row = (await db.execute(
+                select(Tr069Profile.is_active, Tr069Profile.username,
+                       Tr069Profile.password_enc.is_not(None)
+                       .label("has_password"),
+                       Tr069Profile.name, Tr069Profile.vlan_mode,
+                       Tr069Profile.mgmt_vlan)
+                .where(Tr069Profile.id == profile_id))).first()
+            p = SimpleNamespace(
+                is_active=row.is_active, username=row.username,
+                has_password=row.has_password, name=row.name,
+                vlan_mode=row.vlan_mode, mgmt_vlan=row.mgmt_vlan) \
+                if row is not None else None
             if p is None or not p.is_active:
                 raise NotFoundError("TR-069 profile not found or inactive")
             # Pasangan kredensial pincang (profil lama sebelum
@@ -2100,8 +3164,7 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
             # sukses tanpa autentikasi. Tolak 422 di pintu masuk
             # dengan jalan perbaikan yang jelas, bukan job sukses
             # palsu yang ONU-nya tidak bisa inform ke ACS ber-auth.
-            if bool(getattr(p, "username", None)) != (
-                    getattr(p, "password_enc", None) is not None):
+            if bool(getattr(p, "username", None)) != bool(p.has_password):
                 raise ValidationAppError(
                     f"TR-069 profile {p.name} username/password is "
                     "unpaired; fill in both or "
@@ -2164,7 +3227,45 @@ async def enqueue_action(db: AsyncSession, onu_id: int, kind: str,
                 # supaya refresh sesudah set-params ikut jalan.
                 payload["base_path"] = (
                     (payload["fields"] or {}).get("wan_path") or None)
-            _validate_set_params(payload)
+            # Pertahankan-kredensial wan_mode (putaran 282):
+            # password null memakai password tersimpan, username
+            # null memakai username tersimpan, supaya role User
+            # (password tersimpan tidak ditampilkan kepadanya)
+            # bisa mengubah WAN VLAN saja. Pasangan teresolusi
+            # masuk payload job (tersensor seperti password
+            # ketikan) dan penanda _pppoe_password_kept membuat
+            # validasi ulang worker menilai password warisan
+            # sebagai password ACS yang hidup, bukan token CLI.
+            pppoe_password_kept = False
+            if section == "wan_mode":
+                _fields = payload["fields"]
+                if isinstance(_fields, dict)\
+                        and _fields.get("wan_mode") == "pppoe"\
+                        and _fields.get("pppoe_password") is None:
+                    _stored_password = None
+                    _enc = getattr(onu, "pppoe_password_enc", None)
+                    if _enc:
+                        try:
+                            _stored_password = decrypt_secret(_enc)
+                        except Exception:
+                            raise ValidationAppError(
+                                "Stored PPPoE password cannot be "
+                                "read; type the password again") from None
+                    try:
+                        _user, _password, pppoe_password_kept = \
+                            resolve_pppoe_credentials(
+                                _fields.get("pppoe_username"), None,
+                                getattr(onu, "pppoe_username", None),
+                                _stored_password,
+                                enforce_password_pattern=False)
+                    except ValueError as exc:
+                        raise ValidationAppError(str(exc)) from exc
+                    _fields["pppoe_username"] = _user
+                    _fields["pppoe_password"] = _password
+            _validate_set_params(
+                payload, pppoe_password_kept=pppoe_password_kept)
+            if pppoe_password_kept:
+                payload["fields"]["_pppoe_password_kept"] = True
             if section == "wan_mode":
                 await _reject_duplicate_static_wan_ip(
                     db, onu, payload["fields"])
@@ -2213,6 +3314,327 @@ async def _load_onu_pon(db: AsyncSession, job: Job) -> tuple[Onu, PonPort]:
     return onu, pon
 
 
+def _stored_wan_fields(onu) -> dict | None:
+    """Fields wan_mode dari niat WAN tersimpan baris ONU, atau None.
+
+    None berarti tidak ada WAN yang wajib dipasang ulang:
+    wan_mode kosong/webpage (halaman web ONU mengelola WAN-nya
+    sendiri, tidak ada koneksi ACS yang dipasang) atau nilai
+    warisan tak dikenal. Password PPPoE sengaja tidak ikut
+    fields: worker wan_mode meresolusinya dari simpanan
+    terenkripsi baris yang sama, jadi rantai ini tidak
+    menyalin rahasia ke payload job baru.
+    """
+    onu_mode = getattr(onu, "onu_mode", None)
+    wan_mode = getattr(onu, "wan_mode", None)
+    wan_vlan = getattr(onu, "wan_vlan", None)
+    if onu_mode == "bridging" or wan_mode == "bridging":
+        return {"onu_mode": "bridging", "wan_mode": "webpage",
+                "wan_vlan": wan_vlan}
+    if wan_mode not in ("dhcp", "static", "pppoe"):
+        return None
+    fields: dict = {"onu_mode": "routing", "wan_mode": wan_mode,
+                    "wan_vlan": wan_vlan}
+    if wan_mode == "pppoe":
+        fields["pppoe_username"] = getattr(
+            onu, "pppoe_username", None)
+        fields["pppoe_password"] = None
+    elif wan_mode == "static":
+        fields["wan_ip"] = getattr(onu, "wan_ip_address", None)
+        fields["subnet_mask"] = getattr(onu, "wan_subnet_mask", None)
+        fields["gateway"] = getattr(onu, "wan_gateway", None)
+        fields["dns"] = getattr(onu, "wan_dns", None)
+    return fields
+
+
+def _stored_wan_proven(fields: dict, derived: dict | None) -> bool:
+    """Niat WAN tersimpan terbukti terpasang di pohon ACS.
+
+    Dinilai dari derive yang sama dengan Detail: mode dan VLAN
+    wajib cocok, PPPoE wajib username yang sama, statis wajib
+    IP + mask + gateway terbaca sama (trio absen di pohon
+    adalah belum terbukti, keluarga item 14). Pohon tidak
+    terbaca atau mode tidak terbaca bukan bukti terpasang.
+    """
+    if not derived:
+        return False
+    if fields.get("wan_vlan") is not None and derived.get(
+            "wan_vlan") != fields["wan_vlan"]:
+        return False
+    if fields["onu_mode"] == "bridging":
+        return derived.get("onu_mode") == "bridging" \
+            and derived.get("wan_mode") == "bridging"
+    if derived.get("wan_mode") != fields["wan_mode"]:
+        return False
+    if fields["wan_mode"] == "pppoe":
+        return bool(fields.get("pppoe_username")) and derived.get(
+            "pppoe_username") == fields["pppoe_username"]
+    if fields["wan_mode"] == "static":
+        return derived.get("wan_ip_address") == fields.get("wan_ip") \
+            and derived.get("wan_subnet_mask") == fields.get(
+                "subnet_mask") \
+            and derived.get("wan_gateway") == fields.get("gateway")
+    return True
+
+
+async def _fresh_derived_after_push(
+        client, device_id: str, derived: dict | None,
+        initial_inform, evidence_not_before,
+) -> dict | None:
+    """Derive dari pohon segar sesudah push, atau None.
+
+    Item 17 antrean test ONU: push-profile ulang menghilangkan
+    WANPPPConnection dari perangkat, tetapi penilaian item 16
+    membaca pohon ACS apa adanya. Pohon pra-push masih
+    menampilkan PPP (registrasi serial cocok seketika, CLI
+    berjalan sesudahnya, inform yang membuktikan penghapusan
+    baru bergerak belakangan), jadi WAN dinilai terbukti dan
+    rantai tidak terpicu. Bukti terpasang karena itu wajib
+    segar: refresh WANDevice.1 sesudah push lalu baca ulang.
+    Refresh yang hanya terantre menunggu inform bergerak
+    terbatas lalu refresh diulang; kesegaran yang tidak
+    terbukti menjawab None supaya pemanggil merantai
+    pemasangan ulang, bukan percaya pohon basi. Klien tanpa
+    refresh (fake tes lama) mempertahankan penilaian lama.
+    """
+    refresh = getattr(client, "refresh", None)
+    if refresh is None:
+        return derived
+    deadline = asyncio.get_running_loop().time() \
+        + PUSH_WAN_FRESH_WAIT_S
+    while True:
+        try:
+            queued = await refresh(
+                device_id, "InternetGatewayDevice.WANDevice.1")
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - kesegaran tak terbukti
+            queued = True
+        if not queued:
+            try:
+                return _derive_from_device(
+                    await client.get_device(device_id))
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - pohon tak terbaca
+                return None
+        # Refresh terantre: tunggu inform bergerak melewati awal
+        # push (atau dari inform awal bila jangkar tidak ada),
+        # lalu ulangi refresh pada sesi inform itu.
+        moved = False
+        while asyncio.get_running_loop().time() < deadline:
+            remaining = deadline \
+                - asyncio.get_running_loop().time()
+            await asyncio.sleep(
+                min(PUSH_WAN_FRESH_POLL_S, remaining))
+            try:
+                raw = await client.get_device(device_id)
+            except asyncio.CancelledError:
+                raise
+            except Exception:  # noqa: BLE001 - lanjut menunggu
+                continue
+            inform_at = acs.parse_last_inform(
+                raw.get("_lastInform")) \
+                if isinstance(raw, dict) else None
+            if inform_at is None:
+                continue
+            if evidence_not_before is not None:
+                moved = inform_at >= evidence_not_before
+            else:
+                moved = initial_inform is None \
+                    or inform_at > initial_inform
+            if moved:
+                break
+        if not moved:
+            return None
+
+
+async def _chain_stored_wan(
+        db: AsyncSession, job: Job, onu, client,
+        device_id: str | None, registered: bool,
+        evidence_not_before=None, *, refresh_unproven: bool = False,
+) -> tuple[int | None, str | None, str | None]:
+    """Rantai pemasangan ulang WAN tersimpan yang belum terbukti.
+
+    Item 16 antrean test ONU: authorize TR-069 mati meninggalkan
+    WAN PPPoE tersimpan yang rantai OMCI-nya ditolak ONT;
+    menyalakan TR-069 dari Detail (push-profile) memasang profil
+    tetapi tidak memasang ulang WAN itu, ACS PPP tetap kosong
+    sampai pemulihan manual. Item 20 pemicu yang sama lewat
+    reboot ACS: WAN PPPoE hilang dari perangkat sesudah boot.
+    Item 21 pemicu delete-device: pohon pendaftaran ulang
+    terpotong dan PPP tidak terbaca sampai refresh WANDevice.
+    Ketiga pemanggil menilai niat WAN tersimpan terhadap pohon
+    ACS segar: sudah terbukti terpasang tidak dirantai
+    (idempoten, WAN operator tidak ditulis ulang), belum
+    terbukti dirantai sebagai job tr069_set_params section
+    wan_mode dalam transaksi yang sama dengan tulis balik job
+    pemanggil (commit mark_success worker ter-fencing token
+    klaim, jadi hasil pemanggil dan rantai mendarat atomik).
+    refresh_unproven (jalur reboot dan delete-device)
+    me-refresh WANDevice dulu sebelum ketiadaan PPP di pohon
+    inform boot/pendaftaran ulang dipercaya: pohon itu bisa
+    terpotong, dan refresh yang membuktikan PPP ada
+    menghindarkan pemasangan ulang yang tidak perlu.
+
+    Kegagalan membangun/mengantrekan rantai tidak membatalkan
+    profil yang terbukti terpasang: config_state ditandai
+    failed dan sebabnya disebut di hasil job (chained_error +
+    catatan pesan), bukan sukses diam. Job wan_mode aktif yang
+    isinya sama adalah rantai percobaan sebelumnya dan
+    diadopsi; job set-params aktif bagian lain tidak diadopsi.
+    """
+    fields = _stored_wan_fields(onu)
+    if fields is None:
+        return None, None, None
+    derived = None
+    initial_inform = None
+    if registered and client is not None and device_id:
+        try:
+            raw = await client.get_device(device_id)
+            derived = _derive_from_device(
+                raw, internet_vlan=getattr(onu, "wan_vlan", None))
+            initial_inform = acs.parse_last_inform(
+                raw.get("_lastInform")) \
+                if isinstance(raw, dict) else None
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - pohon tak terbaca = belum terbukti
+            derived = None
+    if _stored_wan_proven(fields, derived) \
+            and registered and client is not None and device_id:
+        # Terbukti di pohon yang mungkin basi pra-push belum
+        # cukup (item 17): nilai ulang dari pohon segar
+        # sesudah refresh WANDevice, atau rantai bila
+        # kesegaran tidak terbukti.
+        derived = await _fresh_derived_after_push(
+            client, device_id, derived, initial_inform,
+            evidence_not_before)
+    if _stored_wan_proven(fields, derived):
+        if getattr(onu, "config_state", None) == "failed":
+            # WAN terbukti terpasang di pohon ACS: tanda failed
+            # dari kegagalan rantai sebelumnya sembuh, sama
+            # seperti keberhasilan wan_mode berikutnya.
+            onu.config_state = "success"
+        return None, None, None
+    if refresh_unproven and registered and client is not None \
+            and device_id:
+        # Ketiadaan di pohon inform boot belum tentu ketiadaan
+        # di perangkat (item 20): refresh WANDevice membuktikan
+        # ulang sebelum rantai dipicu. Kesegaran tidak terbukti
+        # (refresh terantre, inform diam) menjawab None dan
+        # rantai tetap terpicu, arah aman yang sama item 17.
+        derived = await _fresh_derived_after_push(
+            client, device_id, derived, initial_inform,
+            evidence_not_before)
+        if _stored_wan_proven(fields, derived):
+            if getattr(onu, "config_state", None) == "failed":
+                onu.config_state = "success"
+            return None, None, None
+    if fields["wan_mode"] == "pppoe":
+        # PPP belum terbukti: IP WAN simpanan (kasus item 20
+        # persis IP management) adalah sisa basi sampai PPP
+        # terbukti lagi, keadaan antara selama rantai berjalan
+        # tampil kosong jujur, bukan IP management.
+        onu.wan_ip_address = None
+    try:
+        validate_fields = dict(fields)
+        if fields["wan_mode"] == "pppoe":
+            # Pasangan kredensial tersimpan dinilai utuh sebelum
+            # rantai diantrekan; password hanya untuk validasi
+            # ini, payload rantai tetap tanpa password.
+            enc = getattr(onu, "pppoe_password_enc", None)
+            stored_password = None
+            if enc:
+                try:
+                    stored_password = decrypt_secret(enc)
+                except Exception:
+                    raise ValidationAppError(
+                        "Stored PPPoE password cannot be read; "
+                        "type the password again") from None
+            try:
+                resolve_pppoe_credentials(
+                    fields.get("pppoe_username"), None,
+                    fields.get("pppoe_username"), stored_password,
+                    enforce_password_pattern=False)
+            except ValueError as exc:
+                raise ValidationAppError(str(exc)) from exc
+            validate_fields["pppoe_password"] = stored_password
+        normalized = _validate_wan_mode_fields(
+            validate_fields,
+            pppoe_password_kept=fields["wan_mode"] == "pppoe")
+        if normalized:
+            fields = {**fields, **normalized}
+            if fields["wan_mode"] == "pppoe":
+                fields["pppoe_password"] = None
+        await _reject_duplicate_static_wan_ip(db, onu, fields)
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - dicatat jujur di bawah
+        onu.config_state = "failed"
+        reason = getattr(exc, "message", None) or type(exc).__name__
+        return None, type(exc).__name__, (
+            "Stored WAN could not be reinstalled automatically "
+            f"({reason}); configuration marked failed, reinstall "
+            "it via ONU Mode or Resync.")
+    try:
+        chained = await enqueue(
+            db, "tr069_set_params", olt_id=onu.olt_id,
+            onu_id=onu.id,
+            payload={"section": "wan_mode", "fields": fields},
+            created_by=job.created_by)
+    except ConflictError as exc:
+        active_id = (getattr(exc, "extra", None) or {}).get(
+            "active_job_id")
+        # Hanya tipe + payload yang dibandingkan di bawah;
+        # db.get entitas penuh ikut menarik result JSONB job
+        # aktif hanya untuk dibuang (putaran 597).
+        active = (await db.execute(
+            select(Job.job_type, Job.payload)
+            .where(Job.id == active_id))).first() \
+            if isinstance(active_id, int) \
+            and not isinstance(active_id, bool) else None
+        active_fields = ((active.payload or {}).get("fields")
+                         if active is not None else None)
+        core = ("onu_mode", "wan_mode", "wan_vlan",
+                "pppoe_username", "wan_ip", "subnet_mask",
+                "gateway", "dns")
+
+        def _same(k):
+            if k == "wan_mode" and fields["onu_mode"] == "bridging":
+                # webpage/bridging/None satu arti pada bridging:
+                # bentuk UI, bentuk rantai authorize, dan bentuk
+                # rantai push ini.
+                return active_fields.get(k) in (
+                    None, "webpage", "bridging")
+            return active_fields.get(k) == fields.get(k)
+
+        if active is not None \
+                and active.job_type == "tr069_set_params" \
+                and (active.payload or {}).get("section") == "wan_mode" \
+                and isinstance(active_fields, dict) \
+                and all(_same(k) for k in core):
+            return active_id, None, (
+                "Stored WAN reinstall already queued "
+                f"(job {active_id}).")
+        onu.config_state = "failed"
+        return None, type(exc).__name__, (
+            "Stored WAN could not be queued for reinstall "
+            "because another TR-069 change is still active; "
+            "configuration marked failed, reinstall it via "
+            "ONU Mode or Resync.")
+    except asyncio.CancelledError:
+        raise
+    except Exception as exc:  # noqa: BLE001 - dicatat jujur di bawah
+        onu.config_state = "failed"
+        return None, type(exc).__name__, (
+            "Stored WAN could not be queued for reinstall "
+            f"({type(exc).__name__}); configuration marked "
+            "failed, reinstall it via ONU Mode or Resync.")
+    return chained.id, None, (
+        f"Stored WAN reinstall queued (job {chained.id}).")
+
+
 async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     if not app_settings.allow_write_commands:
         raise ForbiddenError(
@@ -2225,14 +3647,23 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         await onu_service._require_position_serial(driver, pon, onu)
         result = await driver.set_tr069_profile(
             pon.slot, pon.port, onu.onu_index, acs_url=None)
-        await log_activity(
-            db, action="onu.tr069_remove", entity_type="onu",
-            entity_id=str(onu.id), success=result.success,
-            user_id=job.created_by, job_id=job.id, olt_id=onu.olt_id,
-            onu_id=onu.id, raw_command=result.raw_command,
-            raw_output=result.raw_output)
+
+        async def _remove_log():
+            await log_activity(
+                db, action="onu.tr069_remove", entity_type="onu",
+                entity_id=str(onu.id), success=result.success,
+                user_id=job.created_by, job_id=job.id, olt_id=onu.olt_id,
+                onu_id=onu.id, raw_command=result.raw_command,
+                raw_output=result.raw_output)
+
+        await _remove_log()
         if not result.success:
-            await db.commit()
+            # Commit log ter-fencing token klaim (287 C4, pola
+            # 269 C5): commit polos zombie ikut mempersistensikan
+            # mutasi pending-nya sesudah klaim pengganti selesai.
+            await job_repo.fenced_log_commit(
+                db, job.id, getattr(job, "started_at", None),
+                _remove_log)
             # transient (write timeout dsb.) di-retry worker, bukan
             # ditutup permanen (putaran 44 C-P1).
             raise result_error(result, "OLT rejected TR-069 detachment")
@@ -2269,6 +3700,13 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         # profil yang sudah ditarik operator ke perangkat.
         raise CommandRejectedError(
             f"TR-069 profile {profile.name} is already inactive")
+    # URL ACS dinilai ulang di worker (putaran 293): validator
+    # simpan profil menolak host rusak/loopback, tetapi baris
+    # warisan/impor lama yang lolos validator masa kini tetap
+    # terkirim builder (yang hanya menilai skema/userinfo/
+    # port/fragment), job sukses, dan ONU tidak pernah inform.
+    # ValidationAppError permanen sebelum CLI apa pun.
+    _validate_service_url(profile.acs_url, "ACS", allow_loopback=False)
     password = (decrypt_credential(
         profile.password_enc, "TR-069 profile password")
         if profile.password_enc else None)
@@ -2282,8 +3720,11 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     internet_vlan = None
     if vlan_mode == "internet" and onu.vlan_id:
         from app.models.vlan import Vlan
-        vlan_row = await db.get(Vlan, onu.vlan_id)
-        internet_vlan = vlan_row.vlan_id if vlan_row else None
+        # Hanya nomor VLAN internet yang diteruskan builder
+        # (putaran 594): skalar vlan_id, bukan entitas penuh
+        # ber-JSONB uplink_ports. Baris hilang tetap None.
+        internet_vlan = await db.scalar(
+            select(Vlan.vlan_id).where(Vlan.id == onu.vlan_id))
     # VLAN manajemen efektif: profil menang; kosong berarti pakai
     # VLAN manajemen yang sudah terpasang di ONU (IP Manajemen).
     mgmt_vlan = await _resolve_mgmt_vlan(db, onu, profile)\
@@ -2308,14 +3749,23 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         # boleh tetap mendorong profil ke ONU. ForbiddenError
         # permanen di worker, job ditutup jujur.
         raise
+    except asyncio.CancelledError:
+        raise
     except Exception:  # noqa: BLE001 - tanpa klien ACS penantian dilewati
         acs_client = None
     mgmt_ip = None
     if acs_client is not None:
         try:
             mgmt_ip = await _onu_mgmt_ip(db, onu)
+        except asyncio.CancelledError:
+            raise
         except Exception:  # noqa: BLE001 - IP manajemen hanya cadangan pencocokan
             mgmt_ip = None
+    # Jangkar kesegaran bukti WAN (item 17): inform yang
+    # membuktikan keadaan sesudah push wajib bergerak sesudah
+    # titik ini; pohon sebelum titik ini bisa menampilkan WAN
+    # yang push ini sendiri hapus dari perangkat.
+    push_started_at = datetime.now(UTC)
     registration = asyncio.create_task(
         _await_registration(
             acs_client, onu.serial_number, mgmt_ip,
@@ -2331,16 +3781,33 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         if registration is not None:
             registration.cancel()
         raise
-    await log_activity(
-        db, action="onu.tr069_push", entity_type="onu",
-        entity_id=str(onu.id), success=result.success,
-        user_id=job.created_by, job_id=job.id, olt_id=onu.olt_id,
-        onu_id=onu.id, raw_command=result.raw_command,
-        raw_output=result.raw_output)
+    async def _push_log():
+        await log_activity(
+            db, action="onu.tr069_push", entity_type="onu",
+            entity_id=str(onu.id), success=result.success,
+            user_id=job.created_by, job_id=job.id, olt_id=onu.olt_id,
+            onu_id=onu.id, raw_command=result.raw_command,
+            raw_output=result.raw_output)
+
+    try:
+        await _push_log()
+    except BaseException:
+        # Pembatalan job di titik tunggu log meninggalkan
+        # task registrasi polling ACS sampai batasnya
+        # sendiri (putaran 297): batalkan seperti jalur
+        # galat CLI di atas. Penantian `await registration`
+        # di bawah meneruskan pembatalan ke task itu
+        # sendiri, jadi titik ini satu-satunya celah.
+        if registration is not None:
+            registration.cancel()
+        raise
     if not result.success:
         if registration is not None:
             registration.cancel()
-        await db.commit()
+        # Commit log ter-fencing token klaim (287 C4, pola
+        # 269 C5).
+        await job_repo.fenced_log_commit(
+            db, job.id, getattr(job, "started_at", None), _push_log)
         raise result_error(result, "OLT rejected the TR-069 profile")
     onu.config_method = "tr069"
     onu.tr069_profile_id = profile.id
@@ -2353,8 +3820,14 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     # profil sudah terpasang, inform berkala menyusul.
     device_id = await registration if registration is not None else None
     registered = device_id is not None
-    was_registered = onu.genieacs_device_id is not None
-    if registered and len(device_id) <= 100:
+    # Pendaftaran pertama dinilai per record, bukan per
+    # keberadaan id tersimpan (putaran 295): CPE yang
+    # terdaftar ulang sebagai record baru (product class
+    # berubah) adalah pendaftaran pertama record itu, jadi
+    # pembukaan akses WAN bawaan FiberHome tidak terlewat
+    # hanya karena record lamanya pernah terikat.
+    was_registered = registered and onu.genieacs_device_id == device_id
+    if registered and len(device_id) <= GENIEACS_DEVICE_ID_MAX_LEN:
         # Binding disimpan di bawah kunci device (269 C6):
         # cleanup device yatim yang memegang kunci bisa sedang
         # menghapus device ini; sesudah kunci didapat
@@ -2378,7 +3851,11 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
                 "The GenieACS device is already bound to another "
                 "active ONU; detach or delete the old ONU first")
         else:
+            displaced = onu.genieacs_device_id
             onu.genieacs_device_id = device_id
+            await _enqueue_displaced_cleanup(
+                db, onu, displaced, device_id,
+                created_by=job.created_by)
     message = f"TR-069 profile {profile.name} installed"\
         + ("; ONU is already registered in GenieACS." if registered
            else "; ONU will inform to the ACS.")
@@ -2392,7 +3869,19 @@ async def run_tr069_push(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
         note = await _open_fh_wan_default(acs_client, device_id)
         if note:
             message += f" {note}"
-    return {"raw_command": result.raw_command, "message": message}
+    # WAN tersimpan yang belum terbukti di ACS dipasang ulang
+    # sebagai rantai wan_mode (item 16): menyalakan TR-069 dari
+    # Detail sesudah authorize TR-069 mati tidak boleh berakhir
+    # profil terpasang tetapi internet pelanggan kosong diam.
+    chained_job_id, chained_error, chain_note = \
+        await _chain_stored_wan(
+            db, job, onu, acs_client, device_id, registered,
+            evidence_not_before=push_started_at)
+    if chain_note:
+        message += f" {chain_note}"
+    return {"raw_command": result.raw_command, "message": message,
+            "chained_job_id": chained_job_id,
+            "chained_error": chained_error}
 
 
 async def _open_fh_wan_default(client, device_id: str) -> str | None:
@@ -2404,7 +3893,12 @@ async def _open_fh_wan_default(client, device_id: str) -> str | None:
     aktif dan satu aturan aktif ALL dari WAN (IP kosong = semua).
     """
     try:
-        await client.refresh(device_id, acs.FH_ACL_BASE)
+        # Hasil refresh dinilai (putaran 293): refresh terantre
+        # berarti pohon di bawah adalah pohon inform terakhir,
+        # bukan bacaan ACL segar; penilaian "sudah terbuka"
+        # dari pohon itu tidak boleh diam sebagai None.
+        refresh_queued = bool(
+            await client.refresh(device_id, acs.FH_ACL_BASE))
         device = await client.get_device(device_id)
         if not device:
             return None
@@ -2428,8 +3922,17 @@ async def _open_fh_wan_default(client, device_id: str) -> str | None:
                 queued_notes.append("master switch")
             changed.append("master switch")
         rules = fh.get("rules") or []
+        # Terbuka berarti keadaan bawaan yang diputuskan:
+        # aturan aktif ALL/WAN ber-IP kosong terbukti termuat
+        # (putaran 293). Aturan WAN terbatas (TCP saja atau
+        # rentang IP terisi) dan field belum termuat (None)
+        # bukan bukti akses web WAN terbuka.
         has_open_wan = any(
-            r.get("enable") and str(r.get("interface") or "").upper() == "WAN"
+            r.get("enable") is True
+            and str(r.get("interface") or "").upper() == "WAN"
+            and str(r.get("protocol") or "").upper() == "ALL"
+            and r.get("start_ip") == ""
+            and r.get("end_ip") == ""
             for r in rules)
         if not has_open_wan:
             res = await acs.edit_fh_acl(client, device_id, {
@@ -2454,7 +3957,12 @@ async def _open_fh_wan_default(client, device_id: str) -> str | None:
                         + ", ".join(changed)
                         + "); it takes effect after the next inform.")
             return note
+        if refresh_queued:
+            return ("Default WAN access is not yet verified: "
+                    "the ACL refresh is queued until the next inform.")
         return None
+    except asyncio.CancelledError:
+        raise
     except Exception as exc:  # noqa: BLE001 - bawaan tidak menggagalkan push
         return f"Default WAN access failed to open: {exc}"
 
@@ -2508,6 +4016,8 @@ async def _await_registration(client, serial_number: str,
                     if get_device is not None:
                         try:
                             raw = await get_device(device_id)
+                        except asyncio.CancelledError:
+                            raise
                         except Exception:  # noqa: BLE001 - temuan diterima apa adanya
                             raw = None
                 if raw is None:
@@ -2545,6 +4055,18 @@ async def _onu_mgmt_ip(db: AsyncSession, onu: Onu) -> str | None:
     """
     if getattr(onu, "ip_address", None):
         return str(onu.ip_address)
+    # ip_address yang sudah termuat dan kosong adalah jawaban
+    # sah "tidak ada IP": membaca ulang DB hanya untuk
+    # mengonfirmasi kekosongan yang sama membayar satu round
+    # trip per permintaan TR-069 ONU tanpa IP manajemen
+    # (putaran 276 E). Bacaan ulang di bawah hanya untuk
+    # objek yang kolomnya memang belum termuat (identity map
+    # query serial/load_only) atau bukan instans ORM.
+    from sqlalchemy import inspect as _sa_inspect
+
+    state = _sa_inspect(onu, raiseerr=False)
+    if state is not None and "ip_address" not in state.unloaded:
+        return None
     scalar = getattr(db, "scalar", None)
     if scalar is None or getattr(onu, "id", None) is None:
         return None
@@ -2614,6 +4136,51 @@ async def _verified_device(
         raw = await _fetch(device_id)
         if raw is not None:
             if client.serial_matches(onu.serial_number, raw):
+                # Kecocokan serial id tersimpan tidak cukup bila
+                # CPE terdaftar ulang (product class berubah
+                # sesudah firmware): record lama berhenti inform
+                # dan pencarian serial memilih _lastInform
+                # terbaru di antara record berserial sama
+                # (_pick_verified_device), tetapi cabang ini
+                # sebelumnya mengembalikan record lama langsung
+                # sehingga panel menampilkan pohon basi dan
+                # reboot/set-params terantre ke device mati
+                # (putaran 291 D3). Bandingkan dengan pencarian;
+                # kegagalan pencarian tidak membantah bukti
+                # serial positif pohon tersimpan, jadi galatnya
+                # menahan id tersimpan, bukan menggagalkannya.
+                finder = getattr(client, "find_device_id", None)
+                if finder is None:
+                    # Klien palsu tes lama tanpa pencarian
+                    # (pola toleransi _memoized_raw): bukti
+                    # serial pohon tersimpan berdiri sendiri.
+                    return device_id, raw
+                try:
+                    found = await finder(
+                        onu.serial_number, mgmt_ip,
+                        pppoe_username=getattr(
+                            onu, "pppoe_username", None),
+                        budget_s=_remaining(),
+                        allow_stale_refresh=allow_stale_refresh)
+                except acs.AcsError:
+                    return device_id, raw
+                if found and found != device_id:
+                    fresh = _memoized_raw(client, found)
+                    if fresh is None:
+                        fresh = await _fetch(found)
+                    if fresh is not None and client.serial_matches(
+                            onu.serial_number, fresh):
+                        return found, fresh
+                if found == device_id:
+                    # Pencarian memverifikasi device yang sama dan
+                    # fase IP/PPPoE-nya me-refresh subtree WAN:
+                    # pohon segar memo menang atas pohon pra-
+                    # refresh dari _fetch awal (putaran 293),
+                    # kalau tidak derive satu siklus menulis
+                    # mode/IP/kredensial basi.
+                    fresh = _memoized_raw(client, device_id)
+                    if fresh is not None:
+                        return device_id, fresh
                 return device_id, raw
             if client.ip_matches(mgmt_ip, raw):
                 # Kecocokan IP saja (serial pabrik tak berhubungan,
@@ -2630,7 +4197,10 @@ async def _verified_device(
                     budget_s=_remaining(),
                     allow_stale_refresh=allow_stale_refresh)
                 if found == device_id:
-                    return device_id, raw
+                    # Pohon segar memo sesudah refresh pencarian
+                    # menang atas pohon pra-refresh (putaran 293).
+                    fresh = _memoized_raw(client, device_id)
+                    return device_id, fresh if fresh is not None else raw
                 if not found:
                     return None, None
                 device_id = found
@@ -2655,8 +4225,31 @@ async def _verified_device(
                 pppoe_username=getattr(onu, "pppoe_username", None),
                 budget_s=_remaining(),
                 allow_stale_refresh=allow_stale_refresh)
-            if not found or found == device_id:
-                return device_id, raw
+            if found == device_id:
+                # Pohon segar memo sesudah refresh pencarian
+                # menang atas pohon pra-refresh (putaran 293).
+                fresh = _memoized_raw(client, device_id)
+                return device_id, fresh if fresh is not None else raw
+            if not found:
+                # Pencarian tidak menemukan apa-apa bukan bukti
+                # id tersimpan masih milik ONU ini bila pohon
+                # segar sesudah pencarian membuktikan username
+                # PPPoE pelanggan lain: fase PPPoE pencarian
+                # me-refresh kandidat dan menolaknya sebagai konflik
+                # bersih (found None), dan bentuk lama
+                # mengembalikan device itu juga dari cabang
+                # percaya ini sehingga reboot/set-params
+                # mengenai CPE pelanggan lain (putaran 291 D2).
+                # Nilai ulang pohon sesudah pencarian: konflik
+                # terbukti atau device hilang menolak id
+                # tersimpan; tanpa konflik (mis. CPE F660
+                # offline, refresh terantre) id tersimpan tetap
+                # dipercaya seperti sebelumnya.
+                fresh = await _fetch(device_id)
+                if fresh is None or client.pppoe_conflicts(
+                        getattr(onu, "pppoe_username", None), fresh):
+                    return None, None
+                return device_id, fresh
             device_id = found
             # Raw terverifikasi pencarian dipakai ulang lewat memo
             # klien (putaran 72 E): bentuk lama membuangnya lalu
@@ -2704,6 +4297,7 @@ async def _resolve_device_raw(
         db: AsyncSession, onu: Onu, *,
         release_db_before_http: bool = False,
         projection: str | None = None,
+        job=None,
         ) -> tuple[acs.GenieAcsClient, str, dict | None]:
     """Seperti _resolve_device, plus pohon device yang sudah diambil
     saat verifikasi serial: pemanggil yang butuh pohonnya (derive)
@@ -2732,11 +4326,23 @@ async def _resolve_device_raw(
         await release_db_if_clean(db)
     device_id, raw = await _verified_device(
         client, onu, mgmt_ip, projection=projection)
+    if device_id and raw is not None:
+        foreign = await _device_foreign(
+            db, onu, device_id, raw, client, mgmt_ip)
+        if foreign == "holder":
+            raise CommandRejectedError(
+                "The GenieACS device is already bound to another "
+                "active ONU; detach or delete the old ONU first")
+        if foreign is not None:
+            # Bukti ambigu global (putaran 316): aksi tulis dan
+            # derive tidak boleh menyasar CPE tenant lain;
+            # jawab belum terdaftar tanpa menyebut pemegangnya.
+            device_id, raw = None, None
     if not device_id:
         raise CommandRejectedError(
             f"ONU {onu.serial_number} is not yet registered in GenieACS; "
             "install a TR-069 profile and wait for the first inform")
-    # ID ACS melebihi lebar kolom (100) tidak disimpan: menulisnya
+    # ID ACS melebihi lebar kolom tidak disimpan: menulisnya
     # meledakkan flush dan menggagalkan aksi yang sebenarnya sah;
     # pencarian berikutnya tetap menemukan device lewat serial.
     # ID terverifikasi yang berubah di-commit deterministik di sini:
@@ -2746,30 +4352,75 @@ async def _resolve_device_raw(
     # Pada titik resolusi belum ada tulisan job lain yang tertunda,
     # dan menyimpan identitas terverifikasi tidak mengklaim aksi ACS
     # berikutnya berhasil.
-    if len(device_id) <= 100 and onu.genieacs_device_id != device_id:
+    if len(device_id) <= GENIEACS_DEVICE_ID_MAX_LEN and onu.genieacs_device_id != device_id:
         # Simpan binding di bawah kunci device (269 C6) dan
         # verifikasi ulang keberadaannya: cleanup yang memegang
         # kunci bisa menghapus device ini sesudah verifikasi di
-        # atas. Kunci tidak didapat = lewati penyimpanan (resolusi
-        # berikutnya menyimpannya); device hilang = belum
-        # terdaftar, sama seperti pencarian tidak menemukan.
-        if await lock_acs_device(db, device_id):
-            if await client.get_device(device_id) is None:
-                raise CommandRejectedError(
-                    f"ONU {onu.serial_number} is not yet registered in GenieACS; "
-                    "install a TR-069 profile and wait for the first inform")
-            if await _active_genieacs_holder(
-                    db, device_id, onu.id) is not None:
-                raise CommandRejectedError(
-                    "The GenieACS device is already bound to another "
-                    "active ONU; detach or delete the old ONU first")
-            onu.genieacs_device_id = device_id
-            await db.commit()
+        # atas. Kunci tidak didapat = galat sesaat untuk retry
+        # (putaran 316, kontrak lock_acs_device): bentuk lama
+        # melewati penyimpanan tetapi tetap mengembalikan
+        # device untuk dieksekusi aksi, sehingga cek pemegang
+        # binding tidak pernah berjalan pada jalur itu.
+        # Device hilang = belum terdaftar, sama seperti
+        # pencarian tidak menemukan.
+        if not await lock_acs_device(db, device_id):
+            raise DriverError(
+                "The GenieACS device is busy with another "
+                "operation; try again in a moment")
+        if await client.get_device(device_id) is None:
+            raise CommandRejectedError(
+                f"ONU {onu.serial_number} is not yet registered in GenieACS; "
+                "install a TR-069 profile and wait for the first inform")
+        if await _active_genieacs_holder(
+                db, device_id, onu.id) is not None:
+            raise CommandRejectedError(
+                "The GenieACS device is already bound to another "
+                "active ONU; detach or delete the old ONU first")
+        # Fencing klaim jalur job (putaran 295): zombie yang
+        # klaimnya berpindah tidak boleh mempersist ulang
+        # record lama sesudah klaim pengganti/panel commit
+        # record baru. Pola _fenced_wan_commit.
+        if job is not None and not await job_repo.claim_owned(
+                db, job.id, getattr(job, "started_at", None)):
+            await db.rollback()
+            raise DriverError(
+                "The job was superseded by a newer claim; the "
+                "device binding was discarded")
+        displaced = onu.genieacs_device_id
+        onu.genieacs_device_id = device_id
+        await _enqueue_displaced_cleanup(
+            db, onu, displaced, device_id,
+            created_by=getattr(job, "created_by", None))
+        await db.commit()
     return client, device_id, raw
 
 
-async def _resolve_device(db: AsyncSession, onu: Onu) -> tuple[acs.GenieAcsClient, str]:
-    client, device_id, _raw = await _resolve_device_raw(db, onu)
+async def _enqueue_displaced_cleanup(db: AsyncSession, onu: Onu,
+                                     old_id: str | None, new_id: str,
+                                     created_by: int | None) -> None:
+    """Antrekan cleanup record ACS yang terdisplace binding baru.
+
+    CPE yang terdaftar ulang (product class berubah, factory
+    reset) membuat record GenieACS baru; binding berpindah ke
+    record baru dan record lama yatim tanpa batas, membesarkan
+    permukaan ambiguitas fallback IP/PPPoE dan membuat binding
+    berflip-flop bila record lama inform lagi (putaran 295).
+    Cleanup handler menjaga adopsi ulang: bila binding kembali
+    ke record lama sebelum cleanup berjalan, penghapusan
+    dilewati; record yang terhapus selagi CPE hidup dibuat
+    ulang GenieACS pada inform berikutnya. Caller yang commit
+    (enqueue tidak commit), jadi binding dan cleanup-nya
+    atomik dalam satu transaksi.
+    """
+    if old_id and old_id != new_id:
+        await enqueue_device_cleanup(
+            db, olt_id=onu.olt_id, onu_id=onu.id, device_id=old_id,
+            created_by=created_by)
+
+
+async def _resolve_device(db: AsyncSession, onu: Onu,
+                          job=None) -> tuple[acs.GenieAcsClient, str]:
+    client, device_id, _raw = await _resolve_device_raw(db, onu, job=job)
     return client, device_id
 
 
@@ -2795,9 +4446,22 @@ def _section_refresh_path(section: str, payload: dict) -> str | None:
             return None
         return ("InternetGatewayDevice.LANDevice.1.WLANConfiguration."
                 f"{wlan_index}")
-    if section in ("ppp", "ip", "port_forward"):
+    if section in ("ppp", "ip"):
         base_path = payload.get("base_path")
         return base_path if isinstance(base_path, str) and base_path else None
+    if section == "port_forward":
+        base_path = payload.get("base_path")
+        if isinstance(base_path, str) and base_path:
+            return base_path
+        # Update/delete tidak membawa base_path (validator
+        # menolaknya): turunkan subtree WAN dari path instance
+        # supaya panel menampilkan keadaan aturan terbaru
+        # sesudah toggle/hapus, bukan nilai lama.
+        fields = payload.get("fields")
+        path = fields.get("path") if isinstance(fields, dict) else None
+        if isinstance(path, str) and _PORT_MAPPING_PATH_RE.fullmatch(path):
+            return path.rsplit(".PortMapping.", 1)[0]
+        return None
     paths = {
         "security": "InternetGatewayDevice.UserInterface",
         "security_fh": "InternetGatewayDevice.X_FH_ACL",
@@ -2808,6 +4472,90 @@ def _section_refresh_path(section: str, payload: dict) -> str | None:
         "wan_mode": "InternetGatewayDevice.WANDevice.1",
     }
     return paths.get(section)
+
+
+# Field WLAN yang nilai terbaca-baliknya sebanding langsung
+# dengan kiriman (kunci ringkasan device_summary sama dengan
+# kunci field): field lain (password, security, bandwidth,
+# wireless_mode, vlan, beacon_type, standard, wmm) tidak punya
+# bacaan sebanding yang jujur, jadi tidak dinilai di sini.
+_WLAN_READBACK_KINDS = {
+    "ssid": "string", "enable": "bool", "auto_channel": "bool",
+    "channel": "int", "tx_power": "int",
+    "ssid_broadcast": "bool", "regulatory_domain": "string",
+    "radio_enabled": "bool", "mac_filter": "bool",
+    "max_devices": "int",
+}
+
+
+async def _verify_wlan_readback(
+        client, device_id: str, payload: dict, fields: dict,
+        sent: list[str]) -> tuple[list[str], list[str]]:
+    """(field terbaca-balik berbeda, field belum terverifikasi).
+
+    Item 18 antrean test ONU: FiberHome HG6045F3 menerima
+    setParameterValues AutoChannelEnable false dan
+    TransmitPower 60 tanpa fault (fault per parameter memang
+    tidak ditelan _send_per_field), tetapi tidak menerapkannya
+    pada WLAN 2; channel dalam kiriman yang sama terpasang.
+    Job yang hanya menilai penerimaan ACS berakhir success
+    diam. Sesudah kiriman diterima, subtree WLAN di-refresh
+    dan field sebanding dibandingkan dengan bacaan perangkat:
+    berbeda (termasuk tidak terbaca) adalah kegagalan per
+    field yang jujur. Refresh yang hanya terantre/gagal atau
+    entri WLAN absen berarti belum terverifikasi, dicatat apa
+    adanya, bukan diklaim terpasang (pola refresh_pending
+    putaran 291). Channel tidak dinilai bila auto_channel
+    aktif atau channel 0 terkirim: perangkat memilih channel
+    sendiri pada keadaan itu.
+    """
+    comparable = []
+    for key in sent:
+        if key not in _WLAN_READBACK_KINDS:
+            continue
+        if key == "channel" and (
+                _strict_bool(fields.get("auto_channel")) is True
+                or _strict_int(fields.get("channel")) == 0):
+            continue
+        comparable.append(key)
+    if not comparable:
+        return [], []
+    index = _payload_int_or_default(
+        payload.get("wlan_index"), "wlan_index", 1, 32)
+    refresh = getattr(client, "refresh", None)
+    get_device = getattr(client, "get_device", None)
+    if refresh is None or get_device is None:
+        return [], comparable
+    try:
+        queued = await refresh(
+            device_id,
+            "InternetGatewayDevice.LANDevice.1.WLANConfiguration."
+            f"{index}")
+        if queued:
+            return [], comparable
+        raw = await get_device(device_id)
+    except asyncio.CancelledError:
+        raise
+    except Exception:  # noqa: BLE001 - belum terverifikasi
+        return [], comparable
+    entry = next(
+        (w for w in (acs.device_summary(raw).get("wlan") or [])
+         if w.get("index") == index), None) \
+        if isinstance(raw, dict) else None
+    if entry is None:
+        return [], comparable
+    mismatch = []
+    for key in comparable:
+        kind = _WLAN_READBACK_KINDS[key]
+        want = fields.get(key)
+        got = entry.get(key)
+        if kind == "bool":
+            want, got = _strict_bool(want), _strict_bool(got)
+        elif kind == "int":
+            want, got = _strict_int(want), _strict_int(got)
+        if want is None or got is None or want != got:
+            mismatch.append(key)
+    return mismatch, []
 
 
 async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
@@ -2845,9 +4593,12 @@ async def derive_wan_modes(db: AsyncSession, onu: Onu) -> dict | None:
                 device_id,
                 timeout=min(10.0, remaining),
                 projection=acs.WAN_PROJECTION)
+    except asyncio.CancelledError:
+        raise
     except Exception:
         return None
-    derived = _derive_from_device(device)
+    derived = _derive_from_device(
+        device, internet_vlan=getattr(onu, "wan_vlan", None))
     if derived:
         derived["_fetched_at"] = fetched_at
     return derived
@@ -2894,6 +4645,66 @@ def _wan_vlan_proven_absent(entry) -> bool:
     return entry.get("vlan_untagged") is True
 
 
+def _static_trio_state(ip, entry) -> tuple[str | None, str | None, bool]:
+    """Keadaan trio statis ACS: (mask, gateway, terbukti).
+
+    Mask/gateway entri wan_entries sudah tervalidasi per-field
+    (mask kontigu, gateway IPv4 host), tetapi kesatuan trio
+    (gateway di subnet, IP bukan jaringan/broadcast/gateway)
+    belum: trio mustahil dari pohon sebagian tidak boleh
+    disimpan sebagai trio perangkat (putaran 282).
+
+    Gateway/mask yang dilaporkan kosong eksplisit (penanda
+    gateway_absent/mask_absent dari wan_entries, putaran 285)
+    adalah bukti perangkat tidak memasangnya: mask sah
+    ber-gateway terbukti absen disimpan dengan gateway kosong,
+    dan mask terbukti absen mengosongkan keduanya. Bentuk lama
+    menjawab tidak terbukti untuk kedua keadaan itu sehingga
+    mask/gateway simpanan lama bertahan menempel pada IP baru
+    dan modal Mode ONU/Mgmt IP mem-prefill trio yang tidak ada
+    di perangkat (paritas perbaikan CLI putaran 284).
+    Parameter absen atau token rusak tetap tidak terbukti:
+    simpanan lama bertahan.
+    """
+    if not ip:
+        return None, None, False
+    if entry.get("mask_absent") is True:
+        return None, None, True
+    subnet_mask = entry.get("subnet_mask")
+    if not subnet_mask:
+        return None, None, False
+    if entry.get("gateway_absent") is True:
+        try:
+            _ip, mask, _gw = normalize_static_ipv4(
+                ip, subnet_mask, None, ip_label="IP Address",
+                gateway_required=False)
+        except StaticIpv4Error:
+            return None, None, False
+        return mask, None, True
+    gateway = entry.get("gateway")
+    if not gateway:
+        return None, None, False
+    try:
+        _ip, mask, gw = normalize_static_ipv4(
+            ip, subnet_mask, gateway, ip_label="IP Address")
+    except StaticIpv4Error:
+        return None, None, False
+    return mask, gw, True
+
+
+def _connection_request_ip(device) -> str | None:
+    """Host ConnectionRequestURL sebagai IP, None bila tidak terbaca."""
+    for root in ("InternetGatewayDevice", "Device"):
+        url = acs.tree_get(
+            device, f"{root}.ManagementServer.ConnectionRequestURL")
+        if url:
+            host = str(url).split("://", 1)[-1].split("/")[0].split(":")[0]
+            ip = _as_wan_ip(host)
+            if ip:
+                return ip
+    return None
+
+
 def _derive_mgmt_ip(device, summary) -> dict:
     """IP manajemen dari pohon ACS: koneksi manajemen (TR069/MGMT)
     lebih dulu, host ConnectionRequestURL sebagai cadangan.
@@ -2909,34 +4720,91 @@ def _derive_mgmt_ip(device, summary) -> dict:
         text = f"{e.get('name') or ''} {e.get('service_list') or ''}".upper()
         if any(m in text for m in ("TR069", "TR-069", "MGMT", "MANAGEMENT")):
             cands.append(e)
-    cands.sort(key=lambda e: e.get("connection_status") != "Connected")
-    for e in cands:
-        ip = _as_wan_ip(e.get("external_ip"))
-        if ip:
-            addressing = str(e.get("addressing_type") or "").lower()
-            out = {"ip_address": ip}
+    # Kandidat layak: Enable eksplisit false mengeluarkan
+    # koneksi seperti pick() WAN (putaran 293) — koneksi
+    # manajemen nonaktif berstatus Connected basi di pohon
+    # tidak memegang IP, dan IP-nya tidak boleh menyumbang
+    # ip_address. IP pada koneksi berstatus akhir terputus
+    # juga sisa basi pohon sebagian (289 D1).
+    eligible = [e for e in cands
+                if not _wan_enable_is_false(e.get("enable"))
+                and not _wan_ip_proven_absent(e)]
+    with_ip = [(e, _as_wan_ip(e.get("external_ip"))) for e in eligible]
+    with_ip = [(e, ip) for e, ip in with_ip if ip]
+    connected = [(e, ip) for e, ip in with_ip
+                 if _wan_status_is_connected(e.get("connection_status"))]
+    chosen = connected or with_ip
+    # Nama koneksi bukan bukti layanan manajemen (item 23
+    # antrean test ONU): koneksi WAN internet statis bisa
+    # bernama 1_TR069_R_VID_<vlan internet> sesudah VLAN-nya
+    # diganti, dan IP statisnya lalu disajikan sebagai
+    # ip_address manajemen padahal ACS menjangkau perangkat
+    # lewat host ConnectionRequestURL yang berbeda. Host
+    # privat ConnectionRequestURL adalah alamat manajemen
+    # yang benar-benar dipakai ACS: kandidat ber-IP lain
+    # bukan koneksi manajemen, mode/trio-nya tidak ikut
+    # diambil. Host publik bisa hasil NAT, jadi tidak dipakai
+    # menolak kandidat.
+    conn_req_ip = _connection_request_ip(device)
+    if conn_req_ip and ipaddress.ip_address(conn_req_ip).is_private:
+        matching = [(e, ip) for e, ip in chosen if ip == conn_req_ip]
+        if chosen and not matching:
+            return {"ip_address": conn_req_ip}
+        chosen = matching or chosen
+    if len({ip for _e, ip in chosen}) > 1:
+        # Dua kandidat ber-IP berbeda: yang pertama menang
+        # tanpa penanda ambiguitas menulis IP yang mungkin
+        # milik koneksi lain (putaran 293). Tidak terbaca:
+        # DB dipertahankan, ConnectionRequestURL yang sama
+        # basinya tidak dipakai menebak.
+        return {}
+    for e, ip in chosen:
+        addressing = str(e.get("addressing_type") or "").strip().lower()
+        out = {"ip_address": ip}
+        if addressing in ("dhcp", "static"):
+            out["mgmt_ip_mode"] = addressing
+        if addressing == "static":
+            # Trio manajemen terbaca perangkat (putaran 282):
+            # hanya keadaan trio terbukti yang disimpan,
+            # termasuk mask/gateway terbukti absen (285);
+            # trio mustahil dari pohon sebagian bukan bukti
+            # trio perangkat.
+            mask, gw, proven = _static_trio_state(ip, e)
+            if proven:
+                out["mgmt_subnet_mask"] = mask
+                out["mgmt_gateway"] = gw
+                out["_mgmt_trio_proven"] = True
+        return out
+    if cands and all(
+            _wan_enable_is_false(e.get("enable"))
+            or _wan_ip_proven_absent(e) for e in cands):
+        # WAN manajemen nonaktif/terputus tetapi ACS masih tahu
+        # IP terakhirnya: IP itu tetap tampil sebagai last
+        # known berpenanda basi, bukan dikosongkan (perintah
+        # pemilik 2026-12-14, ONU 7266: ACS tahu IP manajemen
+        # tetapi chip Mgmt IP kosong karena Enable=False).
+        # Ketiadaan di satu sumber tidak menghapus IP yang
+        # diketahui sumber lain (CLI ip-host atau ACS).
+        stale = [(e, _as_wan_ip(e.get("external_ip"))) for e in cands]
+        stale = [(e, ip) for e, ip in stale if ip]
+        if len({ip for _e, ip in stale}) == 1:
+            e, ip = stale[0]
+            out = {"ip_address": ip, "_mgmt_ip_stale": True,
+                   "_mgmt_ip_proven_absent": True}
+            addressing = str(
+                e.get("addressing_type") or "").strip().lower()
             if addressing in ("dhcp", "static"):
                 out["mgmt_ip_mode"] = addressing
             return out
-    if cands and all(_wan_ip_proven_absent(e) for e in cands):
-        # Semua koneksi manajemen terbukti terputus dan tidak
-        # membawa IP: IP manajemen lama terbukti basi.
-        # ConnectionRequestURL tidak dipakai sebagai cadangan di
-        # sini: host-nya adalah alamat terakhir yang diketahui
-        # ACS, persis nilai basi yang harus dikosongkan.
         return {"_mgmt_ip_proven_absent": True}
-    for root in ("InternetGatewayDevice", "Device"):
-        url = acs.tree_get(
-            device, f"{root}.ManagementServer.ConnectionRequestURL")
-        if url:
-            host = str(url).split("://", 1)[-1].split("/")[0].split(":")[0]
-            ip = _as_wan_ip(host)
-            if ip:
-                return {"ip_address": ip}
+    conn_req_ip = _connection_request_ip(device)
+    if conn_req_ip:
+        return {"ip_address": conn_req_ip}
     return {}
 
 
-def _derive_from_device(device) -> dict | None:
+def _derive_from_device(device, mgmt_vlan=None,
+                        internet_vlan=None) -> dict | None:
     if not device:
         return None
     # Derive hanya membaca entri PPP/IP: ringkasan penuh ikut
@@ -2951,19 +4819,39 @@ def _derive_from_device(device) -> dict | None:
     # bukan mode aktif: utamakan enabled+Connected, lalu enabled;
     # hanya bukan-internet atau hanya nonaktif berarti mode tidak
     # terbaca (None jujur).
-    def pick(entries):
-        cands = [e for e in entries
-                 if not _is_non_internet_wan(e.get("name"),
-                                             e.get("service_list"))]
+    # VLAN manajemen bisa dibuktikan pohon itu sendiri:
+    # koneksi manajemen terbukti (nama/service) membawa
+    # VLAN-nya, koneksi unknown ber-VLAN sama ikut manajemen.
+    if mgmt_vlan is None:
+        proven_mgmt_vlans = {
+            _as_vlan(e.get("vlan"))
+            for e in (summary.get("ppp") or []) + (summary.get("ip") or [])
+            if _is_non_internet_wan(e.get("name"), e.get("service_list"))
+            and _as_vlan(e.get("vlan")) is not None}
+        if len(proven_mgmt_vlans) == 1:
+            mgmt_vlan = proven_mgmt_vlans.pop()
+
+    def classify(entry, kind=None):
+        return acs.wan_classification(
+            entry.get("name"), entry.get("service_list"),
+            entry.get("vlan"), mgmt_vlan, internet_vlan,
+            username=entry.get("username"), kind=kind)
+
+    def pick(entries, kind=None):
+        # Hanya internet terbukti yang jadi sumber mode/IP/
+        # VLAN WAN. Unknown bisa WAN manajemen yang nama dan
+        # service list-nya belum terbaca; mengadopsinya
+        # menulis IP/VLAN manajemen ke kolom WAN (ONU 7266).
+        cands = [e for e in entries if classify(e, kind) == "internet"]
         # Enable belum terbaca (None) bukan nonaktif: pohon ACS yang
         # belum di-refresh tidak memuat nilainya. Hanya nilai False
         # eksplisit yang mengeluarkan koneksi dari pilihan.
         enabled = [e for e in cands
-                   if e.get("enable") not in _WAN_FALSE_FORMS]
+                   if not _wan_enable_is_false(e.get("enable"))]
         if not enabled:
             return None
         return next((e for e in enabled
-                     if e.get("connection_status") == "Connected"), enabled[0])
+                     if _wan_status_is_connected(e.get("connection_status"))), enabled[0])
 
     def onu_mode_of(entry) -> str | None:
         # Mode ONU hanya terbaca dari ConnectionType yang dikenal
@@ -2972,14 +4860,14 @@ def _derive_from_device(device) -> dict | None:
         # karangan — pohon ACS yang belum di-refresh tidak memuat
         # parameternya, dan menulis routing dari ketiadaan itu
         # menimpa mode bridging sah di DB.
-        ctype = str(entry.get("connection_type") or "").lower()
+        ctype = str(entry.get("connection_type") or "").strip().lower()
         if "bridg" in ctype:
             return "bridging"
         if "rout" in ctype:
             return "routing"
         return None
 
-    ppp = pick(summary.get("ppp") or [])
+    ppp = pick(summary.get("ppp") or [], "ppp")
     if ppp:
         # Koneksi PPP sendiri membuktikan mode PPPoE; routing vs
         # bridging tetap butuh ConnectionType terbaca. PPP bridged
@@ -2996,15 +4884,23 @@ def _derive_from_device(device) -> dict | None:
                 "onu_mode": "bridging",
                 "wan_mode": "bridging",
                 "pppoe_username": None,
-                "wan_ip_address": None,
-                "_wan_ip_proven_absent": True,
+                # IP terakhir diketahui tetap tampil berpenanda
+                # basi, tidak dikosongkan (perintah pemilik
+                # 2026-12-14: IP dari CLI/ACS harus tampil).
+                "wan_ip_address": _as_wan_ip(ppp.get("external_ip")),
+                "_wan_ip_stale": True,
                 "wan_vlan": _as_vlan(ppp.get("vlan")),
                 **mgmt,
             }
             if _wan_vlan_proven_absent(ppp):
                 out["_wan_vlan_proven_absent"] = True
             return out
+        # IP pada koneksi berstatus akhir terputus adalah sisa
+        # basi (289 D1): status membuktikan IP tidak terpasang,
+        # jadi IP-nya tidak dipercaya dan kolom lama dikosongkan
+        # lewat penanda proven-absent, bukan hanya bila IP absen.
         wan_ip = _as_wan_ip(ppp.get("external_ip"))
+        wan_ip_stale = _wan_ip_proven_absent(ppp) and bool(wan_ip)
         out = {
             "onu_mode": onu_mode,
             "wan_mode": "pppoe",
@@ -3014,15 +4910,15 @@ def _derive_from_device(device) -> dict | None:
             "wan_vlan": _as_vlan(ppp.get("vlan")),
             **mgmt,
         }
-        if wan_ip is None and _wan_ip_proven_absent(ppp):
-            out["_wan_ip_proven_absent"] = True
+        if wan_ip_stale:
+            out["_wan_ip_stale"] = True
         if _wan_vlan_proven_absent(ppp):
             out["_wan_vlan_proven_absent"] = True
         return out
-    ip = pick(summary.get("ip") or [])
+    ip = pick(summary.get("ip") or [], "ip")
     if ip:
         onu_mode = onu_mode_of(ip)
-        addressing = str(ip.get("addressing_type") or "").lower()
+        addressing = str(ip.get("addressing_type") or "").strip().lower()
         # AddressingType adalah satu-satunya bukti dhcp vs static:
         # nilai absen/tak dikenal (pohon belum di-refresh) berarti
         # mode WAN tidak terbaca, bukan dhcp karangan. Bentuk lama
@@ -3035,25 +4931,122 @@ def _derive_from_device(device) -> dict | None:
             wan_mode = addressing
         else:
             wan_mode = None
+        # IP basi pada status akhir terputus tidak dipercaya
+        # (289 D1, cermin cabang PPP).
         wan_ip = _as_wan_ip(ip.get("external_ip"))
+        wan_ip_stale = _wan_ip_proven_absent(ip) and bool(wan_ip)
+        # Lease DHCP terbukti dari mask/gateway/DNS yang ikut
+        # dilaporkan koneksi (item 13 antrean test ONU): sesudah
+        # authorize Routing DHCP, satu-satunya WANIPConnection
+        # VLAN internet membawa ExternalIPAddress persis IP
+        # management tanpa mask/gateway/DNS, yaitu sisa alamat
+        # manajemen lama di pohon ACS, bukan lease VLAN WAN.
+        # Penjaga sempit: hanya DHCP yang IP-nya sama dengan IP
+        # management terbaca dan tanpa bukti lease yang ditolak
+        # (wan_ip kosong jujur + proven-absent membersihkan
+        # simpanan basi). IP berbeda tanpa mask/gateway adalah
+        # pohon sebagian dan tetap dipercaya; statis/PPPoE yang
+        # IP-nya memang sama tidak disentuh. Penanda lease
+        # terbukti ikut derived supaya titik simpan
+        # apply_derived_wan bisa membedakan lease sah yang
+        # kebetulan sama dari sisa basi cache lama.
+        lease_proven = bool(ip.get("subnet_mask")
+                            or ip.get("gateway") or ip.get("dns"))
+        # Penjaga yang sama berlaku saat AddressingType tidak
+        # terbaca (item 15): authorize Bridging management
+        # static menyisakan satu WANIPConnection ber-external_ip
+        # IP management dengan addressing/mask/gateway/DNS/VLAN
+        # kosong, dan syarat wan_mode dhcp item 13 tidak pernah
+        # terpenuhi sehingga IP management disajikan sebagai
+        # WAN. Tabrakan dinilai dari buktinya, bukan label
+        # modenya: IP sama dengan management tanpa bukti
+        # lease/trio bukan WAN terbukti pada mode apa pun di
+        # cabang IP ini (statis bertrio terbukti lolos lewat
+        # lease_proven, PPPoE cabang terpisah tidak disentuh).
+        mgmt_collision = (
+            wan_ip is not None
+            and wan_ip == mgmt.get("ip_address")
+            and not lease_proven)
+        if mgmt_collision:
+            wan_ip = None
         out = {
             "onu_mode": onu_mode,
             "wan_mode": wan_mode,
             "pppoe_username": None,
             # Bridging terbukti mengosongkan IP WAN lama seperti
             # cabang PPP (koneksi bridged tidak memegang IP WAN
-            # ONU ini); mode lain hanya pada status akhir
-            # terputus tanpa IP terbaca (215 D2).
-            "wan_ip_address": None if wan_mode == "bridging" else wan_ip,
+            # ONU ini); mode lain pada status akhir terputus,
+            # IP basi di pohon pun tidak menahannya (289 D1).
+            "wan_ip_address": wan_ip,
             "wan_vlan": _as_vlan(ip.get("vlan")),
             **mgmt,
         }
-        if wan_mode == "bridging" or (
-                wan_ip is None and _wan_ip_proven_absent(ip)):
+        if wan_mode == "static":
+            # Trio WAN terbaca perangkat (putaran 282): hanya
+            # keadaan trio terbukti yang disimpan, termasuk
+            # mask/gateway terbukti absen (285); DNS primer
+            # adalah token pertama daftar DNSServers
+            # tervalidasi (kolom wan_dns satu DNS, cermin
+            # primary-dns OMCI).
+            mask, gw, proven = _static_trio_state(wan_ip, ip)
+            if proven:
+                out["wan_subnet_mask"] = mask
+                out["wan_gateway"] = gw
+                out["_wan_trio_proven"] = True
+                dns = ip.get("dns")
+                if isinstance(dns, str) and dns:
+                    # DNSServers adalah daftar: primer masuk
+                    # wan_dns, sisanya wan_dns_secondary (putaran
+                    # 284). Daftar hanya terbukti utuh bila
+                    # semua token mentah perangkat sah
+                    # (dns_complete, putaran 287 D4): token
+                    # rusak/IPv6 yang dibuang saringan
+                    # _dns_or_none menggeser posisi sekunder,
+                    # jadi daftar tersaring tidak boleh diklaim
+                    # terbukti dan mengosongkan simpanan.
+                    # Token pertama sah membuktikan primernya
+                    # saja; sekunder simpanan bertahan.
+                    parts = [p.strip() for p in dns.split(",")
+                             if p.strip()]
+                    if parts and ip.get("dns_complete") is True:
+                        out["wan_dns"] = parts[0]
+                        out["wan_dns_secondary"] = (
+                            ",".join(parts[1:]) or None)
+                        out["_wan_dns_list_proven"] = True
+                    elif parts and ip.get("dns_first_valid") is True:
+                        out["wan_dns"] = parts[0]
+                elif ip.get("dns_absent") is True:
+                    # Daftar DNS kosong terbukti (285): primer
+                    # dan sekunder simpanan lama sama-sama basi.
+                    out["wan_dns"] = None
+                    out["wan_dns_secondary"] = None
+                    out["_wan_dns_list_proven"] = True
+        if wan_mode == "dhcp" and lease_proven:
+            out["_wan_lease_proven"] = True
+        if wan_mode == "bridging" or wan_ip_stale:
+            out["_wan_ip_stale"] = True
+        if mgmt_collision:
             out["_wan_ip_proven_absent"] = True
         if _wan_vlan_proven_absent(ip):
             out["_wan_vlan_proven_absent"] = True
         return out
+    entries_all = (summary.get("ppp") or []) + (summary.get("ip") or [])
+    if entries_all and not any(
+            classify(e) == "unknown"
+            and not _wan_enable_is_false(e.get("enable"))
+            for e in entries_all):
+        # Subtree WAN terbaca tetapi tidak ada koneksi internet
+        # aktif di dalamnya, hanya koneksi non-internet
+        # (management/VOIP/IPTV) atau yang nonaktif: PPP/IP
+        # internet terbukti kosong di pohon ini (item 20,
+        # sesudah reboot hanya 1_TR069_R_VID_100 yang terbaca).
+        # Penanda terpisah dari _wan_ip_proven_absent karena
+        # pengosongan wan_ip bergantung mode tersimpan di titik
+        # simpan: PPPoE yang PPP-nya hilang IP-nya basi, IP
+        # statis adalah niat operator yang tidak boleh dihapus
+        # pohon ini. Pohon tanpa entri WAN sama sekali adalah
+        # pohon sebagian dan tidak membuktikan apa pun.
+        return {**mgmt, "_internet_wan_absent": True}
     return mgmt or None
 
 
@@ -3066,6 +5059,14 @@ def _derive_from_device(device) -> dict | None:
 # supaya frontend mengambil ulang.
 _DERIVE_CACHE: dict[int, tuple[float, str | None, dict | None]] = {}
 _DERIVE_TASKS: dict[int, asyncio.Task] = {}
+# Derive yang sedang berjalan dalam jendela tunggu awal, berkunci
+# identitas penuh (id, device_id, serial): pendaftaran hanya
+# sesudah batas tunggu lewat (bentuk lama) membuat dua buka
+# Detail ONU bersamaan sama-sama menembak NBI untuk CPE yang
+# sama (putaran 334 E). Kunci identitas mencegah pemanggil
+# sesudah replace ikut memakai derive CPE lama.
+_DERIVE_INFLIGHT: dict[tuple, asyncio.Task] = {}
+_DERIVE_CACHE_MAX = 256
 _DERIVE_TTL_S = 60.0
 _DERIVE_WAIT_S = 2.0
 
@@ -3098,13 +5099,24 @@ def _store_derive_cache(onu_id: int, device_id: str | None,
     if isinstance(derived, dict) and "pppoe_password" in derived:
         stored = {k: v for k, v in derived.items()
                   if k != "pppoe_password"}
-    if len(_DERIVE_CACHE) > 256:
+    if len(_DERIVE_CACHE) > _DERIVE_CACHE_MAX:
         now_mono = _time.monotonic()
         expired = [k for k, (ts, _d, _v) in _DERIVE_CACHE.items()
                    if now_mono - ts >= _DERIVE_TTL_S]
         for k in expired:
             del _DERIVE_CACHE[k]
     _DERIVE_CACHE[onu_id] = (_time.monotonic(), device_id, stored)
+    # Plafon keras (putaran 334 E): sapuan kedaluwarsa saja
+    # tidak membuang apa pun selagi semua entri masih segar,
+    # jadi membuka banyak ONU berbeda dalam satu jendela TTL
+    # menumbuhkan cache melewati ambang tanpa batas. Entri
+    # tertua terbuang pola cache devices/faults GenieACS;
+    # yang terbuang hanya kehilangan jalan pintas basi.
+    while len(_DERIVE_CACHE) > _DERIVE_CACHE_MAX:
+        oldest = min(
+            (kv for kv in _DERIVE_CACHE.items() if kv[0] != onu_id),
+            key=lambda kv: kv[1][0])[0]
+        del _DERIVE_CACHE[oldest]
 
 
 def _derive_session_factory():
@@ -3120,28 +5132,125 @@ def apply_derived_wan(onu: Onu, derived: dict) -> bool:
     True bila ada kolom berubah.
     """
     changed = False
+    # Mode dan trio manajemen milik OMCI ip-host 2 (tulis balik
+    # mgmt-ip + sinkron CLI), bukan AddressingType ACS (putaran
+    # 391, item 11 test ONU): FiberHome HG6045F3 mengubah
+    # AddressingType menjadi Static saat ip-host 2 statis, tetapi
+    # kembali ke dhcp-enable tidak mengubahnya kembali, jadi
+    # derive menimpa mode dhcp hasil job sukses menjadi static
+    # beserta trio lama tiap Detail dibuka. ACS hanya sumber IP
+    # lease manajemen; mode/trio derive hanya mengisi baris yang
+    # modenya belum dikenal.
+    mgmt_mode_known = getattr(onu, "mgmt_ip_mode", None) in (
+        "dhcp", "static", "inactive")
+    # Penjaga tabrakan IP management di titik simpan (item 13
+    # dan 15): derived bisa datang dari cache sebelum penjaga
+    # derive ada. WAN tanpa bukti lease/trio yang IP-nya persis
+    # IP management (derived maupun simpanan) adalah sisa
+    # alamat manajemen, bukan WAN VLAN internet, termasuk saat
+    # wan_mode tidak terbaca pada Bridging management static:
+    # jangan ditulis, dan simpanan yang sama dibersihkan di
+    # bawah. PPPoE tidak disentuh; statis bertrio terbukti
+    # lolos lewat penanda trio/mask/gateway/DNS derived.
+    _derived_wan_ip = derived.get("wan_ip_address")
+    _mgmt_ips = {str(v) for v in (derived.get("ip_address"),
+                                  getattr(onu, "ip_address", None)) if v}
+    _wan_proven = bool(
+        derived.get("_wan_lease_proven")
+        or derived.get("_wan_trio_proven")
+        or derived.get("wan_subnet_mask")
+        or derived.get("wan_gateway")
+        or derived.get("wan_dns"))
+    mgmt_collision = (
+        derived.get("wan_mode") != "pppoe" and bool(_derived_wan_ip)
+        and str(_derived_wan_ip) in _mgmt_ips
+        and not _wan_proven)
     for field in ("onu_mode", "wan_mode", "pppoe_username",
                   "wan_ip_address", "wan_vlan",
-                  "ip_address", "mgmt_ip_mode"):
+                  "ip_address", "mgmt_ip_mode",
+                  "wan_subnet_mask", "wan_gateway", "wan_dns",
+                  "mgmt_subnet_mask", "mgmt_gateway"):
+        if mgmt_mode_known and field in (
+                "mgmt_ip_mode", "mgmt_subnet_mask", "mgmt_gateway"):
+            continue
+        if mgmt_collision and field == "wan_ip_address":
+            continue
         value = derived.get(field)
         if value and getattr(onu, field, None) != value:
             setattr(onu, field, value)
             changed = True
-    # IP terbukti absen dikosongkan (putaran 215 D2): penanda
-    # hanya lahir dari bukti perangkat (bridging terbukti atau
-    # status akhir terputus tanpa IP), bukan dari pohon sebagian,
-    # jadi pengosongan ini tidak mengarang ketiadaan. IP basi
-    # yang bertahan menautkan operator ke alamat yang bisa sudah
-    # milik pelanggan lain.
-    if derived.get("_wan_ip_proven_absent")\
-            and not derived.get("wan_ip_address")\
-            and getattr(onu, "wan_ip_address", None) is not None:
+    # Keadaan trio terbukti (putaran 285): mask/gateway mengikuti
+    # perangkat persis, termasuk kosong terbukti; tanpa penanda
+    # terbukti simpanan lama bertahan (pohon sebagian bukan
+    # bukti trio dilepas).
+    if derived.get("_wan_trio_proven"):
+        for field in ("wan_subnet_mask", "wan_gateway"):
+            if getattr(onu, field, None) != derived.get(field):
+                setattr(onu, field, derived.get(field))
+                changed = True
+    if derived.get("_mgmt_trio_proven") and not mgmt_mode_known:
+        for field in ("mgmt_subnet_mask", "mgmt_gateway"):
+            if getattr(onu, field, None) != derived.get(field):
+                setattr(onu, field, derived.get(field))
+                changed = True
+    # Daftar DNS terbaca utuh (putaran 284): primer dan sekunder
+    # mengikuti daftar perangkat persis, termasuk daftar kosong
+    # terbukti (285) dan sekunder kosong pada daftar satu
+    # token; tanpa penanda terbukti simpanan lama bertahan
+    # (pohon sebagian bukan bukti DNS hilang).
+    if derived.get("_wan_dns_list_proven"):
+        for field in ("wan_dns", "wan_dns_secondary"):
+            if getattr(onu, field, None) != derived.get(field):
+                setattr(onu, field, derived.get(field))
+                changed = True
+    # Trio statis hanya hidup pada mode static terbukti
+    # (putaran 282): mode WAN terbaca bukan static membuktikan
+    # trio lama bukan lagi konfigurasi perangkat; mode tidak
+    # terbaca (None) bukan bukti penghapusan.
+    if derived.get("wan_mode") and derived.get("wan_mode") != "static":
+        for field in ("wan_subnet_mask", "wan_gateway", "wan_dns",
+                      "wan_dns_secondary"):
+            if getattr(onu, field, None) is not None:
+                setattr(onu, field, None)
+                changed = True
+    if getattr(onu, "mgmt_ip_mode", None) in ("dhcp", "inactive")\
+            or (not mgmt_mode_known
+                and derived.get("mgmt_ip_mode") in ("dhcp", "inactive"))\
+            or derived.get("_mgmt_ip_proven_absent"):
+        for field in ("mgmt_subnet_mask", "mgmt_gateway"):
+            if getattr(onu, field, None) is not None:
+                setattr(onu, field, None)
+                changed = True
+    # IP terakhir diketahui tidak dikosongkan oleh ketiadaan
+    # di satu sumber (perintah pemilik 2026-12-14): ACS
+    # menyatakan WAN terputus/nonaktif atau CLI kosong tidak
+    # menghapus IP yang diketahui sumber lain. Penanda basi
+    # derive (_wan_ip_stale/_mgmt_ip_stale) membuat Detail
+    # menampilkannya sebagai last known. Tabrakan IP
+    # manajemen tetap dikosongkan di bawah: itu IP salah
+    # klasifikasi, bukan IP WAN terakhir.
+    if mgmt_collision and getattr(onu, "wan_ip_address", None) \
+            is not None and str(onu.wan_ip_address) in _mgmt_ips:
         onu.wan_ip_address = None
         changed = True
-    if derived.get("_mgmt_ip_proven_absent")\
-            and not derived.get("ip_address")\
-            and getattr(onu, "ip_address", None) is not None:
-        onu.ip_address = None
+    # PPP terbukti kosong dan wan_ip persis IP manajemen:
+    # itu IP salah klasifikasi, bukan WAN terakhir, tetap
+    # dikosongkan (item 20). IP WAN berbeda bertahan.
+    if derived.get("_internet_wan_absent") \
+            and getattr(onu, "wan_mode", None) != "static" \
+            and getattr(onu, "wan_ip_address", None) is not None \
+            and str(onu.wan_ip_address) in _mgmt_ips:
+        onu.wan_ip_address = None
+        changed = True
+    # Simpanan WAN persis IP manajemen sedangkan derive membuktikan
+    # tidak ada IP WAN (item 13 dan 15): itu sisa salah klasifikasi
+    # lama, bukan last known WAN. IP WAN berbeda tetap bertahan.
+    if derived.get("_wan_ip_proven_absent") \
+            and not _derived_wan_ip and not _wan_proven \
+            and derived.get("wan_mode") != "static" \
+            and getattr(onu, "wan_ip_address", None) is not None \
+            and str(onu.wan_ip_address) in _mgmt_ips:
+        onu.wan_ip_address = None
         changed = True
     # VLAN WAN terbukti tanpa tag dikosongkan (putaran 216 D):
     # penanda hanya lahir dari laporan X_HW_VLAN/VLANID 0
@@ -3240,12 +5349,68 @@ async def _derive_own_session(onu_id: int, fallback_db, fallback_onu):
     tanpa DB)."""
     try:
         async with _derive_session_factory()() as db:
-            onu = await db.get(Onu, onu_id)
+            # Derive hanya membaca identitas/IP manajemen/WAN
+            # dan memutasi genieacs_device_id saat binding
+            # terverifikasi berubah (putaran 594): load_only
+            # delapan kolom itu menjaga mutasi+commit binding
+            # apa adanya, tanpa menarik auth/pppoe
+            # password_enc dan JSONB port_configs entitas
+            # penuh pada tiap buka Detail ONU TR-069.
+            onu = await db.scalar(
+                select(Onu).options(load_only(
+                    Onu.id, Onu.olt_id, Onu.deleted_at,
+                    Onu.serial_number, Onu.genieacs_device_id,
+                    Onu.pppoe_username, Onu.ip_address,
+                    Onu.wan_vlan))
+                .where(Onu.id == onu_id))
             if onu is not None and onu.deleted_at is None:
                 return await derive_wan_modes(db, onu)
+    except asyncio.CancelledError:
+        raise
     except Exception:
         pass
     return await derive_wan_modes(fallback_db, fallback_onu)
+
+
+async def _derive_sync_finish(db, onu, device_id, serial, derived):
+    """Ekor jalur sinkron derive: nilai ulang identitas baris
+    sesudah derive selesai, lalu simpan cache. Satu definisi
+    untuk pemanggil pembuat derive dan pemanggil bersamaan
+    yang ikut menunggu derive yang sama (putaran 334 E)."""
+    # Baris bisa diganti replace (sesi lain) selagi derive
+    # berjalan; muat ulang identitas sebelum hasil dipakai
+    # pemanggil untuk menulis kolom WAN/kredensial.
+    refresh = getattr(db, "refresh", None)
+    if refresh is not None:
+        try:
+            await refresh(onu, ["serial_number", "genieacs_device_id",
+                                "deleted_at"])
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+    # Kunci baris ONU sesudah refresh (putaran 154): pemanggil
+    # menerapkan hasil derive dan commit pada sesi yang sama,
+    # jadi kunci menahan replace sampai commit itu; identitas
+    # dinilai ulang sesudah kunci terpegang supaya replace yang
+    # commit sebelum kunci diperoleh tetap terlihat.
+    try:
+        await db.execute(
+            select(Onu.id).where(Onu.id == onu.id).with_for_update())
+        if refresh is not None:
+            await refresh(onu, ["serial_number", "genieacs_device_id",
+                                "deleted_at"])
+    except asyncio.CancelledError:
+        raise
+    except Exception:
+        pass
+    if getattr(onu, "deleted_at", None) is not None\
+            or getattr(onu, "serial_number", None) != serial\
+            or (device_id is not None
+                and getattr(onu, "genieacs_device_id", None) != device_id):
+        return None, False
+    _store_derive_cache(onu.id, device_id, derived)
+    return derived, False
 
 
 async def derive_wan_modes_bounded(
@@ -3283,8 +5448,31 @@ async def derive_wan_modes_bounded(
             if cached and cached[1] == device_id:
                 return cached[2], False
         return stale, True
+    # Derive bersamaan untuk identitas yang sama dipakai ulang
+    # sejak jendela tunggu awal (putaran 334 E), bukan hanya
+    # sesudah pembuatnya melewati batas tunggu dan mendaftarkan
+    # task latar belakang.
+    inflight_key = (onu.id, device_id, serial)
+    inflight = _DERIVE_INFLIGHT.get(inflight_key)
+    if inflight is not None and not inflight.done():
+        done, _p = await asyncio.wait({inflight}, timeout=_DERIVE_WAIT_S)
+        if not done:
+            return stale, True
+        try:
+            derived = inflight.result()
+        except Exception:
+            return stale, False
+        return await _derive_sync_finish(
+            db, onu, device_id, serial, derived)
     derive_task = asyncio.ensure_future(
         _derive_own_session(onu.id, db, onu))
+    _DERIVE_INFLIGHT[inflight_key] = derive_task
+
+    def _forget_inflight(_t, _key=inflight_key, _task=derive_task):
+        if _DERIVE_INFLIGHT.get(_key) is _task:
+            _DERIVE_INFLIGHT.pop(_key, None)
+
+    derive_task.add_done_callback(_forget_inflight)
     done, _pending = await asyncio.wait({derive_task}, timeout=_DERIVE_WAIT_S)
     if not done:
         _logging.getLogger("nexfiber.tr069").info(
@@ -3294,42 +5482,21 @@ async def derive_wan_modes_bounded(
             _derive_finish_background(onu.id, device_id, serial,
                                       derive_task))
         _DERIVE_TASKS[onu.id] = task
-        task.add_done_callback(lambda _t: _DERIVE_TASKS.pop(onu.id, None))
+
+        def _forget_task(_t, _id=onu.id, _task=task):
+            # Hanya buang entri task ini sendiri: entri yang
+            # sudah diganti task derive berikutnya tidak boleh
+            # ikut terbuang callback task lama.
+            if _DERIVE_TASKS.get(_id) is _task:
+                _DERIVE_TASKS.pop(_id, None)
+
+        task.add_done_callback(_forget_task)
         return stale, True
     try:
         derived = derive_task.result()
     except Exception:
         return stale, False
-    # Jalur sinkron: baris bisa diganti replace (sesi lain) selagi
-    # derive berjalan; muat ulang identitas sebelum hasil dipakai
-    # pemanggil untuk menulis kolom WAN/kredensial.
-    refresh = getattr(db, "refresh", None)
-    if refresh is not None:
-        try:
-            await refresh(onu, ["serial_number", "genieacs_device_id",
-                                "deleted_at"])
-        except Exception:
-            pass
-    # Kunci baris ONU sesudah refresh (putaran 154): pemanggil
-    # menerapkan hasil derive dan commit pada sesi yang sama,
-    # jadi kunci menahan replace sampai commit itu; identitas
-    # dinilai ulang sesudah kunci terpegang supaya replace yang
-    # commit sebelum kunci diperoleh tetap terlihat.
-    try:
-        await db.execute(
-            select(Onu.id).where(Onu.id == onu.id).with_for_update())
-        if refresh is not None:
-            await refresh(onu, ["serial_number", "genieacs_device_id",
-                                "deleted_at"])
-    except Exception:
-        pass
-    if getattr(onu, "deleted_at", None) is not None\
-            or getattr(onu, "serial_number", None) != serial\
-            or (device_id is not None
-                and getattr(onu, "genieacs_device_id", None) != device_id):
-        return None, False
-    _store_derive_cache(onu.id, device_id, derived)
-    return derived, False
+    return await _derive_sync_finish(db, onu, device_id, serial, derived)
 
 
 def _as_pppoe_username(value) -> str | None:
@@ -3381,100 +5548,259 @@ def _as_vlan(value) -> int | None:
     return vlan if vlan is not None and 1 <= vlan <= 4094 else None
 
 
-_NON_INTERNET_NAME_MARKERS = ("TR069", "TR-069", "MGMT", "MANAGEMENT",
-                              "VOIP", "IPTV")
+def _is_non_internet_wan(name=None, service_list=None, vlan=None,
+                         mgmt_vlan=None, internet_vlan=None) -> bool:
+    """Terbukti bukan internet (manajemen/VOIP/IPTV).
 
-
-def _is_non_internet_wan(name=None, service_list=None) -> bool:
-    """Klasifikasi tunggal koneksi WAN bukan-internet.
-
-    Daftar layanan device (X_HW_SERVICELIST) menentukan bila ada:
-    koneksi bukan internet bila daftarnya tidak memuat INTERNET,
-    jadi TR069/VOIP/IPTV murni tersaring sedangkan gabungan yang
-    memuat INTERNET tetap kandidat internet. Daftar layanan kosong
-    atau belum terbaca jatuh ke pola nama (substring huruf besar),
-    yang mempertahankan perilaku lama untuk manajemen murni.
-    Dipakai derive_wan_modes, _wan_instance, _disable_other_wan,
-    dan jalur bridging supaya klasifikasinya tidak menyimpang.
+    Definisi klasifikasi satu-satunya di
+    genieacs_service.wan_classification; unknown bukan
+    non-internet terbukti dan juga bukan internet terbukti.
     """
-    tokens: set[str] = set()
-    if isinstance(service_list, str):
-        tokens = {t for t in re.split(r"[^A-Z0-9]+", service_list.upper()) if t}
-    elif isinstance(service_list, (list, tuple, set, frozenset)):
-        for item in service_list:
-            tokens.update(t for t in re.split(r"[^A-Z0-9]+", str(item).upper())
-                          if t)
-    if tokens:
-        return "INTERNET" not in tokens
-    text = str(name or "").upper()
-    return any(marker in text for marker in _NON_INTERNET_NAME_MARKERS)
+    return acs.wan_classification(
+        name, service_list, vlan, mgmt_vlan,
+        internet_vlan) == "non_internet"
 
 
-def _wan_node_is_non_internet(node) -> bool:
-    """Klasifikasi bukan-internet untuk node mentah pohon ACS."""
-    return _is_non_internet_wan(acs._val(node, "Name"),
-                                acs._val(node, "X_HW_SERVICELIST"))
+def _wan_node_is_non_internet(node, mgmt_vlan=None,
+                              internet_vlan=None) -> bool:
+    return _wan_node_classification(
+        node, mgmt_vlan, internet_vlan) == "non_internet"
 
 
-_WAN_FALSE_FORMS = (False, 0, "0", "false", "False")
+def _wan_node_classification(node, mgmt_vlan=None,
+                             internet_vlan=None) -> str:
+    """internet terbukti, non_internet terbukti, atau unknown.
 
-
-def _pick_internet_wan_entry(entries):
-    """Koneksi internet terpilih dari entri mentah find_wan_instances.
-
-    Satu definisi pemilihan untuk jalur tulis dan derive
-    (putaran 107 D4): utamakan enabled+Connected, lalu enabled
-    (Enable belum terbaca bukan nonaktif, semantik derive), lalu
-    entri internet pertama bila semuanya nonaktif eksplisit — jalur
-    tulis mengaktifkannya, derive tetap menahan diri lewat pick
-    ringkasannya sendiri. Memilih entri pertama tanpa menilai
-    Enable/ConnectionStatus membuat tulis mengenai koneksi basi
-    selagi koneksi aktif lain tetap enabled, lalu derive membaca
-    mode lama kembali.
+    Jalur tulis hanya boleh menyentuh internet terbukti;
+    unknown wajib dibaca ulang dulu dan tetap dilewati bila
+    masih belum terbukti (ONU 7266, 2026-12-14).
     """
-    cands = [e for e in entries if not _wan_node_is_non_internet(e["node"])]
+    return acs.wan_node_classification(node, mgmt_vlan, internet_vlan)
+
+
+async def _wan_instances_classified(client, device_id: str,
+                                    mgmt_vlan=None,
+                                    internet_vlan=None) -> dict:
+    """Instance WAN dengan klasifikasi terbukti sebisa mungkin.
+
+    Bila ada koneksi belum diketahui, refresh subtree WAN
+    sekali lalu baca ulang: Name/X_HW_SERVICELIST yang baru
+    terbaca membedakan manajemen dari internet sebelum
+    jalur tulis memilih atau menonaktifkan apa pun. Refresh
+    terantre/gagal bukan bukti apa pun; pemanggil tetap
+    melewati koneksi yang masih belum diketahui.
+    """
+    device = await client.get_device(device_id)
+    wan = acs.find_wan_instances(device or {})
+    entries = [e for kind in ("ppp", "ip") for e in wan[kind]]
+    if not any(_wan_node_classification(
+            e["node"], mgmt_vlan, internet_vlan) == "unknown"
+               for e in entries):
+        return wan
+    refresh = getattr(client, "refresh", None)
+    if refresh is None:
+        return wan
+    try:
+        queued = await refresh(
+            device_id, "InternetGatewayDevice.WANDevice")
+    except acs.AcsError:
+        return wan
+    if queued:
+        return wan
+    device = await client.get_device(device_id)
+    return acs.find_wan_instances(device or {})
+
+
+def _wan_enable_is_false(value) -> bool:
+    """Enable pohon ACS terbukti nonaktif, satu definisi dengan
+    panel (_acs_bool di schemas.tr069): pohon vendor/proksi bisa
+    membawa string "FALSE"/" false " untuk parameter bertipe
+    string, dan keanggotaan tuple lama ("false"/"False" saja)
+    menilai bentuk itu aktif sehingga derive mengadopsi koneksi
+    nonaktif sebagai mode internet dan menulis kredensial PPPoE
+    basi ke DB selagi panel menampilkan koneksi yang sama mati
+    (putaran 291 D8). Nilai tak terbaca (None) bukan nonaktif:
+    semantik derive memperlakukannya kandidat aktif."""
+    if isinstance(value, bool):
+        return not value
+    if isinstance(value, (int, float)):
+        return value == 0
+    if isinstance(value, str):
+        return value.strip().lower() in ("0", "false")
+    return False
+
+
+def _wan_status_is_connected(value) -> bool:
+    """ConnectionStatus terbukti Connected, tidak peka huruf/spasi.
+
+    Pohon vendor/proksi yang sama yang membawa Enable "FALSE"
+    (291 D8) bisa membawa status "connected"/" Connected ";
+    perbandingan persis "Connected" melewatkan koneksi hidup
+    itu dan memilih koneksi basi pertama, lalu derive menulis
+    username lama dan mengosongkan IP WAN yang sah
+    (putaran 295). Nilai bukan teks bukan Connected."""
+    return isinstance(value, str) and value.strip().lower() == "connected"
+
+
+def _pick_internet_wan_entry(entries, mgmt_vlan=None,
+                             internet_vlan=None):
+    """Koneksi internet terbukti terpilih dari entri mentah.
+
+    Hanya klasifikasi internet terbukti yang boleh dipilih:
+    unknown bisa WAN manajemen yang Name/X_HW_SERVICELIST-nya
+    belum terbaca (ONU 7266). Di antara yang terbukti,
+    utamakan enabled+Connected, lalu enabled, lalu entri
+    pertama bila semuanya nonaktif eksplisit, jalur tulis
+    mengaktifkannya.
+    """
+    cands = [e for e in entries
+             if _wan_node_classification(
+                 e["node"], mgmt_vlan, internet_vlan) == "internet"]
     if not cands:
         return None
     enabled = [e for e in cands
-               if acs._val(e["node"], "Enable") not in _WAN_FALSE_FORMS]
+               if not _wan_enable_is_false(acs._val(e["node"], "Enable"))]
     if enabled:
         return next((e for e in enabled
-                     if acs._val(e["node"], "ConnectionStatus") == "Connected"),
+                     if _wan_status_is_connected(acs._val(e["node"], "ConnectionStatus"))),
                     enabled[0])
     return cands[0]
 
 
-async def _wan_instance(client, device_id: str, kind: str):
+def _wan_node_is_blank(node, mgmt_vlan=None, internet_vlan=None) -> bool:
+    """Instance WAN kosong sisa addObject yang aman diisi.
+
+    Unknown tanpa nama, service list, IP eksternal, VLAN, dan
+    username, serta tidak Connected: bukan WAN manajemen yang
+    sedang memegang IP/VLAN, jadi mengisinya tidak memutus
+    inform. Bentuk lain unknown tetap tidak boleh disentuh.
+    """
+    if _wan_node_classification(
+            node, mgmt_vlan, internet_vlan) != "unknown":
+        return False
+    if str(acs._val(node, "Name") or "").strip():
+        return False
+    if acs._wan_service_tokens(acs._val(node, "X_HW_SERVICELIST")):
+        return False
+    if acs.wan_node_vlan(node) is not None:
+        return False
+    if str(acs._val(node, "ExternalIPAddress") or "").strip() \
+            not in ("", "0.0.0.0"):
+        return False
+    if str(acs._val(node, "Username") or "").strip():
+        return False
+    return not _wan_status_is_connected(
+        acs._val(node, "ConnectionStatus"))
+
+
+def _pick_new_or_blank_wan_entry(entries, before_paths, mgmt_vlan=None,
+                                 internet_vlan=None):
+    """Instance hasil addObject: baru muncul atau kosong terbukti.
+
+    Instance yang baru muncul dibanding potret sebelum
+    addObject adalah buatan kita sendiri walau klasifikasinya
+    masih unknown; instance lama unknown yang memegang
+    IP/VLAN tidak pernah dipilih. Non-internet terbukti tidak
+    dipilih walau baru muncul.
+    """
+    for entry in entries:
+        if entry["path"] not in before_paths and \
+                _wan_node_classification(
+                    entry["node"], mgmt_vlan,
+                    internet_vlan) != "non_internet":
+            return entry
+    for entry in entries:
+        if _wan_node_is_blank(entry["node"], mgmt_vlan, internet_vlan):
+            return entry
+    return None
+
+
+async def _await_wan_instance(client, device_id: str, kind: str,
+                              before_paths=frozenset(),
+                              mgmt_vlan=None, internet_vlan=None):
+    """Tunggu instance WAN `kind` hasil addObject muncul.
+
+    Yang diterima: koneksi internet terbukti, instance yang
+    baru muncul dibanding potret sebelum addObject (buatan
+    kita, walau masih unknown dan kosong), atau instance
+    kosong terbukti sisa addObject. Instance lama unknown
+    yang memegang IP/VLAN, bisa jadi WAN manajemen, tidak
+    pernah diterima. Klien tanpa pembaca antrean task tidak
+    bisa membuktikan penantian ini (fake tes lama): langsung
+    None supaya pemanggil jatuh ke jalur retry worker.
+    """
+    if getattr(client, "pending_tasks", None) is None:
+        return None
+    deadline = asyncio.get_running_loop().time() + WAN_CREATE_WAIT_S
+    while True:
+        remaining = deadline - asyncio.get_running_loop().time()
+        if remaining <= 0:
+            return None
+        await asyncio.sleep(min(WAN_CREATE_POLL_S, remaining))
+        try:
+            device = await client.get_device(device_id)
+        except acs.AcsError:
+            continue
+        entries = acs.find_wan_instances(device or {})[kind]
+        picked = _pick_internet_wan_entry(
+            entries, mgmt_vlan, internet_vlan) or \
+            _pick_new_or_blank_wan_entry(
+                entries, before_paths, mgmt_vlan, internet_vlan)
+        if picked is not None:
+            return picked["path"]
+
+
+async def _wan_instance(client, device_id: str, kind: str,
+                        mgmt_vlan=None, internet_vlan=None):
     """Instance WAN internet device; buat baru bila belum ada.
 
-    Koneksi bukan-internet (manajemen, VOIP, IPTV) tidak pernah
-    dipilih: mengubah koneksi manajemen memutus kendali ACS atas
-    ONU ini, mengubah koneksi suara/gambar merusak layanan itu.
+    Hanya koneksi internet terbukti, instance kosong terbukti
+    sisa addObject, atau instance yang baru muncul sesudah
+    addObject kita yang boleh diisi. Koneksi unknown lama
+    yang memegang IP/VLAN bisa WAN manajemen: menimpanya
+    memutus kendali ACS atas ONU ini.
     """
-    device = await client.get_device(device_id)
-    wan = acs.find_wan_instances(device or {})
-    picked = _pick_internet_wan_entry(wan[kind])
+    wan = await _wan_instances_classified(
+        client, device_id, mgmt_vlan, internet_vlan)
+    picked = _pick_internet_wan_entry(
+        wan[kind], mgmt_vlan, internet_vlan)
     if picked is not None:
         return picked["path"], False
+    blank = _pick_new_or_blank_wan_entry(
+        wan[kind], {e["path"] for e in wan[kind]},
+        mgmt_vlan, internet_vlan)
+    if blank is not None:
+        return blank["path"], True
+    before_paths = {e["path"] for e in wan[kind]}
     parent = ("InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1."
               + ("WANPPPConnection" if kind == "ppp" else "WANIPConnection"))
     add_state = await acs.add_object_guarded(client, device_id, parent)
     if add_state != "sent":
-        # addObject terantre/pending bukan penyelesaian: task itu
-        # hanya membuat koneksi kosong saat inform berikutnya,
-        # field mode (kredensial, ConnectionType, VLAN) tidak
-        # pernah terkirim. Job wajib di-retry supaya sesudah
-        # inform retry menemukan koneksi baru itu dan mengisinya;
-        # penjaga pending di add_object_guarded mencegah retry
-        # mengantrekan addObject kedua (putaran 74).
+        # addObject terantre/pending bukan penyelesaian: task
+        # itu hanya membuat koneksi kosong saat inform
+        # berikutnya, field mode tidak pernah terkirim.
+        # Tunggu instance barunya muncul dalam job yang sama
+        # (item 23); belum muncul berarti gagal sesaat untuk
+        # retry, dan penjaga pending mencegah addObject kedua.
+        waited = await _await_wan_instance(
+            client, device_id, kind, before_paths,
+            mgmt_vlan, internet_vlan)
+        if waited is not None:
+            return waited, True
         raise _WanQueued()
     device = await client.get_device(device_id)
     entries = acs.find_wan_instances(device or {})[kind]
-    fresh = [e for e in entries if not _wan_node_is_non_internet(e["node"])]
-    if not fresh:
+    picked = _pick_internet_wan_entry(
+        entries, mgmt_vlan, internet_vlan) or \
+        _pick_new_or_blank_wan_entry(
+            entries, before_paths, mgmt_vlan, internet_vlan)
+    if picked is None:
+        # Pohon belum ter-update dan yang terbaca hanya
+        # koneksi lama unknown/non-internet: gagal transien
+        # jujur untuk retry, jangan menimpa yang itu.
         raise acs.new_instance_unread_error(
             "New WAN connection was not read from the device")
-    return fresh[-1]["path"], True
+    return picked["path"], True
 
 
 class _WanQueued(Exception):
@@ -3484,7 +5810,9 @@ class _WanQueued(Exception):
 
 
 async def _disable_other_wan(client, device_id: str, keep_kind: str,
-                             keep_path: str | None = None) -> dict:
+                             keep_path: str | None = None,
+                             mgmt_vlan=None,
+                             internet_vlan=None) -> dict:
     """Nonaktifkan koneksi internet lain sesudah ganti mode.
 
     Tanpa ini koneksi lama tetap enabled dan derive membaca mode
@@ -3496,10 +5824,13 @@ async def _disable_other_wan(client, device_id: str, keep_kind: str,
     (None) bukan nonaktif — derive memperlakukannya kandidat
     aktif, jadi entri seperti itu wajib dinonaktifkan eksplisit,
     bukan dilewati. Koneksi bukan-internet (manajemen, VOIP, IPTV)
-    tidak pernah disentuh.
+    tidak pernah disentuh. Koneksi yang klasifikasinya
+    belum diketahui juga dilewati sesudah satu refresh WAN:
+    menonaktifkan WAN manajemen yang Name/X_HW_SERVICELIST-nya
+    belum terbaca memutus inform TR-069 (ONU 7266).
     """
-    device = await client.get_device(device_id)
-    wan = acs.find_wan_instances(device or {})
+    wan = await _wan_instances_classified(
+        client, device_id, mgmt_vlan, internet_vlan)
     sent: list[str] = []
     failed: list[str] = []
     failed_transient: list[str] = []
@@ -3508,9 +5839,11 @@ async def _disable_other_wan(client, device_id: str, keep_kind: str,
         for entry in wan[kind]:
             if kind == keep_kind and entry["path"] == keep_path:
                 continue
-            if _wan_node_is_non_internet(entry["node"]):
+            if _wan_node_classification(
+                    entry["node"], mgmt_vlan,
+                    internet_vlan) != "internet":
                 continue
-            if acs._val(entry["node"], "Enable") in _WAN_FALSE_FORMS:
+            if _wan_enable_is_false(acs._val(entry["node"], "Enable")):
                 continue
             edit_fn = acs.edit_ip_params if kind == "ip" else acs.edit_ppp_params
             res = await edit_fn(client, device_id, {"enable": False}, entry["path"])
@@ -3522,8 +5855,141 @@ async def _disable_other_wan(client, device_id: str, keep_kind: str,
             "failed_transient": failed_transient, "queued": queued}
 
 
+_WAN_INSTANCE_PATH_RE = re.compile(
+    r"^(InternetGatewayDevice\.WANDevice\.[0-9]+"
+    r"\.WANConnectionDevice\.[0-9]+"
+    r"\.(?:WANPPPConnection|WANIPConnection)\.[0-9]+)"
+    r"(?:\.(.+))?$")
+
+_WAN_DANGEROUS_GENERIC_FIELDS = frozenset({
+    "Enable", "X_HW_VLAN", "VLANID", "VLANEnable",
+    "X_HW_SERVICELIST", "ConnectionType", "AddressingType"})
+
+
+async def _require_internet_wan_base(db, onu, client, device_id,
+                                     base_path) -> None:
+    """Tolak tulis langsung ke WAN manajemen atau unknown.
+
+    base_path dari panel bisa menunjuk WAN manajemen (kartu
+    IP menampilkan semua koneksi) atau koneksi yang nama dan
+    service list-nya belum terbaca. Node tujuan dinilai dari
+    pohon ACS segar dengan konteks VLAN ONU sebelum edit
+    apa pun dikirim; hanya internet terbukti yang lolos.
+    """
+    device = await client.get_device(device_id)
+    wan = acs.find_wan_instances(device or {})
+    entry = next((e for e in wan["ppp"] + wan["ip"]
+                  if e["path"] == base_path), None)
+    mgmt_vlan, internet_vlan = await _wan_vlan_context(db, onu)
+    classification = _wan_node_classification(
+        entry["node"], mgmt_vlan, internet_vlan) \
+        if entry is not None else "unknown"
+    if classification == "internet":
+        return
+    if classification == "non_internet":
+        raise ValidationAppError(
+            "This WAN connection is a management or other "
+            "non-internet connection and cannot be edited as "
+            "the internet WAN")
+    raise ValidationAppError(
+        "This WAN connection has not been classified yet; "
+        "refresh the WAN card and wait for the ONU inform "
+        "before editing it")
+
+
+async def _require_generic_wan_safe(db, onu, client, device_id,
+                                    items) -> None:
+    """Blokir field berbahaya generik pada WAN non-internet/unknown.
+
+    Jalur generik bisa menulis Enable/VLAN/service list
+    langsung ke instance WAN manajemen dan memutus inform
+    (kelas kendala ONU 7266); ManagementServer sudah
+    diblokir validator path. Field lain dan subtree lain
+    tidak berubah perilakunya.
+    """
+    targets = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            continue
+        match = _WAN_INSTANCE_PATH_RE.match(str(item.get("path") or ""))
+        if match and match.group(2) in _WAN_DANGEROUS_GENERIC_FIELDS:
+            targets.append(match.group(1))
+    for base_path in dict.fromkeys(targets):
+        await _require_internet_wan_base(
+            db, onu, client, device_id, base_path)
+
+
+async def _fenced_wan_commit(db: AsyncSession, job) -> None:
+    """Commit tulis-balik WAN ter-fencing token klaim (putaran 295).
+
+    Cermin _store_fh_acl_snapshot (289 C2): commit tengah
+    _run_wan_mode sebelumnya polos, jadi eksekusi zombie yang
+    klaimnya sudah berpindah (heartbeat hilang, stale-release,
+    klaim pengganti atau job ACS lain mengubah WAN perangkat
+    di antaranya) menimpa cermin DB klaim yang berlaku dengan
+    nilai payload-nya sendiri, dan rollback mark_success tidak
+    bisa menarik commit yang sudah mendarat. Klaim tidak
+    dimiliki = mutasi pending dibuang dan eksekusi berhenti;
+    job=None (pemanggil tes/internal tanpa klaim) commit biasa
+    karena tidak ada klaim yang bisa berpindah."""
+    if job is not None and not await job_repo.claim_owned(
+            db, job.id, getattr(job, "started_at", None)):
+        await db.rollback()
+        raise DriverError(
+            "The job was superseded by a newer claim; the "
+            "WAN write-back was discarded")
+    await db.commit()
+
+
+def _apply_wan_mode_writeback(onu, onu_mode, wan_mode, fields, vlan) -> None:
+    """Cermin DB mode WAN TR-069 yang terbukti terpasang.
+
+    Dipakai _run_wan_mode saat semua field terkirim langsung, dan
+    pemanggil sesudah antrean ACS terkuras terbukti (item 27):
+    bentuk lama hanya menulis pada kiriman langsung, sehingga
+    perubahan terantre yang kemudian terpasang (inform bergerak,
+    job success) tidak pernah memperbarui baris ONU dan Detail
+    menampilkan nilai lama, mis. pppoe_username sebelum ganti.
+    """
+    if onu_mode == "routing" and wan_mode == "webpage":
+        onu.onu_mode = "routing"
+        onu.wan_mode = "webpage"
+    elif onu_mode == "bridging":
+        onu.onu_mode = "bridging"
+        onu.wan_mode = "bridging"
+    elif wan_mode == "pppoe":
+        onu.onu_mode = "routing"
+        onu.wan_mode = "pppoe"
+        onu.pppoe_username = fields.get("pppoe_username")
+        if fields.get("pppoe_password"):
+            from app.core.security import encrypt_secret
+            onu.pppoe_password_enc = encrypt_secret(
+                str(fields["pppoe_password"]))
+    else:  # dhcp / static
+        onu.onu_mode = "routing"
+        onu.wan_mode = wan_mode
+    if wan_mode != "pppoe" or onu_mode == "bridging":
+        onu.pppoe_username = None
+        onu.pppoe_password_enc = None
+    if wan_mode == "static" and onu_mode != "bridging":
+        onu.wan_ip_address = fields.get("wan_ip")
+        onu.wan_subnet_mask = fields.get("subnet_mask")
+        onu.wan_gateway = fields.get("gateway")
+        if fields.get("dns"):
+            if fields["dns"] != onu.wan_dns:
+                onu.wan_dns_secondary = None
+            onu.wan_dns = fields.get("dns")
+    else:
+        onu.wan_subnet_mask = None
+        onu.wan_gateway = None
+        onu.wan_dns = None
+        onu.wan_dns_secondary = None
+    if vlan is not None and wan_mode != "webpage":
+        onu.wan_vlan = vlan
+
+
 async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
-                        device_id: str, fields: dict) -> dict:
+                        device_id: str, fields: dict, job=None) -> dict:
     """Mode ONU/Setup WAN via TR-069 (keputusan pemilik 2026-12-04).
 
     OMCI tetap 501 (sintaks belum terbukti); ONU TR-069 aplikasi
@@ -3535,7 +6001,34 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
     # payload job lama (antre sebelum validasi trio statis ada)
     # tidak boleh mengirim konfigurasi mustahil ke ACS, dan IP
     # statis bisa sudah dipasang job lain selagi job ini antre.
-    normalized = _validate_wan_mode_fields(fields)
+    # Pertahankan-kredensial (putaran 282): payload teresolusi
+    # enqueue membawa penanda _pppoe_password_kept; payload yang
+    # masih berpassword null (pemanggil internal lama) diresolusi
+    # dari simpanan baris ONU yang sama di sini.
+    pppoe_password_kept = fields.get("_pppoe_password_kept") is True
+    if fields.get("wan_mode") == "pppoe"\
+            and fields.get("pppoe_password") is None:
+        _stored_password = None
+        _enc = getattr(onu, "pppoe_password_enc", None)
+        if _enc:
+            try:
+                _stored_password = decrypt_secret(_enc)
+            except Exception:
+                raise ValidationAppError(
+                    "Stored PPPoE password cannot be read; "
+                    "type the password again") from None
+        try:
+            _user, _password, pppoe_password_kept = \
+                resolve_pppoe_credentials(
+                    fields.get("pppoe_username"), None,
+                    getattr(onu, "pppoe_username", None),
+                    _stored_password, enforce_password_pattern=False)
+        except ValueError as exc:
+            raise ValidationAppError(str(exc)) from exc
+        fields = {**fields, "pppoe_username": _user,
+                  "pppoe_password": _password}
+    normalized = _validate_wan_mode_fields(
+        fields, pppoe_password_kept=pppoe_password_kept)
     if normalized:
         fields = {**fields, **normalized}
     await _reject_duplicate_static_wan_ip(db, onu, fields, lock=True)
@@ -3548,6 +6041,7 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
         # ValueError polos di tengah jalur sesudah sebagian field
         # terkirim akan di-retry sebagai galat internal.
         vlan = _payload_int(vlan, "wan_vlan", 1, 4094)
+    mgmt_vlan, internet_vlan = await _wan_vlan_context(db, onu, vlan)
     sent: list[str] = []
     failed: list[str] = []
     failed_transient: list[str] = []
@@ -3574,20 +6068,25 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
             # dan derive berikutnya membatalkan mode ini diam-diam
             # (putaran 122). Koneksi manajemen tidak disentuh
             # _disable_other_wan.
-            collect(await _disable_other_wan(client, device_id, "ppp"))
+            collect(await _disable_other_wan(
+                client, device_id, "ppp", mgmt_vlan=mgmt_vlan,
+                internet_vlan=internet_vlan))
             if not failed and not failed_transient and not queued:
-                onu.onu_mode = "routing"
-                onu.wan_mode = "webpage"
-                onu.pppoe_username = None
-                onu.pppoe_password_enc = None
-                await db.commit()
+                _apply_wan_mode_writeback(onu, onu_mode, wan_mode, fields, vlan)
+                await _fenced_wan_commit(db, job)
             return {"sent": sent, "failed": failed,
-                    "failed_transient": failed_transient, "queued": queued}
+                    "failed_transient": failed_transient, "queued": queued,
+                    "deferred_writeback": (
+                        {"onu_mode": onu_mode, "wan_mode": wan_mode,
+                         "fields": fields, "vlan": vlan}
+                        if queued and not failed
+                        and not failed_transient else None)}
 
         if onu_mode == "bridging":
-            device = await client.get_device(device_id)
-            wan = acs.find_wan_instances(device or {})
-            picked = _pick_internet_wan_entry(wan["ppp"])
+            wan = await _wan_instances_classified(
+                client, device_id, mgmt_vlan, internet_vlan)
+            picked = _pick_internet_wan_entry(
+                wan["ppp"], mgmt_vlan, internet_vlan)
             if picked is not None:
                 base = picked["path"]
                 edit = {"connection_type": "PPPoE_Bridged", "enable": True}
@@ -3595,28 +6094,34 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
                     edit["vlan"] = vlan
                 collect(await acs.edit_ppp_params(client, device_id, edit, base))
                 collect(await _disable_other_wan(
-                    client, device_id, "ppp", keep_path=base))
+                    client, device_id, "ppp", keep_path=base,
+                    mgmt_vlan=mgmt_vlan,
+                    internet_vlan=internet_vlan))
             else:
-                base, _ = await _wan_instance(client, device_id, "ip")
+                base, _ = await _wan_instance(
+                    client, device_id, "ip", mgmt_vlan, internet_vlan)
                 edit = {"connection_type": "IP_Bridged", "enable": True}
                 if vlan is not None:
                     edit["vlan"] = vlan
                 collect(await acs.edit_ip_params(client, device_id, edit, base))
                 collect(await _disable_other_wan(
-                    client, device_id, "ip", keep_path=base))
+                    client, device_id, "ip", keep_path=base,
+                    mgmt_vlan=mgmt_vlan,
+                    internet_vlan=internet_vlan))
             if not failed and not failed_transient and not queued:
-                onu.onu_mode = "bridging"
-                onu.wan_mode = "bridging"
-                onu.pppoe_username = None
-                onu.pppoe_password_enc = None
-                if vlan is not None:
-                    onu.wan_vlan = vlan
-                await db.commit()
+                _apply_wan_mode_writeback(onu, onu_mode, wan_mode, fields, vlan)
+                await _fenced_wan_commit(db, job)
             return {"sent": sent, "failed": failed,
-                    "failed_transient": failed_transient, "queued": queued}
+                    "failed_transient": failed_transient, "queued": queued,
+                    "deferred_writeback": (
+                        {"onu_mode": onu_mode, "wan_mode": wan_mode,
+                         "fields": fields, "vlan": vlan}
+                        if queued and not failed
+                        and not failed_transient else None)}
 
         if wan_mode == "pppoe":
-            base, _ = await _wan_instance(client, device_id, "ppp")
+            base, _ = await _wan_instance(
+                client, device_id, "ppp", mgmt_vlan, internet_vlan)
             edit = {
                 "enable": True,
                 "connection_type": "IP_Routed",
@@ -3632,23 +6137,22 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
                 edit["vlan"] = vlan
             collect(await acs.edit_ppp_params(client, device_id, edit, base))
             collect(await _disable_other_wan(
-                client, device_id, "ppp", keep_path=base))
+                client, device_id, "ppp", keep_path=base,
+                mgmt_vlan=mgmt_vlan, internet_vlan=internet_vlan))
             if not failed and not failed_transient and not queued:
-                onu.onu_mode = "routing"
-                onu.wan_mode = "pppoe"
-                onu.pppoe_username = fields.get("pppoe_username")
-                if fields.get("pppoe_password"):
-                    from app.core.security import encrypt_secret
-                    onu.pppoe_password_enc = encrypt_secret(
-                        str(fields["pppoe_password"]))
-                if vlan is not None:
-                    onu.wan_vlan = vlan
-                await db.commit()
+                _apply_wan_mode_writeback(onu, onu_mode, wan_mode, fields, vlan)
+                await _fenced_wan_commit(db, job)
             return {"sent": sent, "failed": failed,
-                    "failed_transient": failed_transient, "queued": queued}
+                    "failed_transient": failed_transient, "queued": queued,
+                    "deferred_writeback": (
+                        {"onu_mode": onu_mode, "wan_mode": wan_mode,
+                         "fields": fields, "vlan": vlan}
+                        if queued and not failed
+                        and not failed_transient else None)}
 
         # dhcp / static pada koneksi IP internet.
-        base, _ = await _wan_instance(client, device_id, "ip")
+        base, _ = await _wan_instance(
+            client, device_id, "ip", mgmt_vlan, internet_vlan)
         edit = {
             "enable": True,
             "connection_type": "IP_Routed",
@@ -3666,22 +6170,32 @@ async def _run_wan_mode(db: AsyncSession, onu: Onu, client,
             edit["subnet_mask"] = fields.get("subnet_mask")
             edit["gateway"] = fields.get("gateway")
             if fields.get("dns"):
+                # DNS sekunder dipertahankan (putaran 284):
+                # payload hanya membawa primer (modal satu
+                # isian DNS). Primer yang sama dengan simpanan
+                # berarti operator tidak mengganti DNS, jadi
+                # daftar perangkat utuh dikirim kembali;
+                # primer berbeda adalah daftar baru operator
+                # dan sekunder lama memang diganti.
                 edit["dns"] = fields["dns"]
+                if fields["dns"] == getattr(onu, "wan_dns", None)\
+                        and getattr(onu, "wan_dns_secondary", None):
+                    edit["dns"] = (
+                        f"{fields['dns']},{onu.wan_dns_secondary}")
         collect(await acs.edit_ip_params(client, device_id, edit, base))
         collect(await _disable_other_wan(
-            client, device_id, "ip", keep_path=base))
+            client, device_id, "ip", keep_path=base,
+            mgmt_vlan=mgmt_vlan, internet_vlan=internet_vlan))
         if not failed and not failed_transient and not queued:
-            onu.onu_mode = "routing"
-            onu.wan_mode = wan_mode
-            onu.pppoe_username = None
-            onu.pppoe_password_enc = None
-            if wan_mode == "static":
-                onu.wan_ip_address = fields.get("wan_ip")
-            if vlan is not None:
-                onu.wan_vlan = vlan
-            await db.commit()
+            _apply_wan_mode_writeback(onu, onu_mode, wan_mode, fields, vlan)
+            await _fenced_wan_commit(db, job)
         return {"sent": sent, "failed": failed,
-                    "failed_transient": failed_transient, "queued": queued}
+                    "failed_transient": failed_transient, "queued": queued,
+                    "deferred_writeback": (
+                        {"onu_mode": onu_mode, "wan_mode": wan_mode,
+                         "fields": fields, "vlan": vlan}
+                        if queued and not failed
+                        and not failed_transient else None)}
     except _WanQueued:
         return {"sent": sent, "failed": failed,
                 "failed_transient": failed_transient
@@ -3713,6 +6227,50 @@ def _mark_acs_offline(db: AsyncSession, onu: Onu, reason: str) -> None:
                             down_reason=reason)
 
 
+# Jeda retry konflik kunci cleanup (303 D7): kunci advisory
+# per device berbatas 5 detik dipegang transaksi pendek
+# cek-lalu-enqueue, jadi satu retry sesudah jeda singkat
+# menutup jendela kontensi sesaatnya.
+_CLEANUP_RETRY_DELAY_S = 0.25
+
+
+async def _enqueue_cleanup_with_retry(db, attempt) -> bool:
+    """Jalankan satu percobaan antre cleanup; True bila terantre.
+
+    ConflictError ber-active_job_id adalah dedup (job cleanup
+    device yang sama sudah aktif): selesai tanpa retry.
+    ConflictError tanpa active_job_id adalah kontensi batas
+    kunci (kunci advisory per device 5 detik): percobaan
+    diulang sekali sesudah jeda singkat, karena record
+    terdisplace/replace tidak dirujuk baris DB mana pun
+    sesudah binding berpindah dan sapuan pemulihan tidak
+    pernah menemukannya (303 D7). Percobaan berjalan di
+    savepoint bila sesi mendukungnya: lock_timeout Postgres
+    mengabort transaksi, dan rollback ke savepoint
+    memulihkan transaksi pemanggil sebelum retry/commit.
+    False = konflik menetap, pemanggil mencatat peringatan.
+    """
+    import asyncio as _asyncio
+
+    begin_nested = getattr(db, "begin_nested", None)
+    for round_no in range(2):
+        try:
+            if callable(begin_nested):
+                async with begin_nested():
+                    await attempt()
+            else:
+                await attempt()
+            return True
+        except ConflictError as exc:
+            if (getattr(exc, "extra", None) or {}).get("active_job_id"):
+                return True
+            if round_no == 0:
+                await _asyncio.sleep(_CLEANUP_RETRY_DELAY_S)
+                continue
+            return False
+    return False
+
+
 async def enqueue_device_cleanup(db: AsyncSession, *, olt_id: int,
                                  onu_id: int, device_id: str | None,
                                  created_by: int | None) -> None:
@@ -3740,17 +6298,18 @@ async def enqueue_device_cleanup(db: AsyncSession, *, olt_id: int,
         return
     from app.services.job_service import enqueue
 
-    try:
+    async def _attempt() -> None:
         await enqueue(db, "tr069_delete_device", olt_id=olt_id,
                       onu_id=None,
                       payload={"cleanup_device_id": device_id,
                                "cleanup_onu_id": onu_id},
                       created_by=created_by)
-    except ConflictError:
-        # Indeks anti-numpuk per ONU tidak lagi menjadi sumber
-        # konflik jalur ini; konflik yang tersisa (mis. OLT
-        # berubah di tengah transaksi pemanggil) dicatat supaya
-        # device yang gagal terantre tidak hilang diam-diam.
+
+    if not await _enqueue_cleanup_with_retry(db, _attempt):
+        # Konflik menetap sesudah retry (303 D7): dicatat
+        # supaya device yang gagal terantre tidak hilang
+        # diam-diam; sapuan pemulihan menutup baris ONU
+        # terhapus yang masih memegang binding-nya.
         import logging as _logging
 
         _logging.getLogger("nexfiber.tr069").warning(
@@ -3775,16 +6334,45 @@ async def enqueue_device_cleanups(
         return
     from app.services.job_service import enqueue_acs_cleanups
 
-    try:
+    async def _attempt() -> None:
         await enqueue_acs_cleanups(
             db, olt_id=olt_id, cleanups=pairs, created_by=created_by)
-    except ConflictError:
+
+    if not await _enqueue_cleanup_with_retry(db, _attempt):
         import logging as _logging
 
         _logging.getLogger("nexfiber.tr069").warning(
             "cleanup massal %d device ACS (OLT %s) gagal terantre "
             "karena konflik; device bisa tertinggal di GenieACS",
             len(pairs), olt_id)
+
+
+async def _store_fh_acl_snapshot(db: AsyncSession, job: Job,
+                                 snapshot) -> None:
+    """Persist snapshot aturan ACL FiberHome ke payload job.
+
+    Ter-fencing token klaim (289 C2, pola 269 C5): commit
+    penanda payload zombie menimpa snapshot dan penanda
+    penundaan klaim pengganti, dan retry sesudah addObject
+    mereset aturan firmware bisa memulihkan himpunan aturan
+    yang salah. Klaim tidak dimiliki = mutasi pending dibuang
+    dan eksekusi berhenti sebelum perubahan ACS berikutnya.
+    """
+    if not await job_repo.claim_owned(
+            db, job.id, getattr(job, "started_at", None)):
+        await db.rollback()
+        raise DriverError(
+            "The job was superseded by a newer claim; this "
+            "execution stopped before changing anything else")
+    # Payload bukan objek dinilai {} (488 C/D): spread
+    # list/string/angka korup meledak TypeError di tengah
+    # handler sesudah perubahan ACS berjalan.
+    raw = getattr(job, "payload", None)
+    job.payload = {
+        **(raw if isinstance(raw, dict) else {}),
+        "fh_acl_snapshot": [[i, f] for i, f in snapshot],
+    }
+    await db.commit()
 
 
 async def run_acs_action(db: AsyncSession, job: Job) -> dict:
@@ -3803,7 +6391,18 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
         cleanup_onu_id = job.onu_id or _payload_int_or_default(
             _job_payload(job).get("cleanup_onu_id"), "cleanup_onu_id",
             0, 9_223_372_036_854_775_807) or None
-        onu = await db.get(Onu, cleanup_onu_id) if cleanup_onu_id else None
+        # Cleanup hanya menilai id/deleted_at/genieacs_device_id
+        # baris asal dan baris hidup pengadopsi, mengosongkan
+        # binding basi, dan mencatat log id/olt_id (putaran
+        # 594): load_only empat kolom menjaga mutasi binding
+        # apa adanya tanpa menarik kredensial/JSONB entitas
+        # penuh.
+        onu = await db.scalar(
+            select(Onu).options(load_only(
+                Onu.id, Onu.olt_id, Onu.deleted_at,
+                Onu.genieacs_device_id))
+            .where(Onu.id == cleanup_onu_id)) \
+            if cleanup_onu_id else None
 
         async def _live_onu_using_device() -> Onu | None:
             # Penjaga adopsi ulang menilai SEMUA ONU hidup yang
@@ -3820,12 +6419,24 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                     Onu.deleted_at.is_(None)).limit(1))).scalar()
             if live_id is None:
                 return None
-            return await db.get(Onu, live_id)
+            return await db.scalar(
+                select(Onu).options(load_only(
+                    Onu.id, Onu.olt_id, Onu.deleted_at,
+                    Onu.genieacs_device_id))
+                .where(Onu.id == live_id))
 
         live_onu = await _live_onu_using_device()
         if live_onu is not None:
             message = ("Device is in use again by a live ONU; "
                        "cleanup skipped.")
+            # Binding baris asal yang sudah terhapus adalah
+            # sisa basi sesudah device diadopsi baris hidup
+            # lain: kosongkan supaya sapuan pemulihan tidak
+            # menilai baris asal itu lagi (putaran 301 C3).
+            if onu is not None and onu.id != live_onu.id\
+                    and onu.deleted_at is not None\
+                    and onu.genieacs_device_id == cleanup_device_id:
+                onu.genieacs_device_id = None
             await _record_acs(db, job, live_onu,
                               "onu.tr069_delete_device", True, message)
             return {"message": message, "queued": False}
@@ -3853,11 +6464,22 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
             if live_onu is not None:
                 message = ("Device is in use again by a live ONU; "
                            "cleanup skipped.")
+                if onu is not None and onu.id != live_onu.id\
+                        and onu.deleted_at is not None\
+                        and onu.genieacs_device_id == cleanup_device_id:
+                    onu.genieacs_device_id = None
                 await _record_acs(db, job, live_onu,
                                   "onu.tr069_delete_device", True, message)
                 return {"message": message, "queued": False}
             await client.delete_device(cleanup_device_id)
             message = f"Device {cleanup_device_id} deleted from GenieACS."
+        # Bukti selesai yang tahan purge job (299 C8): baris
+        # asal yang masih menunjuk device ini dikosongkan
+        # sesudah device terbukti hilang, supaya sapuan
+        # pemulihan tidak mengantre cleanup yang sama lagi
+        # sesudah job suksesnya terpurge retensi.
+        if onu is not None and onu.genieacs_device_id == cleanup_device_id:
+            onu.genieacs_device_id = None
         if onu is not None:
             await _record_acs(db, job, onu,
                               "onu.tr069_delete_device", True, message)
@@ -3884,6 +6506,12 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
 
         await release_db_if_clean(db)
         device_id, _raw = await _verified_device(client, onu, mgmt_ip)
+        if device_id and _raw is not None and await _device_foreign(
+                db, onu, device_id, _raw, client, mgmt_ip):
+            # Device milik ONU aktif lain (putaran 316): hapus
+            # device ONU ini tidak boleh menghapus CPE tenant
+            # lain; dari sudut ONU ini device-nya tidak ada.
+            device_id = None
         if not device_id:
             onu.genieacs_device_id = None
             message = "Device no longer exists in GenieACS."
@@ -3891,7 +6519,7 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                               True, message)
             return {"message": message, "queued": False}
     else:
-        client, device_id = await _resolve_device(db, onu)
+        client, device_id = await _resolve_device(db, onu, job=job)
     if kind in ("tr069_reboot", "tr069_factory_reset", "tr069_refresh",
                 "tr069_set_params") and onu.config_method != "tr069":
         # Pemeriksaan ulang di worker: profil bisa dilepas sesudah
@@ -3901,17 +6529,118 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
         raise ValidationAppError(
             "ONU no longer uses TR-069 from the application; ACS action cancelled")
     queued = False
+    refresh_pending = False
+    chained_job_id = None
+    chained_error = None
+    # Rantai WAN authorize/resync adalah job ini section wan_mode
+    # (item 14 antrean test ONU): kegagalan terminalnya berarti
+    # WAN operator belum terkonfirmasi perangkat, jadi config_state
+    # tidak boleh tetap success penuh dari authorize OLT saja.
+    is_wan_mode = (
+        kind == "tr069_set_params"
+        and _job_payload(job).get("section") == "wan_mode")
+
+    # Nilai polos job ditangkap sebelum eksekusi: rollback jalur
+    # kegagalan mengedaluarsakan objek ORM-nya.
+    _job_id_plain = getattr(job, "id", None)
+    _started_at_plain = getattr(job, "started_at", None)
+    _attempts_plain = getattr(job, "attempts", None)
+    _max_attempts_plain = getattr(job, "max_attempts", None)
+
+    async def _mark_wan_mode_terminal(exc: Exception) -> None:
+        # Definisi terminal + fencing satu tempat dengan rantai
+        # onu_mode OMCI (item 16): lihat
+        # onu_service.mark_wan_chain_failed_if_terminal.
+        if not is_wan_mode:
+            return
+        from app.services import onu_service
+
+        await onu_service.mark_wan_chain_failed_if_terminal(
+            db, job_id=_job_id_plain,
+            started_at=_started_at_plain,
+            attempts=_attempts_plain,
+            max_attempts=_max_attempts_plain, onu=onu, exc=exc)
+
     try:
         if kind == "tr069_reboot":
+            # Niat WAN tersimpan dinilai sebelum reboot dikirim
+            # (item 20): sesudah boot, WAN PPPoE bisa hilang
+            # dari perangkat dan job lama sudah selesai sukses
+            # tanpa ada yang memasangnya ulang. Bridging tanpa
+            # VLAN tidak punya WAN yang dipasang ulang; tanpa
+            # niat WAN reboot cukup terkirim/terantre jujur
+            # seperti sebelumnya, tanpa penantian boot.
+            intent = _stored_wan_fields(onu)
+            if intent is not None and intent["onu_mode"] == "bridging" \
+                    and intent.get("wan_vlan") is None:
+                intent = None
+            sent_from = datetime.now(UTC)
             queued = await client.reboot(device_id)
-            if queued:
-                # Task baru terantre di ACS (HTTP 202): perangkat
-                # belum menerima perintah, status ONU tidak ditulis.
-                message = ("Reboot command queued in ACS; waiting for the "
-                           "next inform from the ONU.")
-            else:
-                message = "Reboot command sent via TR-069."
+            sent_until = datetime.now(UTC)
+            if not queued:
                 _mark_acs_offline(db, onu, "reboot")
+            if intent is None:
+                if queued:
+                    # Task baru terantre di ACS (HTTP 202):
+                    # perangkat belum menerima perintah, status
+                    # ONU tidak ditulis.
+                    message = ("Reboot command queued in ACS; waiting "
+                               "for the next inform from the ONU.")
+                else:
+                    message = "Reboot command sent via TR-069."
+            elif await _await_reboot_boot(
+                    client, device_id, sent_from, sent_until,
+                    queued=queued):
+                # Boot terbukti: nilai niat WAN tersimpan
+                # terhadap pohon ACS segar dan rantai pemasangan
+                # ulang bila belum terbukti, mekanisme yang sama
+                # dengan push-profile item 16/17. Jangkar
+                # kesegaran None: inform awal penilaian adalah
+                # inform boot itu sendiri, refresh terantre
+                # menunggu inform sesudahnya. Kegagalan terminal
+                # rantai wan_mode menandai config_state failed
+                # lewat penanda bersama di jalurnya sendiri;
+                # suksesnya menyembuhkan.
+                chained_job_id, chained_error, chain_note = \
+                    await _chain_stored_wan(
+                        db, job, onu, client, device_id, True,
+                        refresh_unproven=True)
+                queued = False
+                message = ("Reboot command sent via TR-069; ONU boot "
+                           "inform received.")
+                if chain_note:
+                    message += f" {chain_note}"
+            else:
+                # Inform boot tidak terlihat dalam batas tunggu:
+                # reboot sekali-percobaan tidak di-retry worker,
+                # jadi job gagal jujur menyebut belum terbukti
+                # dan config_state ditandai failed sebagai jalan
+                # pemulihan, bukan success yang mengklaim WAN
+                # utuh padahal tidak pernah dinilai sesudah boot.
+                # Task terantre bisa saja masih tereksekusi pada
+                # inform berikutnya; tanda failed itu tetap
+                # jujur sampai WAN terbukti lagi.
+                onu.config_state = "failed"
+                message = (
+                    "Reboot command "
+                    + ("queued in ACS" if queued
+                       else "sent via TR-069")
+                    + f", but the ONU boot inform was not seen "
+                      f"within {int(REBOOT_BOOT_WAIT_S)} seconds; "
+                      "the stored WAN could not be verified after "
+                      "reboot, configuration marked failed, verify "
+                      "the ONU and reinstall via ONU Mode or Resync "
+                      "if needed")
+                async def _relog_reboot_unproven():
+                    await _record_acs(
+                        db, job, onu, "onu.tr069_reboot",
+                        False, message)
+
+                await _relog_reboot_unproven()
+                await job_repo.fenced_log_commit(
+                    db, job.id, getattr(job, "started_at", None),
+                    _relog_reboot_unproven)
+                raise DriverError(message)
         elif kind == "tr069_factory_reset":
             queued = await client.factory_reset(device_id)
             if queued:
@@ -3942,9 +6671,75 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                            "next inform from the ONU." if queued
                            else "Refresh interfaces sent via TR-069.")
         elif kind == "tr069_delete_device":
+            # Niat WAN tersimpan dinilai sebelum DELETE (item 21):
+            # device mendaftar ulang pada inform berikutnya dengan
+            # pohon terpotong (PPP kosong, hanya IP management),
+            # dan job lama sudah selesai sukses tanpa ada yang
+            # me-refresh bacaan WAN atau memasangnya ulang.
+            # Bridging tanpa VLAN dan profil yang sudah dilepas
+            # tidak punya WAN yang dipulihkan: DELETE adalah
+            # pembersihan dan selesai seperti sebelumnya, tanpa
+            # penantian inform yang memang tidak diharapkan.
+            intent = _stored_wan_fields(onu) \
+                if onu.config_method == "tr069" else None
+            if intent is not None and intent["onu_mode"] == "bridging" \
+                    and intent.get("wan_vlan") is None:
+                intent = None
+            deleted_from = datetime.now(UTC)
             await client.delete_device(device_id)
             onu.genieacs_device_id = None
             message = f"Device {device_id} deleted from GenieACS."
+            if intent is not None:
+                if await _await_device_reregistration(
+                        client, device_id, deleted_from):
+                    # Pendaftaran ulang terbukti: nilai niat WAN
+                    # tersimpan terhadap pohon segar, mekanisme
+                    # yang sama dengan push-profile item 16/17
+                    # dan reboot item 20. refresh_unproven
+                    # me-refresh WANDevice dulu sebelum ketiadaan
+                    # PPP di pohon terpotong dipercaya, persis
+                    # refresh manual yang memulihkan kasus 27;
+                    # PPP yang tetap tidak terbukti dirantai
+                    # pasang ulang dan kegagalan terminal rantai
+                    # menandai config_state failed di jalurnya.
+                    chained_job_id, chained_error, chain_note = \
+                        await _chain_stored_wan(
+                            db, job, onu, client, device_id, True,
+                            refresh_unproven=True)
+                    message += (
+                        " ONU re-registered in GenieACS; the stored "
+                        "WAN was verified against a refreshed "
+                        "WANDevice reading.")
+                    if chain_note:
+                        message += f" {chain_note}"
+                    elif intent["wan_mode"] == "pppoe" \
+                            and onu.wan_ip_address is not None \
+                            and str(onu.wan_ip_address) == str(
+                                onu.ip_address):
+                        # PPP terbukti terpasang tetapi IP WAN
+                        # simpanan persis IP management adalah
+                        # sisa pohon terpotong, bukan lease PPP:
+                        # kosong jujur sampai PPP melaporkan IP.
+                        onu.wan_ip_address = None
+                else:
+                    # Inform pendaftaran ulang tidak terlihat
+                    # dalam batas tunggu: DELETE memang tercapai
+                    # (mengulang job hanya menghapus device yang
+                    # mungkin baru terdaftar ulang), tetapi WAN
+                    # tersimpan belum terverifikasi dan tidak
+                    # boleh disajikan success tanpa tanda, jadi
+                    # config_state ditandai failed sebagai jalan
+                    # pemulihan dan wan_ip PPPoE yang belum
+                    # terbukti dikosongkan.
+                    onu.config_state = "failed"
+                    message += (
+                        " The ONU re-registration inform was not "
+                        f"seen within "
+                        f"{int(DELETE_DEVICE_REREGISTER_WAIT_S)} "
+                        "seconds; the stored WAN could not be "
+                        "verified, configuration marked failed, "
+                        "verify the ONU and reinstall via ONU Mode "
+                        "or Resync if needed.")
         elif kind == "tr069_set_params":
             payload = _job_payload(job)
             section = payload.get("section")
@@ -3953,8 +6748,14 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                 fields = {}
             if not isinstance(fields, dict):
                 raise ValidationAppError("fields must be an object")
+            # Jangkar penantian antrean (putaran 387): inform yang
+            # membuktikan task terantre tereksekusi wajib sesudah
+            # pengiriman dimulai.
+            sent_from = datetime.now(UTC)
             if section == "ppp":
                 base = payload.get("base_path")
+                await _require_internet_wan_base(
+                    db, onu, client, device_id, base)
                 res = await acs.edit_ppp_params(client, device_id, fields, base)
             elif section == "wlan":
                 res = await acs.edit_wlan_params(
@@ -3970,6 +6771,8 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                 # enqueue ada tetap dinilai sebelum task ACS.
                 await _reject_duplicate_static_ip_section(
                     db, onu, fields, lock=True)
+                await _require_internet_wan_base(
+                    db, onu, client, device_id, base)
                 res = await acs.edit_ip_params(client, device_id, fields, base)
             elif section == "generic":
                 items = payload.get("items")
@@ -3979,6 +6782,8 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                     raise ValidationAppError("items must be a list")
                 await _reject_duplicate_static_generic(
                     db, onu, items, lock=True)
+                await _require_generic_wan_safe(
+                    db, onu, client, device_id, items)
                 res = await acs.edit_generic_params(
                     client, device_id, items)
             elif section in ("security", "lan_dhcp", "lan_port", "voice", "general"):
@@ -3990,18 +6795,15 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                     index=_payload_int_or_default(raw_index, "index", 1, 64),
                     base=payload.get("base_path"))
             elif section == "wan_mode":
-                res = await _run_wan_mode(db, onu, client, device_id, fields)
+                res = await _run_wan_mode(db, onu, client, device_id, fields,
+                                          job=job)
             elif section == "security_fh":
                 # Snapshot aturan ACL lama dipersist ke payload job
                 # sebelum addObject meresetnya di firmware, supaya
                 # retry job memulihkan isi asli, bukan membaca
                 # instance yang sudah kosong.
                 async def _store_fh_snapshot(snapshot):
-                    job.payload = {
-                        **payload,
-                        "fh_acl_snapshot": [[i, f] for i, f in snapshot],
-                    }
-                    await db.commit()
+                    await _store_fh_acl_snapshot(db, job, snapshot)
 
                 res = await acs.edit_fh_acl(
                     client, device_id, fields,
@@ -4012,22 +6814,39 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                 if action == "delete":
                     res = await acs.delete_port_mapping(
                         client, device_id, str(fields.get("path") or ""))
+                elif action == "update":
+                    res = await acs.edit_port_mapping(
+                        client, device_id, str(fields.get("path") or ""),
+                        fields)
+                elif action != "add":
+                    # Pertahanan worker payload lama: action asing
+                    # tidak diperlakukan sebagai add diam-diam.
+                    raise ValidationAppError(
+                        "unknown port forward action")
                 else:
                     wan_base = payload.get("base_path") or str(fields.get("wan_path") or "")
                     if not wan_base:
                         raise ValidationAppError("WAN base_path is required for port forward")
+                    await _require_internet_wan_base(
+                        db, onu, client, device_id, wan_base)
                     res = await acs.add_port_mapping(
                         client, device_id, wan_base, fields)
             else:
                 raise ValidationAppError(f"Unknown section: {section}")
             # Sesudah perubahan diterima ACS, muat ulang subtree kartu
             # ini supaya panel menampilkan nilai perangkat terbaru.
+            # Hasil refresh dicatat jujur (putaran 291 D5): bentuk
+            # lama menelan galatnya dan mengabaikan status antre,
+            # sehingga job menjawab sukses polos selagi panel
+            # menampilkan nilai lama tanpa penanda apa pun.
+            refresh_pending = False
             refresh_path = _section_refresh_path(section, payload)
             if refresh_path and (res["sent"] or res.get("queued")):
                 try:
-                    await client.refresh(device_id, refresh_path)
+                    refresh_pending = bool(
+                        await client.refresh(device_id, refresh_path))
                 except acs.AcsError:
-                    pass
+                    refresh_pending = True
             sent, failed = res["sent"], res["failed"]
             failed_transient = res.get("failed_transient") or []
             queued_fields = res.get("queued") or []
@@ -4039,10 +6858,23 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                 # Kegagalan sesaat (transport/timeout/5xx NBI): job
                 # di-retry worker; field yang sudah terkirim aman
                 # dikirim ulang karena set-params idempoten (C-P3).
+                # Janji retry hanya bila attempts masih tersisa
+                # (item 23): percobaan terakhir yang gagal
+                # terminal tidak boleh menjanjikan retry yang
+                # tidak akan terjadi, pola cabang queued item 8.
+                attempts = getattr(job, "attempts", None)
+                max_attempts = getattr(job, "max_attempts", None)
+                retry_note = (
+                    "; the job will be retried"
+                    if isinstance(attempts, int)
+                    and isinstance(max_attempts, int)
+                    and attempts < max_attempts
+                    else "; no attempts remain, verify the device "
+                         "values before retrying manually")
                 message = (
                     f"Transient send failure: {', '.join(failed_transient)}"
                     + (f"; permanently rejected: {', '.join(failed)}" if failed else "")
-                    + "; the job will be retried")
+                    + retry_note)
                 async def _relog_transient():
                     await _record_acs(db, job, onu, "onu.tr069_set_params", False, message)
 
@@ -4063,6 +6895,87 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                     db, job.id, getattr(job, "started_at", None),
                     _relog_failed)
                 raise CommandRejectedError(message)
+            if queued_fields:
+                # Task hanya terantre di ACS (HTTP 202) bukan bukti
+                # terpasang (putaran 387, item 8): bentuk lama
+                # menandai job success selagi ONU tidak inform
+                # berbelas menit dan nilai perangkat tidak berubah.
+                # Tunggu terbatas inform + antrean terkuras; belum
+                # terbukti berarti gagal sesaat supaya worker
+                # me-retry (set-params idempoten dan task identik
+                # pending tidak diduplikat klien ACS), dan percobaan
+                # habis berakhir failed jujur dengan sebab ini.
+                drained = await _await_acs_queue_drain(
+                    client, device_id, sent_from, datetime.now(UTC))
+                if not drained:
+                    attempts = getattr(job, "attempts", None)
+                    max_attempts = getattr(job, "max_attempts", None)
+                    retry_note = (
+                        "; the job will be retried"
+                        if isinstance(attempts, int)
+                        and isinstance(max_attempts, int)
+                        and attempts < max_attempts
+                        else "; the queued change may still apply "
+                             "at the next inform, verify the device "
+                             "values before retrying manually")
+                    message = (
+                        "TR-069 changes queued in ACS ("
+                        + ", ".join(queued_fields)
+                        + "); the ONU has not informed yet, so the "
+                          "change is not applied on the device"
+                        + retry_note)
+                    async def _relog_queued():
+                        await _record_acs(
+                            db, job, onu, "onu.tr069_set_params",
+                            False, message)
+
+                    await _relog_queued()
+                    await job_repo.fenced_log_commit(
+                        db, job.id, getattr(job, "started_at", None),
+                        _relog_queued)
+                    raise DriverError(message)
+                sent = sent + queued_fields
+                queued_fields = []
+                queued = False
+                # Antrean terkuras terbukti terpasang: tulis balik
+                # WAN yang ditunda _run_wan_mode kini diterapkan
+                # (item 27), ter-fencing seperti kiriman langsung.
+                deferred = res.get("deferred_writeback")
+                if deferred:
+                    _apply_wan_mode_writeback(
+                        onu, deferred["onu_mode"], deferred["wan_mode"],
+                        deferred["fields"], deferred["vlan"])
+                    await _fenced_wan_commit(db, job)
+            # Verifikasi baca-balik WLAN (item 18): penerimaan
+            # ACS bukan bukti perangkat menerapkan field radio;
+            # terbaca-balik berbeda sesudah refresh segar adalah
+            # kegagalan per field, belum terverifikasi dicatat.
+            wlan_unverified: list[str] = []
+            if section == "wlan" and sent:
+                mismatch, wlan_unverified = \
+                    await _verify_wlan_readback(
+                        client, device_id, payload, fields, sent)
+                if mismatch:
+                    message = (
+                        "WLAN changes not applied by the device "
+                        "(read back differs: "
+                        + ", ".join(mismatch)
+                        + f"; accepted by ACS: {', '.join(sent)})")
+                    async def _relog_mismatch():
+                        await _record_acs(
+                            db, job, onu, "onu.tr069_set_params",
+                            False, message)
+
+                    await _relog_mismatch()
+                    await job_repo.fenced_log_commit(
+                        db, job.id,
+                        getattr(job, "started_at", None),
+                        _relog_mismatch)
+                    raise CommandRejectedError(message)
+                if not wlan_unverified:
+                    # Refresh baca-balik tereksekusi: panel
+                    # menampilkan nilai segar, bukan basi.
+                    refresh_pending = False
             parts = []
             if sent:
                 parts.append(f"sent ({', '.join(sent)})")
@@ -4070,6 +6983,16 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
                 parts.append(f"queued in ACS waiting for the next inform "
                              f"({', '.join(queued_fields)})")
             message = "TR-069 changes " + "; ".join(parts) + "."
+            if wlan_unverified:
+                refresh_pending = True
+                message += (
+                    " Read-back not verified for "
+                    + ", ".join(wlan_unverified)
+                    + "; shown values may be stale until the "
+                      "next inform.")
+            elif refresh_pending:
+                message += (" Panel refresh is still pending; shown values "
+                            "may be stale until the next inform.")
         else:
             raise ValidationAppError(f"Unknown ACS job type: {kind}")
     except acs.AcsError as exc:
@@ -4084,7 +7007,34 @@ async def run_acs_action(db: AsyncSession, job: Job) -> dict:
             # Penolakan deterministik ACS (4xx, path/nilai tidak
             # sah) permanen; yang sesaat tetap DriverError untuk
             # retry worker (C-P3).
-            raise CommandRejectedError(exc.message) from exc
+            rejected = CommandRejectedError(exc.message)
+            await _mark_wan_mode_terminal(rejected)
+            raise rejected from exc
+        await _mark_wan_mode_terminal(exc)
         raise
+    except Exception as exc:
+        # Kegagalan terminal section wan_mode menandai
+        # config_state failed (item 14): authorize OLT yang sukses
+        # hanya membuktikan templat service-port, bukan WAN CPE
+        # terpasang; trio statis DB adalah niat operator sampai
+        # rantai ini terbukti. Permanen = penolakan deterministik
+        # yang tidak di-retry worker; sesaat (termasuk task antre
+        # ACS belum inform) baru terminal saat attempts habis,
+        # selagi retry masih mungkin memasangnya keadaan tidak
+        # ditandai. Section kartu lain tidak menyentuh
+        # config_state. Banner Configuration failed + Resync di
+        # Detail adalah jalan pemulihannya, dan sinkron inventaris
+        # menahan penyembuhan selagi niat WAN belum terbukti di
+        # perangkat (putaran 382).
+        await _mark_wan_mode_terminal(exc)
+        raise
+    if is_wan_mode and getattr(onu, "config_state", None) == "failed":
+        # WAN terbukti terpasang (terkirim atau antrean terkuras
+        # sesudah inform): tanda failed dari kegagalan rantai
+        # sebelumnya sembuh tanpa menunggu resync penuh.
+        onu.config_state = "success"
     await _record_acs(db, job, onu, f"onu.{kind}", True, message)
-    return {"message": message, "device_id": device_id, "queued": queued}
+    return {"message": message, "device_id": device_id, "queued": queued,
+            "refresh_pending": refresh_pending,
+            "chained_job_id": chained_job_id,
+            "chained_error": chained_error}

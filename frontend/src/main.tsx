@@ -4,7 +4,8 @@ import { lazy, StrictMode, Suspense, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from "react-router";
 import { Compass, LockKey } from "@phosphor-icons/react";
-import { EmptyPageCard, NotFoundPage, PageTitle, Skeleton, roleLabel } from "./components/data";
+import { EmptyPageCard, NotFoundPage, PageTitle, Skeleton, roleIs, roleLabel } from "./components/data";
+import { skeletonField, toolbarRowCenter } from "./components/crud";
 import { OnuDetailSkeleton } from "./components/onu/detail/OnuDetailSkeleton";
 import { OLT_MANAGER_ONLY, OLT_TABS, OltDetailSkeleton, resolveOltTab } from "./components/olt/OltDetailSkeleton";
 import { Layout } from "./components/Layout";
@@ -146,6 +147,27 @@ function PageFallback() {
                  meta={<span aria-hidden className="block h-4 w-72 max-w-full bg-sunken" />}>
         <span aria-hidden className="block h-[42px] w-40 rounded-md bg-sunken max-lg:min-h-11" />
       </PageTitle>
+      {/* Baris bilah cari dicerminkan (putaran 572): semua halaman
+          daftar di fallback generik ini membuka dengan bilah alat
+          berisi SearchField (OLT Management, Users, ONU Types,
+          Speed Profile, TR-069, VPN, Splitters, Configured,
+          Unconfigured, Logs), tetapi fallback lama langsung
+          menaruh kartu tabel di bawah judul sehingga kartu
+          melompat turun 62px desktop (isian 42px + mb-5) dan
+          64px mobile (44px + mb-5) saat chunk tiba, terukur
+          live di /olt (tabel asli y236 desktop dan kartu pertama
+          y247 mobile berbanding kartu skeleton tepat di bawah
+          judul). Cerminnya memakai token toolbarRowCenter dan
+          skeletonField yang sama dengan bilah aslinya, selebar
+          pembungkus SearchField bawaan (min-w-52 flex-1
+          sm:max-w-sm); kontrol tambahan bilah yang lebih ramai
+          (filter Configured/Unconfigured/Logs) tetap menggeser
+          seperlunya, bukan lagi seluruh baris cari. */}
+      <div className={toolbarRowCenter} aria-hidden>
+        <span className="relative min-w-52 flex-1 sm:max-w-sm">
+          <span className={`block ${skeletonField}`} />
+        </span>
+      </div>
       <section className={tableCardShell}>
         <div className="hidden h-[42px] border-b border-strong bg-subtle lg:block" aria-hidden />
         <Skeleton rows={4} mobileCards text={`Loading ${title}…`} />
@@ -190,7 +212,7 @@ function Placeholder() {
  *  melainkan halaman penjelasan + tautan ke Dashboard. Gate backend tetap penentu. */
 function RequireSettingsRole({ roles, children }: { roles: Role[]; children: ReactNode }) {
   const { me } = useAuth();
-  if (!roles.includes(me.role)) {
+  if (!roles.some((r) => roleIs(me.role, r))) {
     return (
       <>
         <PageTitle title="No access" icon={<LockKey size={16} aria-hidden />} />
@@ -206,6 +228,17 @@ function RequireSettingsRole({ roles, children }: { roles: Role[]; children: Rea
 }
 
 const MANAGERS: Role[] = ["superadmin", "admin"];
+
+/* Alias alamat lama meneruskan query dan hash ke rute
+   kanonisnya (putaran 606): Navigate polos membuangnya,
+   sehingga tautan penanda buku /settings/types?q=..&page=2
+   atau /olt?q=.. mendarat di daftar tanpa saringan halaman
+   pertama seolah saringannya tidak pernah ada. Halaman tujuan
+   tetap menyaring parameternya sendiri lewat whitelist-nya. */
+function AliasRedirect({ to }: { to: string }) {
+  const { search, hash } = useLocation();
+  return <Navigate to={{ pathname: to, search, hash }} replace />;
+}
 
 // Hanya halaman "Segera" yang dikenal yang masih memakai Placeholder; URL settings
 // lain yang tidak dikenal diarahkan ke NotFound (bukan Placeholder yang menyamarkan typo).
@@ -227,21 +260,21 @@ createRoot(document.getElementById("root")!).render(
             <Route path="/onu/:id" element={<Suspense fallback={<PageFallback />}><OnuDetail /></Suspense>} />
             <Route path="/lainnya" element={<Lainnya />} />
             <Route path="/akun/password" element={<ChangePasswordPage />} />
-            <Route path="/olt" element={<Navigate to="/settings/olts" replace />} />
+            <Route path="/olt" element={<AliasRedirect to="/settings/olts" />} />
             {/* Alamat polos tanpa parameter wajib diarahkan ke
                 halaman kanonisnya, bukan "Page not found" generik
                 yang mengaku alamatnya tidak ada (putaran 274). */}
-            <Route path="/authorize" element={<Navigate to="/unconfigured" replace />} />
-            <Route path="/unconfigured/authorize" element={<Navigate to="/unconfigured" replace />} />
-            <Route path="/onu" element={<Navigate to="/configured" replace />} />
-            <Route path="/settings" element={<Navigate to="/lainnya" replace />} />
+            <Route path="/authorize" element={<AliasRedirect to="/unconfigured" />} />
+            <Route path="/unconfigured/authorize" element={<AliasRedirect to="/unconfigured" />} />
+            <Route path="/onu" element={<AliasRedirect to="/configured" />} />
+            <Route path="/settings" element={<AliasRedirect to="/lainnya" />} />
             {/* Alias alamat lama yang masih dipakai tautan dan
                 penanda buku: tanpa ini ketiganya jatuh ke halaman
                 tidak ditemukan padahal halamannya ada (tangkapan
                 putaran 118). */}
-            <Route path="/settings/types" element={<Navigate to="/settings/onu-types" replace />} />
-            <Route path="/settings/speed-profile" element={<Navigate to="/settings/speed-profiles" replace />} />
-            <Route path="/password" element={<Navigate to="/akun/password" replace />} />
+            <Route path="/settings/types" element={<AliasRedirect to="/settings/onu-types" />} />
+            <Route path="/settings/speed-profile" element={<AliasRedirect to="/settings/speed-profiles" />} />
+            <Route path="/password" element={<AliasRedirect to="/akun/password" />} />
             <Route path="/olt/:id" element={<Suspense fallback={<PageFallback />}><OltDetail /></Suspense>} />
             <Route path="/settings/olts" element={<Suspense fallback={<PageFallback />}><RequireSettingsRole roles={MANAGERS}><OltManagement /></RequireSettingsRole></Suspense>} />
             <Route path="/settings/users" element={<Suspense fallback={<PageFallback />}><RequireSettingsRole roles={MANAGERS}><UserManagement /></RequireSettingsRole></Suspense>} />

@@ -83,6 +83,7 @@
   --color-signal-critical: var(--signal-critical);
   --color-signal-los: var(--signal-los);
   --color-destructive: var(--destructive);
+  --color-destructive-text: var(--destructive-text);
   --color-on-destructive: var(--on-destructive);
   --color-offline: var(--st-offline);
 
@@ -185,6 +186,10 @@
      (button primary, badge Layout, komentar ConfirmActionModal/Dashboard)
      BELUM dikonversi di sini — itu tugas tahap lain. */
   --destructive: #dc2626;
+  /* Teks/garis destruktif di atas permukaan: lebih tua dari fill supaya
+     AA 4,5:1 juga di canvas dan subtle (hover), bukan hanya di putih.
+     Fill --destructive tetap untuk tombol solid berteks putih. */
+  --destructive-text: #b91c1c;
   --on-destructive: #ffffff;
   --st-offline: #64748b;
   /* Alias token lama -> token spec. Nilai lama yang berubah: ground
@@ -209,9 +214,13 @@
   --on-down: #ffffff;
   --chart-blue: #1d4ed8;
   --chart-up: #ea580c;
-  --st-up: #047857;
-  --st-warn: #b45309;
-  --st-down: #dc2626;
+  --st-up: #065f46; /* Digelapkan putaran 406: #047857 di subtle hanya 4,39:1. */
+  /* Teks status terang digelapkan satu langkah (putaran 406, sapuan
+     item 24): #b45309/#dc2626 di atas tint chip 10 persen hanya
+     4,39:1/4,13:1. Nilai baru lolos AA di putih, canvas, subtle, dan
+     tint-nya sendiri; isian/dot ikut lebih tua tanpa berubah makna. */
+  --st-warn: #92400e;
+  --st-down: #b91c1c;
   --st-idle: var(--muted);
   /* Lapisan 2, semantic: peran. Nama lama dipertahankan supaya utility yang
      dipakai komponen (bg-app, bg-sunken, border-line, text-muted, ...) tidak
@@ -263,6 +272,11 @@
   --signal-critical: #f87171;
   --signal-los: #737373;
   --destructive: #dc2626;
+  /* Teks/garis destruktif gelap: #dc2626 di surface #141414 hanya
+     3,81:1 (item 24 test ONU, tombol Disable ONU 13px). #f87171 sama
+     dengan --st-down gelap: 6,66:1 di surface, 6,03:1 di subtle.
+     Fill solid tetap #dc2626 supaya teks putih di atasnya 4,83:1. */
+  --destructive-text: #f87171;
   --on-destructive: #ffffff;
   --st-offline: #8a8a8a;
   --ground: var(--bg-canvas);
@@ -522,21 +536,55 @@
     box-shadow: 0 0 0 3px var(--brand-soft);
     outline: none;
   }
-  /* Isian galat: bingkai merah mengikuti teks galat di bawahnya (Field
-     settings dan Row modal menandai pembungkusnya data-field-invalid),
-     supaya mata langsung tahu isian mana yang salah, bukan hanya
-     membaca teks merah kecil. Fokus tetap merah, bukan cobalt. */
-  [data-field-invalid="true"] input:not([type="checkbox"]):not([type="radio"]),
-  [data-field-invalid="true"] select,
-  [data-field-invalid="true"] textarea {
-    border-color: var(--st-down);
+  /* Autofill browser (kredensial tersimpan di Login dan isian lain)
+     mengikuti token: tanpa ini Chrome mengecat latar biru pucat dan
+     teks hitam bawaannya di atas kartu, jadi isian username/password
+     hasil autofill di mode gelap menjadi kotak terang di kartu hitam
+     netral dan teksnya bukan warna tema. Latar bawaan itu tidak bisa
+     ditimpa background-color, jadi ditutup bayangan inset selebar
+     isian; warna teks lewat -webkit-text-fill-color. Aturan fokus
+     menggabung bayangan inset dengan cincin brand-soft di atas
+     supaya latar bawaan tidak kembali saat isian autofill difokuskan,
+     dan keadaan disabled (fieldset sibuk Login) memakai sunken/muted
+     setoken isian nonaktif lain. Border tidak disentuh di sini:
+     border fokus cobalt dan bingkai merah galat di @layer utilities
+     tetap menang. :autofill ditulis terpisah dari :-webkit-autofill
+     karena satu pseudo tak dikenal membatalkan seluruh daftar
+     pemilih di browser yang tidak mengenalnya (putaran 540). */
+  input:-webkit-autofill {
+    -webkit-text-fill-color: var(--text);
+    caret-color: var(--text);
+    box-shadow: inset 0 0 0 1000px var(--bg-surface);
+    transition: background-color 9999s ease-in-out 0s;
   }
-  [data-field-invalid="true"] input:not([type="checkbox"]):not([type="radio"]):focus,
-  [data-field-invalid="true"] select:focus,
-  [data-field-invalid="true"] textarea:focus {
-    border-color: var(--st-down);
-    box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-down) 16%, transparent);
+  input:autofill {
+    -webkit-text-fill-color: var(--text);
+    caret-color: var(--text);
+    box-shadow: inset 0 0 0 1000px var(--bg-surface);
+    transition: background-color 9999s ease-in-out 0s;
   }
+  input:-webkit-autofill:focus {
+    box-shadow: inset 0 0 0 1000px var(--bg-surface), 0 0 0 3px var(--brand-soft);
+  }
+  input:autofill:focus {
+    box-shadow: inset 0 0 0 1000px var(--bg-surface), 0 0 0 3px var(--brand-soft);
+  }
+  input:-webkit-autofill:disabled {
+    -webkit-text-fill-color: var(--text-muted);
+    box-shadow: inset 0 0 0 1000px var(--bg-sunken);
+  }
+  input:autofill:disabled {
+    -webkit-text-fill-color: var(--text-muted);
+    box-shadow: inset 0 0 0 1000px var(--bg-sunken);
+  }
+  /* Aturan isian galat (data-field-invalid) tinggal di @layer utilities
+     di bawah: di @layer base aturan itu kalah dari utility
+     border-strong pada isian, jadi bingkai merah tidak pernah tampil
+     (terbukti tangkapan sesudah putaran 444). Border fokus cobalt di
+     atas kalah dengan cara yang sama, jadi border-color-nya diulang
+     di @layer utilities di bawah (putaran 533); bayangan dan outline
+     tetap di sini supaya focus:shadow-none cari cepat header, yang
+     utility-nya mengalahkan layer ini, tidak ikut berubah. */
   /* Scrollbar berbasis token (Firefox + WebKit): thumb --border-strong,
      track transparan, supaya tidak ada bilah putih mencolok di dark. */
   * {
@@ -577,6 +625,41 @@
 
 /* DESIGN.md §2.1/§3/§7 MOTION 2: depth-hover + entrance/stagger. opacity/transform only. */
 @layer utilities {
+  /* Border fokus isian: aturan @layer base di atas kalah dari utility
+     border-strong/border-line pada isian (filterInput dan input
+     bersama crud), jadi border tidak pernah berubah saat fokus dan
+     penanda fokusnya tinggal bayangan --brand-soft 3px yang kontrasnya
+     hanya 1,18:1 di surface terang, 1,01:1 di canvas terang, 1,28:1
+     di surface gelap, dan 1,37:1 di canvas gelap, jauh di bawah 3:1
+     penanda non-teks (terukur live /logs desktop dan mobile, terang
+     dan gelap, putaran 533: border tetap rgb(169,192,222) terang dan
+     rgb(56,56,56) gelap sesudah fokus). Di layer ini border cobalt
+     menang: 6,70:1 di surface terang dan 3,56:1 di surface gelap.
+     Aturan galat di bawahnya berspesifisitas lebih tinggi, jadi isian
+     galat tetap merah saat fokus. Hanya border-color yang diulang di
+     sini; bayangan tetap dari @layer base supaya focus:shadow-none
+     cari cepat header tetap berlaku. */
+  input:not([type="checkbox"]):not([type="radio"]):focus, select:focus, textarea:focus {
+    border-color: var(--brand-primary);
+  }
+  /* Isian galat: bingkai merah mengikuti teks galat di bawahnya (Field
+     auth/settings dan Row modal menandai pembungkusnya
+     data-field-invalid), supaya mata langsung tahu isian mana yang
+     salah, bukan hanya membaca teks merah kecil. Fokus tetap merah,
+     bukan cobalt. Wajib di layer ini: utility border-strong pada
+     isian mengalahkan aturan @layer base tanpa peduli spesifisitas,
+     di layer yang sama spesifisitas penanda ini menang. */
+  [data-field-invalid="true"] input:not([type="checkbox"]):not([type="radio"]),
+  [data-field-invalid="true"] select,
+  [data-field-invalid="true"] textarea {
+    border-color: var(--st-down);
+  }
+  [data-field-invalid="true"] input:not([type="checkbox"]):not([type="radio"]):focus,
+  [data-field-invalid="true"] select:focus,
+  [data-field-invalid="true"] textarea:focus {
+    border-color: var(--st-down);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--st-down) 16%, transparent);
+  }
   /* Angka teknis: IBM Plex Mono + tabular-nums supaya kolom angka
      (dBm, CPU/RAM, suhu, SN, IP) tidak bergeser saat refresh (dokumen §4;
      self-host lewat @fontsource, tanpa CDN). */

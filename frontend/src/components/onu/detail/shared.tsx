@@ -11,18 +11,25 @@ import type { UseQueryResult } from "@tanstack/react-query";
 import { Fragment, useState } from "react";
 import { Link } from "react-router";
 import { Popover } from "radix-ui";
-import { Dash as DASH, dashSr, fmtDateTime, fmtDayMonthMs, fmtDec, fmtTimeMs, jakartaDayKey, nf, orDash, reasonLabel } from "../../data";
+import { Dash as DASH, dashSr, fmtDateTime, fmtDayMonthMs, fmtDec, fmtMbpsValue, fmtTimeMs, jakartaDayKey, kindIs, nf, oltStatusIs, onuStatusIs, orDash, reasonLabel } from "../../data";
 import { actionTitle } from "../../../lib/actionTitles";
 import { TitleIcon } from "../icons";
 import type { OnuDetail as Detail, OnuLog } from "../../../lib/api";
 import { sectionTitle } from "../../ui/KpiCard";
 import { SectionHeader } from "../../ui/SectionHeader";
-import { errorTextXs, monoRight, mutedText, mutedText11, mutedTextXs, strongInk } from "../../crud";
+import { errorTextXs, retryRestoringFocus, monoRight, mutedText, mutedText11, mutedTextXs, strongInk } from "../../crud";
 
-export const dash = (v: unknown) => (v === null || v === undefined || v === "" ? "—" : String(v));
+/* Kosong dinilai hasil trim (putaran 629): string spasi-saja dari
+   kolom master/device yang belum terisi lolos gerbang === "" lama
+   sehingga baris tampil kosong polos, menyimpang dari orDash
+   bersama (blankValue putaran 395). Nilai nyata tampil ter-trim. */
+export const dash = (v: unknown) =>
+  v === null || v === undefined || (typeof v === "string" && v.trim() === "")
+    || (typeof v === "number" && !Number.isFinite(v))
+    ? "—" : String(v).trim();
 /** Nilai legenda statistik memakai desimal koma seperti gaya pemilik (`5,38 Mbps · 0,28`). */
 export const comma = fmtDec;
-export const mbpsId = (v: number) => `${comma(v, v < 10 ? 2 : 1)} Mbps`;
+export const mbpsId = (v: number) => `${fmtMbpsValue(v, v < 10 ? 2 : 1)} Mbps`;
 export const mbps = mbpsId;
 
 /** Nilai kosong baris spesifikasi koneksi: konvensi `dash()` ("—") yang diredupkan.
@@ -60,7 +67,8 @@ export function breakableUnderscore(text: string) {
 }
 
 export const orNone = (v: unknown) =>
-  v === null || v === undefined || v === "" ? NONE : <>{breakableUnderscore(String(v))}</>;
+  v === null || v === undefined || String(v).trim() === ""
+    ? NONE : <>{breakableUnderscore(String(v).trim())}</>;
 
 /** Mode WAN yang dikenal aplikasi referensi: default `Via the ONU web page`, lalu DHCP /
  *  Static IP / PPPoE untuk ONU yang mendukungnya. Nilai di luar daftar ini DITAMPILKAN APA
@@ -74,15 +82,19 @@ export const WAN_MODE_LABEL: Record<string, string> = {
   bridging: "Bridging",
 };
 /** Mode yang menampilkan IP WAN + baris PPPoE. `webpage` sengaja tidak punya IP. */
-export const wanLabel = (mode: string | null) =>
-  mode === null || mode === "" ? null : (WAN_MODE_LABEL[mode.toLowerCase()] ?? mode);
+export const wanLabel = (mode: string | null) => {
+  const m = (mode ?? "").trim();
+  return m === "" ? null : (WAN_MODE_LABEL[m.toLowerCase()] ?? m);
+};
 
 /** Mode ONU: huruf kapital ada di teks (`Routing`/`Bridging`), bukan CSS. Nilai di luar
  *  daftar tampil apa adanya. Backend mengirim nilai EFEKTIF (CLI, atau default `routing`
  *  bila tidak terbaca CLI) plus `onu_mode_source`, jadi halaman tidak menebak sendiri. */
 export const ONU_MODE_LABEL: Record<string, string> = { routing: "Routing", bridging: "Bridging" };
-export const onuLabel = (mode: string | null) =>
-  mode === null || mode === "" ? null : (ONU_MODE_LABEL[mode.toLowerCase()] ?? mode);
+export const onuLabel = (mode: string | null) => {
+  const m = (mode ?? "").trim();
+  return m === "" ? null : (ONU_MODE_LABEL[m.toLowerCase()] ?? m);
+};
 
 /** Mode IP manajemen: `Statis` / `DHCP`. Nilai lain tampil apa adanya. */
 export const MGMT_MODE_LABEL: Record<string, string> = {
@@ -233,8 +245,12 @@ export function Block(
  *  terlihat redup (bukan hanya saat hover, supaya affordance edit terbaca di sentuh juga),
  *  target sentuh 44x44 di mobile. `aria-label`-nya label baris itu sendiri. */
 export function DRow(
-  { label, value, dot, onEdit, linkValue }:
-  { label: string; value: React.ReactNode; dot?: "up" | "warn" | "down" | "idle"; onEdit?: () => void; linkValue?: boolean },
+  { label, value, dot, onEdit, linkValue, editBlockedReason }:
+  { label: string; value: React.ReactNode; dot?: "up" | "warn" | "down" | "idle"; onEdit?: () => void; linkValue?: boolean;
+    /** Sebab suntingan terhalang (mis. OLT nonaktif, putaran 282):
+     *  pensil dan nilai linkValue mati beralasan ini, bukan membuka
+     *  modal yang pasti ditolak backend. */
+    editBlockedReason?: string },
 ) {
   /* Tinggi baris seragam untuk semua baris, berpencil atau tidak: baris
      tanpa pencil yang hanya setinggi satu baris teks membuat ritme kartu
@@ -267,13 +283,19 @@ export function DRow(
             sendiri (chip IP, mata password) tidak dibungkus tombol lain.
             Desktop min-h-10: kotak tombol tepat 40px setoken sm (probe
             putaran 67 mengukur 39px dari leading 19px + padding 20px);
-            margin negatif menjaga ritme baris 28px pemilik tidak berubah. */}
+            margin negatif menjaga ritme baris 28px pemilik tidak berubah.
+            min-w-11: nilai pendek (None, nomor VLAN 15) terukur hanya
+            15-31px lebar di probe putaran 447, di bawah target sentuh
+            40px walau tingginya 44px; teks tetap rata kiri, nilai panjang
+            tetap mematah lewat overflow-wrap. */}
         {linkValue && onEdit ? (
           /* Tanpa aria-label: nama tombol dari nilai barisnya; pensil
              di kanan bernama "Ubah <label>" supaya dua kontrol untuk
              aksi yang sama tidak bernama identik. */
-          <button type="button" onClick={onEdit}
-                  className="-my-2.5 inline-flex min-h-11 min-w-0 items-center py-2.5 text-left font-medium text-ink [overflow-wrap:anywhere] transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:text-brand-text hover:underline active:scale-[0.98] focus-visible:text-brand-text focus-visible:underline lg:min-h-10">
+          <button type="button" onClick={onEdit} disabled={!!editBlockedReason}
+                  title={editBlockedReason}
+                  aria-label={editBlockedReason ? `${label}: ${editBlockedReason}` : undefined}
+                  className="-my-2.5 inline-flex min-h-11 min-w-11 items-center py-2.5 text-left font-medium text-ink [overflow-wrap:anywhere] transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:text-brand-text hover:underline active:scale-[0.98] focus-visible:text-brand-text focus-visible:underline disabled:cursor-not-allowed disabled:text-muted disabled:hover:no-underline lg:min-h-10">
             {value}
           </button>
         ) : value}
@@ -288,8 +310,10 @@ export function DRow(
         <button
           type="button"
           onClick={onEdit}
-          aria-label={`Edit ${label}`}
-          className="absolute right-0 top-0 bottom-0 flex w-11 items-center justify-center rounded-sm text-muted transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-sunken hover:text-brand-text active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fiber lg:top-1/2 lg:bottom-auto lg:h-10 lg:-translate-y-1/2"
+          disabled={!!editBlockedReason}
+          title={editBlockedReason}
+          aria-label={editBlockedReason ? `Edit ${label}: ${editBlockedReason}` : `Edit ${label}`}
+          className="absolute right-0 top-0 bottom-0 flex w-11 items-center justify-center rounded-sm text-muted transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-sunken hover:text-brand-text active:scale-[0.98] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-fiber disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:bg-transparent disabled:hover:text-muted lg:top-1/2 lg:bottom-auto lg:h-10 lg:-translate-y-1/2"
         >
           <Pencil size={14} aria-hidden />
         </button>
@@ -395,8 +419,11 @@ export function LastLogPopover(
           {query.isError && (
             <p className="flex flex-wrap items-center gap-x-3 gap-y-2 p-2 text-down" role="alert">
               {query.error?.message}
-              <button type="button" aria-label="Try loading the latest action log again" aria-busy={query.isFetching || undefined}
-                      disabled={query.isFetching} onClick={() => query.refetch()}
+              <button type="button" aria-label="Try Again loading the latest action log" aria-busy={query.isFetching || undefined}
+                      disabled={query.isFetching} onClick={(e) => {
+                        const container = e.currentTarget.closest('[aria-label="Latest action log"]');
+                        void retryRestoringFocus(() => query.refetch(), container);
+                      }}
                       className="inline-flex min-h-11 items-center font-medium text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:underline active:scale-[0.98] disabled:text-muted lg:min-h-10">
                 Try Again
               </button>
@@ -412,7 +439,7 @@ export function LastLogPopover(
                     aksi yang sama berulang membuat lima tautan
                     bernama identik tanpa nama itu. */}
                 <Link className="inline-flex min-h-11 items-center text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:underline active:scale-[0.98] lg:min-h-10" to={href}
-                      aria-label={`Log ${logDesc(l.action)} ${fmtDateTime(l.created_at)}${l.success ? "" : ", failed"}`}>{logDesc(l.action)}</Link>
+                      aria-label={`${logDesc(l.action)}: log ${fmtDateTime(l.created_at)}${l.success ? "" : ", failed"}`}>{logDesc(l.action)}</Link>
                 <span className={mutedTextXs}>{fmtDateTime(l.created_at)}</span>
                 {!l.success && <span className={errorTextXs}>failed</span>}
               </li>
@@ -420,7 +447,7 @@ export function LastLogPopover(
           </ul>
           {rows.length > 0 && (
             <Link className="inline-flex min-h-11 items-center px-2 py-1 text-xs text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:underline active:scale-[0.98] lg:min-h-10" to={href}
-                  aria-label="Open all logs for this ONU on the Log page">
+                  aria-label="Open in Log: all logs for this ONU">
               Open in Log
             </Link>
           )}
@@ -435,6 +462,9 @@ export function ConfigureLink({ label, onClick, disabled = false, disabledReason
   // popover log, tautan baris log, dan Open in Log adalah
   // tautan brand terakhir di Detail ONU tanpa transisi,
   // setoken sapuan tautan putaran 188-192.
+  /* Nama aksesibel diawali teks terlihat Set (putaran 352):
+     label Configure saja tidak memuat Set, perintah suara
+     tidak menemukan tombol yang terlihat. */
   // Ambang lg, bukan md: navigasi bawah sentuh berlaku sampai 1024px,
   // jadi target "Set" harus tetap 44px di 768–1023px. Desktop 40px
   // (lg:min-h-10) selaras tombol sm di sel tabel yang sama, bukan teks
@@ -443,7 +473,7 @@ export function ConfigureLink({ label, onClick, disabled = false, disabledReason
   // sentuh dan tidak dibaca pembaca layar pada tombol nonaktif.
   return (
     <button type="button" onClick={onClick} disabled={disabled}
-            aria-label={disabled && disabledReason ? `${label}: ${disabledReason}` : label}
+            aria-label={disabled && disabledReason ? `Set: ${label}: ${disabledReason}` : `Set: ${label}`}
             title={disabled && disabledReason ? disabledReason : label}
             className="inline-flex min-h-11 min-w-11 items-center justify-center gap-1.5 px-2 text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:underline active:scale-[0.98] disabled:cursor-not-allowed disabled:text-muted disabled:no-underline lg:min-h-10 lg:min-w-0 lg:px-0">
       {/* Ikon 14 setoken ikon tombol sm lain (ArrowsOut kartu
@@ -459,32 +489,42 @@ export function ConfigureLink({ label, onClick, disabled = false, disabledReason
  *  admin): satu penentu untuk kejujuran Detail ONU (LIVE, tautan IP,
  *  penanda terakhir online). */
 export const onuOnline = (d: { status: string; admin_state: string | null }) =>
-  d.status === "online" && d.admin_state !== "disabled";
+  onuStatusIs(d.status, "online") && !kindIs(d.admin_state, "disabled");
 
 /** OLT pemilik ONU tidak terjangkau: aksi device tidak dapat dijalankan. */
 export const oltUnreachable = (d: { olt_status?: string }) =>
-  (d.olt_status ?? "online") !== "online";
+  !oltStatusIs(d.olt_status ?? "online", "online");
+
+/** OLT pemilik ONU dinonaktifkan operator (putaran 282): backend
+ *  menolak aksi perangkat dan job baca 409, jadi aksi tulis
+ *  digerbangi di muka beralasan ini, bukan sesudah form diisi. */
+export const oltInactive = (d: { olt_is_active?: boolean }) => d.olt_is_active === false;
+
+export const oltInactiveReason = (oltName: string) =>
+  `OLT ${oltName} is inactive. Enable the OLT before running device actions.`;
 
 /** Sebab putus terakhir dalam bahasa operator; sebab kosong dari device
  *  berarti ONU berhenti merespons (prototipe putaran 17). */
 export function downCauseLabel(d: { status: string; last_down_reason: string | null }): string {
   const sebab = reasonLabel(d.last_down_reason);
   if (sebab) return sebab;
-  if (d.status === "los") return "Cable/fiber cut (LOS)";
+  /* Status dinilai hasil trim tanpa peka huruf (putaran 662). */
+  const status = d.status.trim().toLowerCase();
+  if (status === "los") return "Cable/fiber cut (LOS)";
   // Cadangan tanpa sebab device memakai label yang sama dengan
   // reasonLabel untuk status itu, supaya ONU yang sama tidak tampil
   // "Dying Gasp" saat sebabnya terbaca dan "PowerDown" saat tidak.
-  if (d.status === "dying_gasp") return "Dying Gasp";
-  if (d.status === "power_off") return "Power outage";
-  if (d.status === "unknown") return "Unknown";
+  if (status === "dying_gasp") return "Dying Gasp";
+  if (status === "power_off") return "Power outage";
+  if (status === "unknown") return "Unknown";
   return "Not responding";
 }
 
 /** Chip IP tanpa tautan untuk ONU tidak online: IP lama ditandai terakhir,
  *  bukan tautan hidup ke web ONU yang sedang mati. */
-export function IpStatic({ ip }: { ip: string }) {
+export function IpStatic({ ip, className = "" }: { ip: string; className?: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 rounded-sm border border-subtle bg-sunken px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-muted"
+    <span className={`inline-flex items-center gap-1.5 rounded-sm border border-subtle bg-sunken px-1.5 py-0.5 font-mono-num text-[11px] font-semibold text-muted ${className}`}
           title="Last IP read; the ONU is currently offline">
       {ip} <span className="font-sans font-medium">(last)</span>
     </span>
@@ -514,9 +554,11 @@ export function CardHead({ title, note, action }: { title: string; note?: React.
  *  44/40px dengan margin-box bersih 24/20px, supaya baris PPPoE
  *  tidak menembus ritme 28px desktop dan 59px ponsel baris
  *  tetangganya (putaran 151). */
-export function PppoePassword({ password }: { password: string | null }) {
+export function PppoePassword({ password, isManager }: { password: string | null; isManager?: boolean }) {
   const [shown, setShown] = useState(false);
-  if (!password) return <span className="text-muted">Managers only</span>;
+  /* Manager tanpa simpanan (belum terbaca/dekripsi gagal)
+     bukan alasan peran (putaran 283). */
+  if (!password) return <span className="text-muted">{isManager ? "not read yet" : "Managers only"}</span>;
   return (
     <>
       {/* Bintang samaran aria-hidden + sr-only "tersembunyi"
@@ -566,7 +608,7 @@ export function PppoeUsername({ username }: { username: string | null }) {
  *  IP WAN dan IP manajemen; `http://` karena yang dituju halaman web ONU di LAN.
  *  `title` = tooltip judul tautan (mock). Chip seragam `bg-sunken border border-line
  *  text-brand-text` untuk kedua baris (mock). */
-export function IpLink({ ip, title }: { ip: string; title?: string }) {
+export function IpLink({ ip, title, className = "" }: { ip: string; title?: string; className?: string }) {
   return (
     // Target sentuh mobile 44px adalah chipnya sendiri (min-h-11),
     // bukan pseudo-element: pseudo 44px meluber melewati celah antar
@@ -575,12 +617,17 @@ export function IpLink({ ip, title }: { ip: string; title?: string }) {
     // margin-box bersih 28px: baris berchip kembali ke ritme 28px
     // desktop dan 63px ponsel, chip menonjol 8px ke zone glyph
     // tetangga yang kosong (putaran 151).
-    <a className="-my-2 inline-flex min-h-11 items-center gap-1.5 rounded-sm border border-subtle bg-sunken px-2 py-0.5 font-mono-num text-[11px] font-semibold text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-surface active:scale-[0.98] lg:min-h-10 lg:px-1.5"
+    <a className={`-my-2 inline-flex min-h-11 items-center gap-1.5 rounded-sm border border-subtle bg-sunken px-2 py-0.5 font-mono-num text-[11px] font-semibold text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-surface active:scale-[0.98] lg:min-h-10 lg:px-1.5 ${className}`}
        href={`http://${ip}`}
-       target="_blank" rel="noopener noreferrer" title={title}>
+       target="_blank" rel="noopener noreferrer" title={title}
+       aria-label={title ? `${ip}: ${title} (new tab)` : undefined}>
       {ip}
       <ArrowSquareOut size={12} aria-hidden />
-      {/* Tab baru dinyatakan ke pembaca layar (putaran 199): ikon
+      {/* Tujuan tautan ikut nama aksesibel (putaran 352):
+          tujuan Web GUI atau WAN IP lama hanya ada di title
+          tooltip, daftar tautan pembaca layar hanya mendengar
+          dua alamat IP tanpa beda tujuan. Tab baru dinyatakan
+          ke pembaca layar (putaran 199): ikon
           keluar aria-hidden dan title tidak selalu terbaca,
           jadi tanpa ini tautan berpindah tab tanpa peringatan. */}
       <span className="sr-only">(new tab)</span>
@@ -615,8 +662,17 @@ export const axisTick = (v: number) =>
  *  label yang menyesatkan; selebihnya 1 desimal. */
 export function axisTickLabels(ticks: number[]): string[] {
   const hi = Math.max(...ticks.map((t) => Math.abs(t)));
-  const decimals = ticks.every((t) => Number.isInteger(t)) ? 0 : hi <= 1 ? 2 : 1;
-  return ticks.map((t) => t.toFixed(decimals));
+  let decimals = ticks.every((t) => Number.isInteger(t)) ? 0 : hi <= 1 ? 2 : 1;
+  /* Label tick yang sama persis untuk dua garis kisi berbeda
+     berbohong soal skala (sumbu puncak 0,01 Mbps lama membaca
+     "0.01, 0.01, 0.01, 0.00"): naikkan desimal sampai tiap
+     label berbeda (putaran 279). */
+  let labels = ticks.map((t) => t.toFixed(decimals));
+  while (new Set(labels).size !== labels.length && decimals < 4) {
+    decimals += 1;
+    labels = ticks.map((t) => t.toFixed(decimals));
+  }
+  return labels;
 }
 
 /** Domain sumbu signal dalam dBm bulat: batas dijepit floor/ceil lalu
@@ -647,20 +703,38 @@ export const HISTORY_RANGES: { value: HistoryRange; label: string }[] = [
 export const HISTORY_RANGE_MS: Record<HistoryRange, number> = {
   "24h": 24 * 3600e3, "48h": 48 * 3600e3, "7d": 7 * 24 * 3600e3, "30d": 30 * 24 * 3600e3,
 };
+/* Ambang celah 1,5x lebar bucket backend (48h 15 menit, 7d 30
+   menit, 30d 2 jam, selaras epoch lewat date_bin): bucket
+   bersebelahan berjarak persis satu bucket, jadi satu bucket
+   hilang berjarak dua bucket dan harus memutus garis.
+   Ambang 2,5-3x lama menjembatani bucket hilang dengan garis
+   lurus karangan (30d: 24 jam lurus) sambil label pembaca
+   layar mengaku tidak ada celah (putaran 285). Rentang 24h
+   mentah tanpa bucket mempertahankan ambang longgar 15 menit
+   untuk jitter sampler. */
 export const HISTORY_GAP_MS: Record<HistoryRange, number> = {
   "24h": 15 * 60 * 1000,
-  "48h": 45 * 60 * 1000,
-  "7d": 75 * 60 * 1000,
-  "30d": 5 * 3600 * 1000,
+  "48h": 22.5 * 60 * 1000,
+  "7d": 45 * 60 * 1000,
+  "30d": 3 * 3600 * 1000,
 };
 
 /** Label tick sumbu traffic gaya dummy satu sumber (grafik histori dan
- *  LIVE): satuan di atas tick, satu desimal, dua desimal bila puncak
- *  di bawah 1, Gbps membagi seribu. Sumbu bilangan bulat tetap satu
- *  desimal ("4,0") seperti dummy, bukan tanpa desimal. */
+ *  LIVE): satuan di atas tick, satu desimal, Gbps membagi seribu.
+ *  Sumbu bilangan bulat tetap satu desimal ("4,0") seperti dummy,
+ *  bukan tanpa desimal. Jumlah desimal mengikuti langkah tick:
+ *  aturan lama (dua desimal bila puncak di bawah 1) membuat sumbu
+ *  puncak 0,01 Mbps membaca "0.01, 0.01, 0.01, 0.00" — tiga garis
+ *  kisi berlabel sama (tangkapan Graph Data putaran 279). Desimal
+ *  dipilih sekecil mungkin yang masih membedakan tiap tick:
+ *  10^-d tidak lebih dari langkah/2,5. */
 export function trafficTickLabels(ticks: number[], gbps: boolean): string[] {
-  const top = Math.max(...ticks.map((t) => Math.abs(t)));
-  return ticks.map((t) => comma(gbps ? t / 1000 : t, top >= 1 ? 1 : 2));
+  const vals = ticks.map((t) => (gbps ? t / 1000 : t));
+  const step = vals.length > 1 ? Math.abs(vals[0] - vals[1]) : 0;
+  const decimals = step > 0
+    ? Math.min(4, Math.max(1, Math.ceil(Math.log10(2.5 / step))))
+    : 1;
+  return vals.map((t) => comma(t, decimals));
 }
 
 /** Tengah malam Asia/Jakarta untuk satu cap waktu. Jakarta tetap
@@ -709,7 +783,7 @@ export function timeTicks(tStart: number, tEnd: number): { x: number; label: str
  *  Tick terakhir selalu tampil: pada rentang seminggu (8 label harian)
  *  tick terakhir berindeks ganjil, dan menyembunyikannya membuat sumbu
  *  terbaca berhenti sehari sebelum data terakhir. */
-export function TimeAxis({ tStart, tEnd, className = "" }: { tStart: number; tEnd: number; className?: string }) {
+export function TimeAxis({ tStart, tEnd, className = "", compact = false }: { tStart: number; tEnd: number; className?: string; compact?: boolean }) {
   const ticks = timeTicks(tStart, tEnd);
   if (ticks.length === 0) return null;
   return (
@@ -727,7 +801,19 @@ export function TimeAxis({ tStart, tEnd, className = "" }: { tStart: number; tEn
        tidak meluber keluar area plot. */
     <p className={`relative mt-1 h-5 px-1 font-mono-num ${mutedText11} ${className}`} aria-hidden>
       {ticks.map((t, i) => (
-        <span key={i} className={`absolute whitespace-nowrap ${i === 0 ? "" : i === ticks.length - 1 ? "-translate-x-full" : "-translate-x-1/2"} ${i % 2 === 1 && i !== ticks.length - 1 ? "max-sm:hidden" : ""}`} style={{ left: `${t.x}%` }}>{t.label}</span>
+        /* Grafik kecil (kartu per ONU Graph Data, lebar plot
+           ±340px di desktop juga): lima label bertabrakan —
+           label pertama bertanggal ("09 Dec 17:25") menimpa
+           tick 25% ("23:25") di tangkapan putaran 279. Mode
+           compact menyembunyikan tick ganjil di semua lebar,
+           seperti max-sm di grafik lebar; tick terakhir
+           tetap tampil. Tick tengah ikut disembunyikan di
+           bawah 430px (putaran 538): sesudah inset agregat
+           boleh menyusut mengikuti kartu, plot di lebar 320
+           hanya 138px dan label tengah menimpa label
+           bertanggal pertama dan terakhir; awal dan akhir
+           rentang tetap terbaca. */
+        <span key={i} className={`absolute whitespace-nowrap ${i === 0 ? "" : i === ticks.length - 1 ? "-translate-x-full" : "-translate-x-1/2"} ${i % 2 === 1 && i !== ticks.length - 1 ? (compact ? "hidden" : "max-sm:hidden") : i * 2 === ticks.length - 1 ? "max-[430px]:hidden" : ""}`} style={{ left: `${t.x}%` }}>{t.label}</span>
       ))}
     </p>
   );
@@ -799,6 +885,11 @@ export type OnuServiceVlan = {
   is_management?: boolean | null;
   /** `false` = ada di device tapi belum terdaftar di master VLAN; tetap ditampilkan. */
   in_master?: boolean | null;
+  /** Indeks service-port ONU tercatat sah dari sinkron perangkat
+   *  (satu definisi dengan gerbang pengurangan Attached VLANs
+   *  backend, putaran 280): `false` berarti pengurangan VLAN akan
+   *  ditolak sampai sinkron berikutnya. Sama di semua baris. */
+  index_recorded?: boolean | null;
 };
 
 export type DetailWithVlans = Detail & {
@@ -822,9 +913,9 @@ export type DetailWithVlans = Detail & {
  *  keduanya = "—". Label penanda asal dihapus atas perintah pemilik
  *  2026-12-01: nilai description tampil apa adanya seperti nilai master. */
 export function fromMasterOrDescription(master: unknown, parsed: string | null | undefined) {
-  const m = master === null || master === undefined || master === "" ? null : String(master);
+  const m = master === null || master === undefined || String(master).trim() === "" ? null : String(master).trim();
   if (m !== null) return <>{breakableUnderscore(m)}</>;
-  const p = parsed === null || parsed === undefined || parsed === "" ? null : parsed;
+  const p = parsed === null || parsed === undefined || parsed.trim() === "" ? null : parsed.trim();
   /* Pemanggilnya hanya blok identitas Informasi ONU, yang konvensinya
      kolom kosong ditulis None miring (lihat NONE di atas): Alamat,
      Zone, dan Tanggal otorisasi kosong tidak boleh tampil strip
@@ -869,6 +960,16 @@ export function attachedVlanNumbers(d: DetailWithVlans): number[] {
     if (typeof v.vlan_id === "number") seen.add(v.vlan_id);
   }
   return [...seen].sort((a, b) => a - b);
+}
+
+/** Indeks service-port tercatat menurut Detail ONU (`index_recorded`
+ *  backend, putaran 280). `false` hanya bila baris service_vlans ada
+ *  dan backend menyatakan indeks belum tercatat: daftar kosong/belum
+ *  dikirim berarti tidak ada VLAN yang bisa dikurangi, jadi gerbang
+ *  pengurangan modal Attached VLANs tidak perlu menahan apa pun. */
+export function serviceIndexRecorded(d: DetailWithVlans): boolean {
+  if (!Array.isArray(d.service_vlans) || d.service_vlans.length === 0) return true;
+  return d.service_vlans[0].index_recorded !== false;
 }
 
 /* --- Grafik gaya dummy (2026-12-03): area terisi, legenda "current/max",

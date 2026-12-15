@@ -1,7 +1,7 @@
 import { PlugsConnected } from "@phosphor-icons/react";
 import type { ReactNode } from "react";
-import { MetaSegments, MobileCard, MobileCardHead, TableCard, cardActions, cellSub, dashSr, orDashSr, blockBreak, monoRight, mutedTextXs, unitMuted } from "../crud";
-import { pluralUnit } from "../data";
+import { MetaSegments, MobileCard, MobileCardHead, TableCard, cardActions, cellSub, dashSr, orDashSr, blockBreak, monoBreak, monoRight, mutedTextXs, unitMuted } from "../crud";
+import { mbpsParts, pluralUnit, kindIs } from "../data";
 import { Button } from "../ui/button";
 import { TonePill } from "../ui/StatusBadge";
 import type { OltInterface } from "../../lib/api";
@@ -22,37 +22,44 @@ function LinkChip({ link }: { link: string | null }) {
 }
 
 /** Label Indonesia nilai mentah device (media/admin/duplex/nego):
- *  teks device seperti "Admin activate" tidak tampil apa adanya. */
+ *  teks device seperti "Admin activate" tidak tampil apa adanya.
+ *  String kosong/spasi saja dari parser device adalah belum
+ *  terbaca yang sama dengan null (keluarga blankValue putaran
+ *  395): label lama mengembalikannya apa adanya sehingga sel
+ *  media/mode/duplex/nego/speed tampil kosong polos tanpa
+ *  strip, dan baris kartu mobile ikut tampil berlabel tanpa
+ *  nilai (putaran 400). */
+const blank = (v: string | null): v is null | "" => v === null || v.trim() === "";
 const mediaLabel = (v: string | null) =>
-  v === null ? "—" : v.toLowerCase().includes("optic") ? "Optical" : v.toLowerCase().includes("electric") ? "Electrical" : v;
+  blank(v) ? "—" : v!.toLowerCase().includes("optic") ? "Optical" : v!.toLowerCase().includes("electric") ? "Electrical" : v!;
 const adminLabel = (v: string | null) => {
-  if (v === null) return "—";
-  const s = v.toLowerCase();
+  if (blank(v)) return "—";
+  const s = v!.toLowerCase();
   if (s.includes("deactivate") || s.includes("disable")) return "admin disabled";
   if (s.includes("activate") || s.includes("enable")) return "admin enabled";
   return v;
 };
 const duplexLabel = (v: string | null) =>
-  v === null ? "—" : v.toLowerCase().includes("full") ? "full duplex" : v.toLowerCase().includes("half") ? "half duplex" : v.toLowerCase().includes("auto") ? "auto duplex" : v;
+  blank(v) ? "—" : v!.toLowerCase().includes("full") ? "full duplex" : v!.toLowerCase().includes("half") ? "half duplex" : v!.toLowerCase().includes("auto") ? "auto duplex" : v!;
 const negoLabel = (v: string | null) =>
-  v === null ? "—" : v.toLowerCase().includes("enable") ? "Enabled" : v.toLowerCase().includes("disable") ? "Disabled" : v;
+  blank(v) ? "—" : v!.toLowerCase().includes("enable") ? "Enabled" : v!.toLowerCase().includes("disable") ? "Disabled" : v!;
 /** Negosiasi otomatis sebagai kapsul yang sama bahasanya dengan Link. */
 function NegoCell({ v }: { v: string | null }) {
   /* Belum terbaca tampil strip redup bersalinan sr-only
      seperti sel kosong lain di tabel ini (putaran 213):
      strip tinta negoLabel terbaca seperti nilai negosiasi
      terukur (putaran 159). */
-  if (v === null) return dashSr("negotiation not read yet");
+  if (blank(v)) return dashSr("negotiation not read yet");
   const label = negoLabel(v);
   if (label === "Enabled") return <TonePill tone="up">Enabled</TonePill>;
   if (label === "Disabled") return <TonePill tone="idle">Disabled</TonePill>;
   /* Label device tak dikenal adalah token mentah: mono
      seperti token device lain di tabel ini (putaran 253). */
-  return <span className="font-mono-num">{label}</span>;
+  return <span className={monoBreak}>{label}</span>;
 }
 const modeLabel = (v: string | null) => {
-  if (v === null) return "—";
-  const s = v.toLowerCase();
+  if (blank(v)) return "—";
+  const s = v!.toLowerCase();
   if (s.includes("trunk")) return "Trunk";
   if (s.includes("hybrid")) return "Hybrid";
   if (s.includes("access")) return "Access";
@@ -64,11 +71,7 @@ const modeLabel = (v: string | null) => {
    (putaran 209): bentuk lama mencetak konfigurasi 10000 sebagai
    "10000 Mbps" di kolom yang sama dengan terukur "10 Gbps",
    sehingga dua port 10G terbaca beda bahasa satuan. */
-function mbpsParts(mbps: number): { label: string; unit: string } {
-  return mbps >= 1000
-    ? { label: (mbps / 1000).toLocaleString("en-US", { maximumFractionDigits: 1 }), unit: "Gbps" }
-    : { label: `${mbps}`, unit: "Mbps" };
-}
+/* mbpsParts bersama dari data.tsx (putaran 287). */
 
 /* Speed tampil: angka mono-num, satuan sans 11px redup
    setoken SpeedValue Speed Profile dan satuan OpticalBadge
@@ -78,7 +81,7 @@ function mbpsParts(mbps: number): { label: string; unit: string } {
    mono di antara kata sans (tangkapan putaran 161) dan satuan
    Mbps ikut mono (putaran 163). */
 function SpeedValue({ v }: { v: string | null }) {
-  if (v === null) return dashSr("speed not read yet");
+  if (blank(v)) return dashSr("speed not read yet");
   if (/^\d+$/.test(v)) {
     const { label, unit } = mbpsParts(Number(v));
     return <span className="whitespace-nowrap"><span className="font-mono-num">{label}</span> <span className={unitMuted}>{unit}</span></span>;
@@ -90,6 +93,9 @@ function SpeedValue({ v }: { v: string | null }) {
 /** Speed terukur port yang tautannya up (ifHighSpeed), satuan
  *  dari mbpsParts bersama SpeedValue. */
 function ActualSpeedValue({ mbps }: { mbps: number }) {
+  /* Terukur tak hingga/negatif bukan bacaan (keluarga putaran
+     396-397): mbpsParts lama mencetak "NaN Mbps". */
+  if (!Number.isFinite(mbps) || mbps < 0) return dashSr("speed not read yet");
   const { label, unit } = mbpsParts(mbps);
   return (
     <span className="whitespace-nowrap" title="Measured speed from the device">
@@ -104,15 +110,20 @@ function ActualSpeedValue({ mbps }: { mbps: number }) {
 }
 
 /** Label LACP: mode anggota (active/passive/on) dan mode grup
- *  (802.3ad/static) dalam satu bahasa. */
+ *  (802.3ad/static) dalam satu bahasa. Nilai dinilai hasil trim
+ *  (putaran 661): kosong/spasi-saja kembali null supaya fallback
+ *  ?? "LACP" pemanggil terpicu, bukan segmen kosong polos, dan
+ *  nilai bertepi spasi seperti " LACP "/" on " mencapai label
+ *  kanoniknya; nilai asing tampil apa adanya hasil trim. */
 const lacpModeLabel = (v: string | null) => {
-  if (v === null) return null;
-  const s = v.toLowerCase();
+  const clean = v?.trim();
+  if (!clean) return null;
+  const s = clean.toLowerCase();
   if (s.includes("802.3ad") || s === "lacp") return "LACP";
   if (s.includes("active")) return "LACP active";
   if (s.includes("passive")) return "LACP passive";
   if (s.includes("static") || s === "on") return "Static";
-  return v;
+  return clean;
 };
 
 /** Daftar VLAN device ("100,200,300") per VLAN utuh: koma
@@ -139,8 +150,8 @@ function VlanListText({ vlans }: { vlans: string }) {
 
 /** Tabel port uplink (tab Interfaces Detail OLT). Dibaca live dari OLT,
  *  jadi query-nya dilempar dari tab, bukan dibuat di sini. */
-export function OltUplinkTable({ query, onEdit, onReread, rereading = false }: {
-  query: UplinkQuery; onEdit: (p: OltInterface) => void;
+export function OltUplinkTable({ query, onEdit, onReread, rereading = false, editingName = null }: {
+  query: UplinkQuery; onEdit: (p: OltInterface) => void; editingName?: string | null;
   /** Aksi keadaan kosong: port hanya terbaca lewat Baca ulang
       kepala tab, jadi tombolnya ikut tampil di keadaan kosong. */
   onReread?: () => void; rereading?: boolean;
@@ -210,18 +221,18 @@ export function OltUplinkTable({ query, onEdit, onReread, rereading = false }: {
            yang terbaca seperti tabel desktop. Bila tidak ada satu
            pun yang terbaca, satu kalimat jujur menggantikannya. */
         const rows: [string, ReactNode][] = [
-          ...(p.media !== null ? [["Media", mediaLabel(p.media)] as [string, ReactNode]] : []),
+          ...(!blank(p.media) ? [["Media", mediaLabel(p.media)] as [string, ReactNode]] : []),
           ...(p.pvid !== null ? [["PVID", <span className="font-mono-num">{p.pvid}</span>] as [string, ReactNode]] : []),
           ...(p.mtu !== null ? [["MTU", <span className="font-mono-num">{p.mtu}</span>] as [string, ReactNode]] : []),
-          ...(p.speed !== null || p.actual_speed_mbps !== null ? [[
+          ...(!blank(p.speed) || p.actual_speed_mbps !== null ? [[
             "Speed",
             p.link === "up" && p.actual_speed_mbps !== null
               ? <ActualSpeedValue mbps={p.actual_speed_mbps} />
               : <SpeedValue v={p.speed} />,
           ] as [string, ReactNode]] : []),
-          ...(p.duplex !== null ? [["Duplex", duplexLabel(p.duplex)] as [string, ReactNode]] : []),
-          ...(p.admin_status !== null ? [["Admin", adminLabel(p.admin_status)] as [string, ReactNode]] : []),
-          ...(p.auto_nego !== null ? [["Auto-negotiation", negoLabel(p.auto_nego)] as [string, ReactNode]] : []),
+          ...(!blank(p.duplex) ? [["Duplex", duplexLabel(p.duplex)] as [string, ReactNode]] : []),
+          ...(!blank(p.admin_status) ? [["Admin", adminLabel(p.admin_status)] as [string, ReactNode]] : []),
+          ...(!blank(p.auto_nego) ? [["Auto-negotiation", negoLabel(p.auto_nego)] as [string, ReactNode]] : []),
           ...(p.description ? [["Description", p.description] as [string, ReactNode]] : []),
           ...(p.mode ? [[
             "Mode and VLAN",
@@ -235,7 +246,7 @@ export function OltUplinkTable({ query, onEdit, onReread, rereading = false }: {
               )}
             </span>,
           ] as [string, ReactNode]] : []),
-          ...(p.kind === "smartgroup" ? [[
+          ...(kindIs(p.kind, "smartgroup") ? [[
             "LACP",
             <MetaSegments segments={[
               lacpModeLabel(p.lacp_mode) ?? "LACP",
@@ -244,7 +255,7 @@ export function OltUplinkTable({ query, onEdit, onReread, rereading = false }: {
               p.members === null ? "members not read yet" : `${p.members.length} ${pluralUnit("member", p.members.length)}`,
             ]} />,
           ] as [string, ReactNode]] : []),
-          ...(p.kind === "smartgroup" && p.members && p.members.length > 0 ? [[
+          ...(kindIs(p.kind, "smartgroup") && p.members && p.members.length > 0 ? [[
             "Members",
             <span className="font-mono-num">{p.members.join(", ")}</span>,
           ] as [string, ReactNode]] : []),
@@ -284,9 +295,9 @@ export function OltUplinkTable({ query, onEdit, onReread, rereading = false }: {
             {p.link === "down" && (
               <p className={`mt-2 ${mutedTextXs}`}>No link on this port yet.</p>
             )}
-            {p.kind !== "smartgroup" && (
+            {!kindIs(p.kind, "smartgroup") && (
               <div className={cardActions}>
-                <Button size="sm" variant="secondary" className="col-span-2 w-full" aria-label={`Edit uplink port ${p.name}`} onClick={() => onEdit(p)}>Edit</Button>
+                <Button size="sm" variant="secondary" className="col-span-2 w-full" aria-label={`Edit uplink port ${p.name}`} aria-haspopup="dialog" aria-expanded={editingName === p.name} onClick={() => onEdit(p)}>Edit</Button>
               </div>
             )}
           </MobileCard>
@@ -315,14 +326,14 @@ export function OltUplinkTable({ query, onEdit, onReread, rereading = false }: {
                    menyebut media belum terbaca untuk pembaca
                    layar (putaran 211), bukan strip polos yang
                    terbaca sebagai pemisah. */
-                <span key="m" className="whitespace-nowrap">{p.media === null ? dashSr("media not read yet") : mediaLabel(p.media)}</span>,
-                ...(p.admin_status ? [<span key="a" className="whitespace-nowrap">{adminLabel(p.admin_status)}</span>] : []),
+                <span key="m" className="whitespace-nowrap">{blank(p.media) ? dashSr("media not read yet") : mediaLabel(p.media)}</span>,
+                ...(!blank(p.admin_status) ? [<span key="a" className="whitespace-nowrap">{adminLabel(p.admin_status)}</span>] : []),
                 /* Mode dan hitungan member segmen terpisah
                    (putaran 253): satu segmen nowrap ±121-132px
                    meluber dari ruang kolom Port ±95px di lg
                    dan ±126px di xl; bungkus jatuh di antara
                    segmen. */
-                ...(p.kind === "smartgroup"
+                ...(kindIs(p.kind, "smartgroup")
                   ? [<span key="g" className="whitespace-nowrap">{lacpModeLabel(p.lacp_mode) ?? "LACP"}</span>,
                      p.members === null
                        ? <span key="gm" className="whitespace-nowrap">members not read yet</span>
@@ -332,7 +343,7 @@ export function OltUplinkTable({ query, onEdit, onReread, rereading = false }: {
                     : []),
               ]} />
             </span>
-            {p.kind === "smartgroup" && p.members && p.members.length > 0 && (
+            {kindIs(p.kind, "smartgroup") && p.members && p.members.length > 0 && (
               <span className={cellSub}>
                 Members: <span className="font-mono-num">{p.members.join(", ")}</span>
               </span>
@@ -353,7 +364,7 @@ export function OltUplinkTable({ query, onEdit, onReread, rereading = false }: {
                 tanpa tag tampil utuh membungkus (keluhan
                 pemilik 2026-12-08: daftar terpotong satu baris
                 menyembunyikan VLAN selebihnya). */}
-            <span className="block">{p.mode === null ? dashSr("mode not read yet") : modeLabel(p.mode)}</span>
+            <span className={blockBreak}>{blank(p.mode) ? dashSr("mode not read yet") : modeLabel(p.mode)}</span>
             {p.tagged_vlans && (
               <span className={cellSub}>Tagged: <VlanListText vlans={p.tagged_vlans} /></span>
             )}
@@ -374,12 +385,12 @@ export function OltUplinkTable({ query, onEdit, onReread, rereading = false }: {
             </span>
             {/* Subbaris dupleks tanpa label kolom: stripnya
                 menyebut dupleks belum terbaca (putaran 211). */}
-            <span className={cellSub}>{p.duplex === null ? dashSr("duplex not read yet") : duplexLabel(p.duplex)}</span>
+            <span className={cellSub}>{blank(p.duplex) ? dashSr("duplex not read yet") : duplexLabel(p.duplex)}</span>
           </td>
           <td className="text-center"><LinkChip link={p.link} /></td>
           <td className="text-right">
-            {p.kind === "smartgroup" ? dashSr("no actions") : (
-              <Button size="sm" variant="quiet" aria-label={`Edit uplink port ${p.name}`} onClick={() => onEdit(p)}>Edit</Button>
+            {kindIs(p.kind, "smartgroup") ? dashSr("no actions") : (
+              <Button size="sm" variant="quiet" aria-label={`Edit uplink port ${p.name}`} aria-haspopup="dialog" aria-expanded={editingName === p.name} onClick={() => onEdit(p)}>Edit</Button>
             )}
           </td>
         </tr>

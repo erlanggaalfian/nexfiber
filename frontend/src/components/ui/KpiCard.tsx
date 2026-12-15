@@ -75,6 +75,7 @@ export function KpiCard({
   icon,
   tint = "fiber",
   to,
+  linkHint,
   changed = false,
   flat = false,
 }: {
@@ -90,6 +91,12 @@ export function KpiCard({
   tint?: KpiTint;
   /** Tautan tujuan bila angka bisa diklik (filter Configured/Unconfigured). */
   to?: string;
+  /** Tujuan tautan untuk pembaca layar, dirender sr-only sesudah isi
+   *  kartu: nama tautan dari isi saja (label, angka, konteks) tidak
+   *  menyebut halaman tujuannya, beda tautan judul kartu lain yang
+   *  berlabel "details for ..." (putaran 349). aria-label tidak
+   *  dipakai supaya konteks angka tetap ikut terbaca. */
+  linkHint?: string;
   /** Angka berubah di auto-refresh: penanda cobalt sesaat (DESIGN §12.2). */
   changed?: boolean;
   /** Kartu di dalam kartu (ubin KPI di dalam section OLT Graph
@@ -141,6 +148,7 @@ export function KpiCard({
     return (
       <Link to={to} className={`${cls} hover-lift entrance`}>
         {body}
+        {linkHint && <span className="sr-only">{linkHint}</span>}
       </Link>
     );
   }

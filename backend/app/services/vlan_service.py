@@ -5,15 +5,17 @@ command ke OLT lewat driver, hasil mentah dicatat ke activity_logs.
 
 import logging
 
-from sqlalchemy import func, literal, select, text, union_all, update
+from sqlalchemy import exists, func, literal, select, text, union_all, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 from sqlalchemy.orm.exc import ObjectDeletedError
 
 from app.core.changes import changed_after, effective_changes
 from app.core.exceptions import (
     short_repr,
     ConflictError,
+    DriverError,
     ForbiddenError,
     NotFoundError,
     ValidationAppError,
@@ -41,11 +43,30 @@ from app.models.user import User
 from app.models.vlan import Vlan
 from app.repositories import job_repo, master_data_repo, olt_repo, onu_repo
 from app.repositories.activity_log_repo import log_activity
+from app.schemas.master_data import required_text_out
 from app.schemas.vlan import VlanCreate, VlanUpdate
 from app.services import job_service
+from app.services.master_data_service import _optional_text_out
 from app.services.onu_service import _require_olt_active, ensure_writes_allowed
 
 logger = logging.getLogger(__name__)
+
+
+async def _olt_column(db: AsyncSession, olt_id: int, column):
+    """Satu kolom OLT tanpa memuat entitas penuh (putaran 583).
+
+    Jalur VLAN di bawah hanya membaca uplink_ports atau
+    deleted_at; muat entitas Olt lama ikut membawa empat
+    kolom kredensial terenkripsi dan JSONB cards/settings/
+    capabilities per panggilan. Mengembalikan (ada, nilai):
+    baris tidak ada dibedakan dari nilai kolom NULL, sama
+    seperti penilaian keberadaan bentuk lama.
+    """
+    row = (await db.execute(
+        select(Olt.id, column).where(Olt.id == olt_id))).first()
+    if row is None:
+        return False, None
+    return True, row[1]
 
 
 async def sync_vlan_uplink_ports(
@@ -86,16 +107,33 @@ async def sync_vlan_uplink_ports(
             vlan.uplink_ports = ports
             changed += 1
     if port_names is not None:
-        olt = await db.get(Olt, olt_id)
-        if olt is not None and list(olt.uplink_ports or []) != list(port_names):
-            olt.uplink_ports = list(port_names)
+        exists, current = await _olt_column(db, olt_id, Olt.uplink_ports)
+        if exists and list(current or []) != list(port_names):
+            await db.execute(update(Olt).where(Olt.id == olt_id)
+                             .values(uplink_ports=list(port_names)))
     if changed or port_names is not None:
         await db.flush()
     return changed
 
 
-async def list_vlans(db: AsyncSession, olt_id: int | None, user: User,
-                     include_inactive: bool = False) -> list[dict]:
+async def list_vlans_page(db: AsyncSession, olt_id: int | None, user: User,
+                          include_inactive: bool = False, *,
+                          limit=None, offset=0) -> tuple[list[dict], int]:
+    """Halaman daftar VLAN + total ter-scope (putaran 286):
+    jalur API terplafon MASTER_LIST_MAX tanpa limit;
+    has_egress dan push_state hanya dinilai untuk baris
+    halaman."""
+    from app.core.pagination import master_limit_offset
+
+    limit, offset = master_limit_offset(limit, offset)
+    return await _list_vlans(db, olt_id, user, include_inactive,
+                             limit=limit, offset=offset, with_total=True)
+
+
+async def _list_vlans(db: AsyncSession, olt_id: int | None, user: User,
+                      include_inactive: bool = False, *,
+                      limit=None, offset=0,
+                      with_total: bool = False) -> tuple[list[dict], int]:
     # DRY: query + scope VLAN sudah ada di onu_repo.list_vlans (dipakai dropdown lama).
     # include_inactive hanya untuk manager (tab VLANs Detail OLT): baris yang
     # push-nya gagal tetap terlihat dengan push_state "failed" dan bisa
@@ -106,7 +144,23 @@ async def list_vlans(db: AsyncSession, olt_id: int | None, user: User,
         # diam-diam bagi manager.
         raise ValidationAppError("include_inactive must be true or false")
     if include_inactive and user.role not in MANAGERS:
-        include_inactive = False
+        # Filter eksplisit yang tidak dihormati diam-diam
+        # (putaran 296): bentuk lama menurunkan flag menjadi
+        # False dan menjawab 200 baris aktif saja, tidak
+        # terbedakan dari permintaan tanpa flag. Tolak 422
+        # pola admin_id asing putaran 294; frontend mengirim
+        # flag ini hanya dari permukaan manager.
+        raise ValidationAppError(
+            "include_inactive is only available to Admin and Superadmin")
+    # Halaman, probe OLT, push_state, dan has_egress satu
+    # snapshot (putaran 328 E328-1): bentuk lama membaca
+    # halaman lalu _pending_push_ids dan vlan_egress_map pada
+    # snapshot berikutnya, jadi push yang commit di antaranya
+    # membuat baris is_active=False lama tampil push_state
+    # "failed" padahal push-nya baru saja berhasil.
+    from app.core.db import begin_read_snapshot
+
+    user = await begin_read_snapshot(db, user)
     if olt_id is not None:
         # Id kanonis untuk query sesudahnya (putaran 121): string
         # digit sah diterima payload_id, tetapi nilai mentahnya
@@ -117,10 +171,30 @@ async def list_vlans(db: AsyncSession, olt_id: int | None, user: User,
         # ramping (putaran 264 E): entitas Olt penuh tidak dibaca.
         if not await olt_repo.exists_active(db, olt_id, scope_olt_ids(user)):
             raise NotFoundError("OLT not found")
-    rows = await onu_repo.list_vlans(db, olt_id, scope_olt_ids(user),
-                                     include_inactive=include_inactive)
+    if with_total:
+        # Halaman + total satu statement (putaran 321 E321-4).
+        rows, total = await onu_repo.list_vlans_with_total(
+            db, olt_id, scope_olt_ids(user),
+            include_inactive=include_inactive,
+            limit=limit, offset=offset)
+    else:
+        rows = await onu_repo.list_vlans(
+            db, olt_id, scope_olt_ids(user),
+            include_inactive=include_inactive,
+            limit=limit, offset=offset)
+        total = len(rows)
     pending_ids = await _pending_push_ids(db, [v.id for v in rows if not v.is_active])
-    return [_vlan_out(v, pending_ids) for v in rows]
+    # has_egress per baris terhadap OLT tujuan daftar ini
+    # (putaran 283): dropdown Authorize membaca daftar ber-
+    # olt_id ini dan menggerbangi VLAN yang gerbang egress
+    # backend pasti tolak, bukan menerima 422 sesudah submit.
+    # Satu peta batch (dua statement bukti per OLT), bukan
+    # probe per baris.
+    from app.services.onu_service import vlan_egress_map
+
+    egress = await vlan_egress_map(db, rows, target_olt_id=olt_id)
+    return [_vlan_out(v, pending_ids, egress.get(v.id, False))
+            for v in rows], total
 
 
 async def _pending_push_ids(db: AsyncSession, vlan_ids: list[int]) -> set[int]:
@@ -130,60 +204,146 @@ async def _pending_push_ids(db: AsyncSession, vlan_ids: list[int]) -> set[int]:
     # menarik payload dan result JSONB utuh pada tiap daftar VLAN.
     # Operator ->> mengambil vlan_db_id sebagai teks di SQL; payload
     # bukan dict menghasilkan NULL dan tersaring sendiri.
-    vlan_db_id = Job.payload["vlan_db_id"].astext
+    # Nilai numerik payload (putaran 458): id string numerik
+    # atau float payload lama adalah target yang sama.
+    vlan_db_id = job_repo.json_number_expr(Job.payload["vlan_db_id"])
     rows = (await db.execute(
         select(vlan_db_id).where(
             Job.job_type == "create_vlan",
             Job.status.in_(("pending", "running")),
-            vlan_db_id.in_([str(v) for v in vlan_ids])))).scalars().all()
+            vlan_db_id.in_(vlan_ids)))).scalars().all()
     return {int(v) for v in rows if v is not None}
 
 
 def _uplink_ports_out(vlan_id: int, raw: object) -> dict[str, str]:
-    """Sanitasi JSONB uplink_ports VLAN: hanya pasangan teks->teks.
+    """Sanitasi JSONB uplink_ports VLAN: hanya port uplink sah
+    bermode tagged/untagged, dalam bentuk nama kanonis.
 
     Baris korup hasil edit manual DB (nilai angka, kunci bukan teks,
     atau bentuk bukan dict) sebelumnya membuat VlanOut.model_validate
     gagal sehingga seluruh daftar VLAN menjawab 422. Pasangan rusak
-    dilewati dengan log peringatan, pola _cards_out OLT."""
+    dilewati dengan log peringatan, pola _cards_out OLT.
+
+    Kunci bukan nama port dan mode asing juga pasangan rusak
+    (putaran 420): sanitasi ini dipakai bersama jalur tampil,
+    set_ports, dan push_ports, jadi pasangan teks->teks yang
+    korup tampil sebagai keadaan perangkat di respons lalu
+    menjadi removed_ports yang ditolak validator worker/driver
+    dan menggagalkan job set_vlan_ports permanen. Nama dinilai
+    validator uplink yang sama dengan jalur tulis; dua ejaan
+    port yang sama runtuh ke satu kunci kanonis dan entri
+    pertama dipertahankan, bukan ditimpa diam-diam.
+
+    Jumlah dan panjang kunci JSONB tidak dibatasi constraint DB
+    (ck_vlans_uplink_ports hanya membatasi nilai), jadi entri
+    yang dilewati diringkas satu warning berhitungan dengan
+    contoh pertama short_repr, bukan satu warning ber-repr utuh
+    per entri: baris korup raksasa tidak boleh membanjiri
+    journal pada tiap GET daftar VLAN (putaran 441 E, pola
+    pembaca JSONB OLT putaran 437). Pasangan sah pun
+    berplafon MAX_UPLINK_PORTS (putaran 472, batas yang sama
+    dengan daftar uplink OLT dan potret interfaces):
+    kombinasi nama sah jauh melampaui jumlah port fisik
+    sasis mana pun, jadi tanpa plafon tiap baris daftar
+    VLAN dan removed_ports jalur tulis tumbuh mengikuti
+    JSONB korup. Ekor sesudah plafon tidak dinilai lagi
+    karena keluaran tidak bisa berubah."""
     if not isinstance(raw, dict):
         if raw:
             logger.warning(
                 "Peta port uplink VLAN %s tidak berbentuk dict, diabaikan",
                 vlan_id)
         return {}
+    from app.drivers.zte_c320 import MAX_UPLINK_PORTS, validate_uplink_name
+
     out: dict[str, str] = {}
-    for key, value in raw.items():
-        if isinstance(key, str) and isinstance(value, str):
-            out[key] = value
-        else:
-            logger.warning(
-                "Pasangan port uplink VLAN %s bukan teks, dilewati: %r",
-                vlan_id, (key, value))
+    invalid = duplicate = overflow = 0
+    first_skipped = None
+    for index, (key, value) in enumerate(raw.items()):
+        if len(out) >= MAX_UPLINK_PORTS:
+            overflow = len(raw) - index
+            if first_skipped is None:
+                first_skipped = (key, value)
+            break
+        if not isinstance(key, str) or value not in ("tagged", "untagged"):
+            invalid += 1
+            if first_skipped is None:
+                first_skipped = (key, value)
+            continue
+        try:
+            canonical = validate_uplink_name(key)
+        except ValueError:
+            invalid += 1
+            if first_skipped is None:
+                first_skipped = (key, value)
+            continue
+        if canonical in out:
+            duplicate += 1
+            if first_skipped is None:
+                first_skipped = (key, value)
+            continue
+        out[canonical] = value
+    if invalid or duplicate or overflow:
+        logger.warning(
+            "Port uplink VLAN %s dilewati: %s pasangan tidak sah, "
+            "%s ganda sesudah kanonisasi, %s melewati plafon "
+            "(contoh pertama: %s)",
+            vlan_id, invalid, duplicate, overflow,
+            short_repr(first_skipped))
     return out
 
 
-def _vlan_out(vlan: Vlan, pending_ids: set[int]) -> dict:
-    from app.schemas.onu import VlanOut
-
-    # Hanya field yang benar-benar ada pada baris: push_state bukan
-    # kolom model, jadi membawanya sebagai None menimpa default
-    # skema dan gagal validasi.
-    payload = {field: getattr(vlan, field)
-               for field in VlanOut.model_fields if hasattr(vlan, field)}
-    payload["uplink_ports"] = _uplink_ports_out(vlan.id, vlan.uplink_ports)
-    item = VlanOut.model_validate(payload).model_dump()
-    if vlan.is_active or vlan.olt_id is None:
-        item["push_state"] = "active"
+def _vlan_out(vlan: Vlan, pending_ids: set[int],
+              has_egress: bool = False) -> dict:
+    # Dict mentah tanpa VlanOut.model_validate().model_dump() per
+    # baris (putaran 370 E, pola putaran 364): daftar VLAN sampai
+    # 5.000 baris divalidasi lagi oleh response_model=list[VlanOut]
+    # di router (dan VlanCreated pada jalur buat), jadi validasi
+    # di sini murni ganda. Default atribut opsional meniru default
+    # skema VlanOut untuk baris yang tidak membawa kolomnya.
+    is_active = getattr(vlan, "is_active", True)
+    if is_active or vlan.olt_id is None:
+        push_state = "active"
     elif vlan.id in pending_ids:
-        item["push_state"] = "pending"
+        push_state = "pending"
     else:
-        item["push_state"] = "failed"
-    return item
+        push_state = "failed"
+    return {
+        "id": vlan.id,
+        "olt_id": vlan.olt_id,
+        "vlan_id": vlan.vlan_id,
+        # Nama kanonis domain tulisnya (putaran 554, cermin
+        # validator VlanOut): dict ini juga dibaca pemanggil
+        # non-router, jadi bentuknya tidak menunggu response_model.
+        "name": required_text_out(100)(vlan.name),
+        "type": vlan.type,
+        # Description kanonis domain tulisnya (putaran 529, pola
+        # note putaran 514): baris warisan ber-spasi tepi,
+        # spasi-saja, berkontrol, atau melebihi kolom menjadi
+        # bentuk tulisnya atau None, bukan nilai ketiga yang
+        # ditolak 422 saat form menyimpannya kembali.
+        "description": _optional_text_out(
+            vlan.description, "VLAN description", 255),
+        "gemport": getattr(vlan, "gemport", None),
+        "tag_action": getattr(vlan, "tag_action", "tag"),
+        "user_vlan": getattr(vlan, "user_vlan", None),
+        "uplink_ports": _uplink_ports_out(
+            vlan.id, getattr(vlan, "uplink_ports", None)),
+        "is_active": is_active,
+        "push_state": push_state,
+        # has_egress bukan kolom model: putusannya dihitung
+        # pemanggil lewat vlan_egress_map (satu definisi dengan
+        # gerbang require_vlan_egress), bukan ditebak dari baris.
+        "has_egress": has_egress,
+    }
 
 
 async def vlan_out(db: AsyncSession, vlan: Vlan) -> dict:
-    return _vlan_out(vlan, await _pending_push_ids(db, [vlan.id]))
+    from app.services.onu_service import vlan_egress_map
+
+    egress = await vlan_egress_map(db, [vlan])
+    return _vlan_out(vlan, await _pending_push_ids(db, [vlan.id]),
+                     egress.get(vlan.id, False))
 
 
 async def push_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int:
@@ -193,7 +353,7 @@ async def push_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int:
     dipush), dan bila job create_vlan untuk baris ini masih pending/running
     job yang sama dikembalikan tanpa membuat job baru.
     """
-    vlan = await _get_scoped(db, vlan_db_id, user)
+    vlan = await _get_scoped(db, vlan_db_id, user, lock_olt=True)
     # Gerbang manager cermin router (putaran 154): push antre job
     # tulis perangkat; _require_global_write hanya menambah syarat
     # superadmin untuk VLAN global, bukan pengganti peran manager.
@@ -222,7 +382,8 @@ async def push_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int:
         select(Job.id).where(
             Job.job_type == "create_vlan", Job.olt_id == vlan.olt_id,
             Job.status.in_(("pending", "running")),
-            Job.payload["vlan_db_id"].astext == str(vlan.id))
+            job_repo.json_number_expr(
+                Job.payload["vlan_db_id"]) == vlan.id)
         .order_by(Job.id.desc()).limit(1))
     if active_id is not None:
         return int(active_id)
@@ -251,7 +412,8 @@ async def push_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int:
 
 
 async def _get_scoped(db: AsyncSession, vlan_db_id: int, user: User,
-                      *, allow_deleted_olt: bool = False) -> Vlan:
+                      *, allow_deleted_olt: bool = False,
+                      lock_olt: bool = False) -> Vlan:
     vlan_db_id = payload_id(vlan_db_id, "vlan_id")
     vlan = await db.get(Vlan, vlan_db_id)
     if vlan is None:
@@ -261,8 +423,9 @@ async def _get_scoped(db: AsyncSession, vlan_db_id: int, user: User,
             # Jalur hapus cleanup: baris zombie OLT terhapus boleh
             # dijangkau pemilik scope-nya supaya bisa dibersihkan;
             # tenant lain tetap 404.
-            olt = await db.get(Olt, vlan.olt_id)
-            if olt is not None and olt.deleted_at is not None:
+            exists, deleted_at = await _olt_column(
+                db, vlan.olt_id, Olt.deleted_at)
+            if exists and deleted_at is not None:
                 scope = scope_olt_ids(user)
                 if scope is not None and await db.scalar(
                         select(Olt.id).where(Olt.id == vlan.olt_id,
@@ -270,7 +433,7 @@ async def _get_scoped(db: AsyncSession, vlan_db_id: int, user: User,
                     raise NotFoundError(f"VLAN {vlan_db_id} not found")
                 return vlan
         # Di luar cakupan OLT = 404, sama seperti endpoint lain (PRD 3.7).
-        await _get_olt(db, vlan.olt_id, user)
+        await _get_olt(db, vlan.olt_id, user, lock=lock_olt)
     return vlan
 
 
@@ -282,13 +445,18 @@ def _require_global_write(vlan: Vlan, user: User) -> None:
         raise ForbiddenError("Only a Superadmin can change a global VLAN")
 
 
-async def _get_olt(db: AsyncSession, olt_id: int, user: User):
+async def _get_olt(db: AsyncSession, olt_id: int, user: User,
+                   *, lock: bool = False):
     # Kedua pemanggilnya hanya menilai keberadaan (hasilnya
     # dibuang): probe ramping exists_active menggantikan muat
     # entitas Olt penuh per cek rujukan VLAN (putaran 264 E).
-    # Scope dan 404-nya sama dengan get_active.
+    # Scope dan 404-nya sama dengan get_active. Jalur tulis
+    # (lock=True, putaran 298) menahan baris OLT FOR SHARE
+    # sampai commit: cek tanpa kunci membiarkan hapus/transfer
+    # OLT commit di antara cek dan tulis VLAN/job push-nya.
     olt_id = payload_id(olt_id, "olt_id")
-    if not await olt_repo.exists_active(db, olt_id, scope_olt_ids(user)):
+    probe = olt_repo.exists_active_share if lock else olt_repo.exists_active
+    if not await probe(db, olt_id, scope_olt_ids(user)):
         raise NotFoundError(f"OLT {olt_id} not found")
     return None
 
@@ -352,10 +520,21 @@ def _validate_vlan_values(values: dict, *, create: bool) -> dict:
             out["user_vlan"], "user_vlan", 1, 4094)
     if "description" in out and out["description"] is not None:
         desc = out["description"]
-        if not isinstance(desc, str) or len(desc) > 255\
-                or any(ord(c) < 32 or ord(c) == 127 for c in desc):
+        if not isinstance(desc, str) or any(
+                ord(c) < 32 or ord(c) == 127 for c in desc):
             raise ValidationAppError(
                 "VLAN description must be at most 255 characters without control characters")
+        # Kanonis seperti clean_optional_text skema (putaran
+        # 359): spasi tepi dibuang, kosong menjadi None, batas
+        # kolom dinilai pada bentuk tersimpan. Description
+        # spasi saja sebelumnya truthy sehingga cadangan nama
+        # VLAN pada push_create tidak pernah dipakai dan
+        # perintah description kosong terkirim ke perangkat.
+        desc = desc.strip() or None
+        if desc is not None and len(desc) > 255:
+            raise ValidationAppError(
+                "VLAN description must be at most 255 characters without control characters")
+        out["description"] = desc
     return out
 
 
@@ -404,16 +583,38 @@ async def _validate_user_vlan_target(db: AsyncSession, olt_id: int | None,
     cek ini dan commit."""
     if user_vlan is None or user_vlan == own_vlan_id:
         return
-    stmt = select(Vlan.id).where(Vlan.vlan_id == user_vlan)
+    # Target wajib aktif (putaran 322): semua jalur pengikatan
+    # VLAN lain (authorize, set VLAN, attached, reauthorize)
+    # menolak baris nonaktif, dan dropdown hanya menawarkan
+    # baris aktif. Tanpa saringan ini API langsung bisa
+    # menunjuk target yang dinonaktifkan operator atau baris
+    # OLT yang push-nya belum pernah sukses (belum ada di
+    # perangkat), dan baris OLT nonaktif membayangi baris
+    # global aktif senomor pada urutan efektif di bawah.
+    stmt = select(Vlan.id).where(
+        Vlan.vlan_id == user_vlan, Vlan.is_active.is_(True))
     if olt_id is None:
         stmt = stmt.where(Vlan.olt_id.is_(None))
     else:
         stmt = stmt.where((Vlan.olt_id == olt_id) | Vlan.olt_id.is_(None))
     if exclude_id is not None:
         stmt = stmt.where(Vlan.id != exclude_id)
-    target_id = await db.scalar(stmt.order_by(Vlan.id).limit(1))
-    if target_id is None or\
-            await onu_repo.lock_vlan_share(db, int(target_id)) is None:
+    # Baris efektif dikunci lebih dulu (putaran 313 B313-1):
+    # untuk VLAN OLT, target translate yang berlaku adalah
+    # baris OLT-nya sendiri bila ada (baris OLT menang atas
+    # global bernomor sama, effective_vlan_types), jadi urutan
+    # id polos bisa mengunci baris global ber-id lebih kecil
+    # dan membiarkan hapus baris OLT efektif berjalan tanpa
+    # terserialisasi terhadap penulisan rujukan ini.
+    target_id = await db.scalar(
+        stmt.order_by(Vlan.olt_id.is_(None), Vlan.id).limit(1))
+    locked = await onu_repo.lock_vlan_share(db, int(target_id))\
+        if target_id is not None else None
+    # Nilai aktif dinilai ulang pada baris terkunci: bacaan id
+    # di atas tidak terkunci, jadi penonaktifan bersamaan bisa
+    # mendarat di antaranya (FOR SHARE menunggu FOR UPDATE
+    # penonaktif lalu membaca nilai akhirnya).
+    if locked is None or locked.is_active is False:
         raise ValidationAppError(
             f"User VLAN {user_vlan} not found; create the target VLAN first")
 
@@ -424,7 +625,7 @@ async def create_vlan(db: AsyncSession, body: VlanCreate, user: User) -> tuple[V
     values = _validate_vlan_values(body.model_dump(), create=True)
     if values["olt_id"] is not None:
         _validate_vlan_cli_texts(values["name"], values["description"])
-        await _get_olt(db, values["olt_id"], user)
+        await _get_olt(db, values["olt_id"], user, lock=True)
         ensure_writes_allowed()
         await _require_olt_active(db, values["olt_id"])
     elif user.role != SUPERADMIN:
@@ -476,7 +677,7 @@ async def update_vlan(db: AsyncSession, vlan_db_id: int, body: VlanUpdate, user:
     ulang; UI wajib menyampaikan hal itu, bukan mengklaim device ikut berubah.
     """
     require_manager(user)
-    vlan = await _get_scoped(db, vlan_db_id, user)
+    vlan = await _get_scoped(db, vlan_db_id, user, lock_olt=True)
     _require_global_write(vlan, user)
     # Kunci baris FOR UPDATE sejak baca tulis: cek pemakaian untuk ubah
     # tipe di bawah dan UPDATE-nya harus atomik terhadap penugasan VLAN
@@ -574,11 +775,19 @@ def _normalize_ports(ports: object, *, allow_empty: bool = False) -> dict[str, s
     (allow_empty: operator mengosongkan semua port VLAN ini). Dua
     bentuk nama yang menormalisasi ke port sama (gei-1/1/1 dan
     gei_1/1/1) dengan mode bertentangan ditolak, bukan diam-diam
-    salah satu menang."""
+    salah satu menang. Plafon 64 entri cermin skema router
+    VlanPorts (putaran 649): gerbang ini juga melayani pemanggil
+    non-router dan payload job lama, dan tanpa plafon map sah
+    berukuran berapa pun menjadi payload job yang membuat driver
+    menjalankan show + perintah interface per port ke kombinasi
+    rack/slot/port mustahil jauh melampaui sasis mana pun."""
     from app.drivers.zte_c320 import validate_uplink_name
 
     if not isinstance(ports, dict) or (not ports and not allow_empty):
         raise ValidationAppError("Uplink port list is empty")
+    if len(ports) > 64:
+        raise ValidationAppError(
+            "Uplink port list must contain at most 64 ports")
     out: dict[str, str] = {}
     for name, mode in ports.items():
         if mode not in ("tagged", "untagged"):
@@ -610,7 +819,7 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
     menulis `uplink_ports` persis map baru sesudah driver sukses.
     """
     require_manager(user)
-    vlan = await _get_scoped(db, vlan_db_id, user)
+    vlan = await _get_scoped(db, vlan_db_id, user, lock_olt=True)
     if vlan.olt_id is None:
         raise ConflictError("A global VLAN has no uplink ports; select a VLAN belonging to an OLT")
     if vlan.is_active is False:
@@ -626,8 +835,6 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
     # dengan perintah perangkat. Validasi terhadap daftar uplink OLT
     # menolak salah ketik 422 di muka; daftar kosong (belum pernah
     # tersinkron) mempertahankan perilaku longgar yang ada.
-    from app.drivers.zte_c320 import normalize_uplink_name
-
     # JSONB tersimpan disaring sanitasi yang sama dengan jalur
     # tampil (_uplink_ports_out): bentuk korup bukan dict membuat
     # sorted() di bawah meledak TypeError atas anggota campuran,
@@ -636,9 +843,18 @@ async def set_ports(db: AsyncSession, vlan_db_id: int, ports: dict[str, str],
     old = _uplink_ports_out(vlan.id, vlan.uplink_ports)
     # Map kosong sah hanya sebagai pencabutan semua port yang terpasang.
     ports = _normalize_ports(ports, allow_empty=bool(old))
-    olt = await db.get(Olt, vlan.olt_id)
-    olt_ports = olt.uplink_ports if olt and isinstance(olt.uplink_ports, list) else []
-    known = {normalize_uplink_name(p) for p in olt_ports if isinstance(p, str)}
+    _exists, olt_uplink_ports = await _olt_column(
+        db, vlan.olt_id, Olt.uplink_ports)
+    # Daftar uplink OLT disaring sanitasi tampil yang sama
+    # (olt_service._uplink_ports_out, putaran 423): teks korup
+    # bukan nama port sebelumnya membuat known tidak kosong
+    # sehingga port sah mana pun ditolak Unknown ports.
+    from app.services.olt_service import (
+        _uplink_ports_out as _olt_uplink_ports_out,
+    )
+
+    known = set(_olt_uplink_ports_out(
+        vlan.olt_id, olt_uplink_ports))
     if known:
         unknown = sorted(p for p in ports if p not in known)
         if unknown:
@@ -660,7 +876,7 @@ async def delete_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int | No
     """Global VLAN: hapus baris langsung. VLAN milik OLT: job hapus di device dulu,
     baris dihapus oleh worker setelah OLT menerima command."""
     require_manager(user)
-    vlan = await _get_scoped(db, vlan_db_id, user, allow_deleted_olt=True)
+    vlan = await _get_scoped(db, vlan_db_id, user, allow_deleted_olt=True, lock_olt=True)
     _require_global_write(vlan, user)
     # Kunci baris FOR UPDATE sebelum cek pemakaian (cermin
     # push_delete worker dan update_vlan): pengikat user_vlan
@@ -676,8 +892,9 @@ async def delete_vlan(db: AsyncSession, vlan_db_id: int, user: User) -> int | No
     await _ensure_unused(db, vlan)
     olt_deleted = False
     if vlan.olt_id is not None:
-        olt = await db.get(Olt, vlan.olt_id)
-        olt_deleted = olt is not None and olt.deleted_at is not None
+        exists, deleted_at = await _olt_column(
+            db, vlan.olt_id, Olt.deleted_at)
+        olt_deleted = exists and deleted_at is not None
     if vlan.olt_id is None or olt_deleted:
         # Zombie OLT terhapus: tidak ada perangkat untuk menerima job
         # hapus, baris dibersihkan langsung seperti VLAN global.
@@ -733,24 +950,72 @@ def _vlan_onu_scope(vlan: Vlan) -> list:
     return scope
 
 
+def _shadow_olt_scope(vlan: Vlan) -> list:
+    """Pengecualian OLT berbayang untuk probe rujukan nomor
+    VLAN global (putaran 313 B313-1).
+
+    Nomor yang sama bisa hidup sebagai baris global dan baris
+    per-OLT; klasifikasi ONU di OLT berbayang mengikuti baris
+    OLT-nya (effective_vlan_types, baris OLT menang), jadi
+    rujukan nomor dari ONU di OLT itu bukan rujukan ke baris
+    global: menghapus atau mengubah tipe baris global tidak
+    mengubah apa pun bagi ONU tersebut. Probe nomor (layanan,
+    WAN, port_configs) karena itu mengecualikan OLT yang
+    punya baris sendiri bernomor sama — baris apa pun, aktif
+    atau tidak, selaras effective_vlan_types yang tidak
+    menyaring is_active. Probe FK ke id baris persis (primer,
+    profil) dan rujukan tak-ber-OLT (preset, TR-069) tidak
+    memakai pengecualian ini."""
+    if vlan.olt_id is not None:
+        return []
+    return [Onu.olt_id.notin_(
+        select(Vlan.olt_id).where(
+            Vlan.vlan_id == vlan.vlan_id,
+            Vlan.olt_id.is_not(None)))]
+
+
 async def _ensure_type_change_coherent(
         db: AsyncSession, vlan: Vlan, new_type: str) -> None:
     """Tolak perubahan tipe hanya bila rujukan menjadi tidak koheren.
 
-    Ke management: VLAN WAN ONU, preset, dan speed profile memakai
-    nomor ini sebagai VLAN layanan — ketiganya ditolak jalur
-    pengikatan sesudah tipe menjadi management
-    (_reject_management_vlan), jadi mengubah tipe di bawahnya
-    meninggalkan rujukan yang diam-diam rusak. Dari management:
-    profil TR-069 menunjuk nomor ini sebagai VLAN manajemen;
-    mengubah tipenya membuat sinkron IP manajemen berhenti
-    mengenali VLAN itu. Rujukan service-port dan primer tidak
-    ditolak: service_vlan_ids adalah kebenaran device dan
-    primer dihitung ulang sesudah perubahan."""
+    Ke management: VLAN WAN ONU, preset, speed profile, dan
+    konfigurasi port (port_configs) memakai nomor ini sebagai
+    VLAN layanan — semuanya ditolak jalur pengikatan sesudah
+    tipe menjadi management (_reject_management_vlan dan
+    gerbang port aksi ONU), jadi mengubah tipe di bawahnya
+    meninggalkan rujukan yang diam-diam rusak dan tidak bisa
+    disimpan ulang. Dari management: profil TR-069 menunjuk
+    nomor ini sebagai VLAN manajemen, atau ONU ber-IP
+    manajemen aktif memasangnya sebagai VLAN manajemen
+    terpasang (kandidat terpilih _installed_mgmt_vlan);
+    mengubah tipenya membuat sinkron berhenti mengenali VLAN
+    itu dan IP manajemen berpindah klasifikasi menjadi WAN.
+    Rujukan service-port murni dan primer tidak ditolak:
+    service_vlan_ids adalah kebenaran device dan primer
+    dihitung ulang sesudah perubahan.
+    """
     scope = _vlan_onu_scope(vlan)
+    # Rujukan nomor dari OLT berbayang mengikuti baris OLT-nya
+    # sendiri, bukan baris global ini (B313-1): mengubah tipe
+    # baris global tidak mengubah klasifikasi ONU di sana.
+    shadow_scope = _shadow_olt_scope(vlan)
     if new_type == "management":
+        # Konfigurasi port eth/wifi terakhir (port_configs)
+        # mengikat nomor ini di luar service-port: cermin
+        # jsonpath _ensure_unused (putaran 290).
+        port_ref = func.jsonb_path_exists(
+            Onu.port_configs,
+            text("'$.** ? (@.vlan_id == $n || @.allowed_vlans[*] == $n)'"),
+            func.jsonb_build_object("n", vlan.vlan_id))
+        if await db.scalar(select(Onu.id).where(
+                port_ref, *scope, *shadow_scope).limit(1)) is not None:
+            raise ConflictError(
+                f"VLAN {vlan.vlan_id} is still bound to an ONU port "
+                "configuration (port_configs) and cannot be changed "
+                "to type management; change that port configuration "
+                "first")
         wan_count = await db.scalar(select(func.count()).select_from(Onu).where(
-            Onu.wan_vlan == vlan.vlan_id, *scope))
+            Onu.wan_vlan == vlan.vlan_id, *scope, *shadow_scope))
         if wan_count:
             raise ConflictError(
                 f"VLAN {vlan.vlan_id} is still used as a WAN VLAN by "
@@ -777,6 +1042,68 @@ async def _ensure_type_change_coherent(
             raise ConflictError(
                 f"VLAN {vlan.vlan_id} is still used by a TR-069 profile as a "
                 "management VLAN and cannot be changed from type management")
+        # VLAN manajemen terpasang ONU ber-IP manajemen aktif
+        # (putaran 290): nomor terpilih _installed_mgmt_vlan
+        # (kandidat management efektif, baris OLT menang atas
+        # global, lalu urutan service-port) adalah bukti
+        # pemasangan ip-host manajemen. Mengubah tipenya
+        # membuat sinkron mengklasifikasi ulang IP manajemen
+        # ONU itu menjadi WAN.
+        installed = await _installed_mgmt_onu_count(db, vlan, scope)
+        if installed:
+            raise ConflictError(
+                f"VLAN {vlan.vlan_id} is still the installed "
+                f"management VLAN of {installed} ONUs with an "
+                "active management IP and cannot be changed from "
+                "type management; move those ONUs' management IP "
+                "first")
+
+
+async def _installed_mgmt_onu_count(db: AsyncSession, vlan: Vlan,
+                                    scope: list) -> int:
+    """ONU ber-IP manajemen aktif yang VLAN manajemen terpasangnya
+    adalah nomor ini (definisi _installed_mgmt_vlan TR-069)."""
+    from app.services.onu_service import clean_vlan_numbers
+
+    candidates = (await db.execute(select(
+        Onu.id, Onu.olt_id, Onu.service_vlan_ids).where(
+            Onu.mgmt_ip_mode.in_(("dhcp", "static")),
+            Onu.service_vlan_ids.contains([vlan.vlan_id]),
+            *scope))).all()
+    if not candidates:
+        return 0
+    by_olt: dict[int, list] = {}
+    for row in candidates:
+        by_olt.setdefault(row.olt_id, []).append(row)
+    count = 0
+    for olt_id, rows in by_olt.items():
+        numbers = {n for row in rows
+                   for n in clean_vlan_numbers(row.service_vlan_ids)}
+        master_rows = (await db.execute(select(
+            Vlan.vlan_id, Vlan.olt_id, Vlan.type).where(
+                Vlan.vlan_id.in_(numbers),
+                (Vlan.olt_id == olt_id) | Vlan.olt_id.is_(None)))).all()
+        eff = onu_repo.effective_vlan_types(
+            [(int(n), o, t) for n, o, t in master_rows], olt_id)
+        for row in rows:
+            picked = None
+            mgmt = [n for n in clean_vlan_numbers(row.service_vlan_ids)
+                    if eff.get(n, (None, None))[1] == "management"]
+            for n in mgmt:
+                if eff[n][0] is not None:
+                    picked = n
+                    break
+            if picked is None and mgmt:
+                picked = mgmt[0]
+            # Nomor terpilih hanya terpasang dari baris ini
+            # bila sumber efektifnya baris ini (B313-1):
+            # nomor sama yang bersumber baris OLT tidak
+            # berubah klasifikasinya saat baris global
+            # meninggalkan management, dan sebaliknya.
+            if picked == vlan.vlan_id \
+                    and eff[picked][0] == vlan.olt_id:
+                count += 1
+    return count
 
 
 async def _recompute_primaries_after_type_change(
@@ -791,10 +1118,21 @@ async def _recompute_primaries_after_type_change(
     _replacement_primary_vlan_id. Mengembalikan jumlah ONU yang
     primernya berubah."""
     scope = _vlan_onu_scope(vlan)
+    # Kunci baris kandidat ONU FOR UPDATE terurut id sebelum
+    # menghitung primer (putaran 294 B294-4): bentuk lama
+    # membaca daftar layanan tanpa kunci lalu UPDATE primer per
+    # daftar id dari potret itu, jadi sinkron metadata yang
+    # commit daftar layanan + primer baru di antara SELECT dan
+    # UPDATE tertimpa primer hasil hitungan daftar lama.
+    # Bacaan terkunci menunggu UPDATE sinkron yang sedang
+    # berjalan lalu membaca daftar ter-commit terbaru; sinkron
+    # berikutnya yang menunggu kunci ini menghitung ulang
+    # primer dari daftar perangkatnya sesudah commit kita.
     candidates = (await db.execute(select(
         Onu.id, Onu.olt_id, Onu.vlan_id, Onu.service_vlan_ids).where(
             (Onu.service_vlan_ids.contains([vlan.vlan_id]))
-            | (Onu.vlan_id == vlan.id), *scope))).all()
+            | (Onu.vlan_id == vlan.id), *scope)
+        .order_by(Onu.id).with_for_update())).all()
     if not candidates:
         return 0
     changed = 0
@@ -845,8 +1183,9 @@ async def _ensure_unused(db: AsyncSession, vlan: Vlan, reason: str = "deleted") 
 
     Perhatian kolom (bug lama): `Onu.vlan_id` adalah FK ke `vlans.id` (id baris),
     BUKAN nomor VLAN. Membandingkannya dengan `vlan.vlan_id` (nomor 1-4094) membuat
-    guard hampir selalu lolos. Untuk VLAN global (`olt_id` NULL) tidak ada filter
-    OLT sama sekali: rujukan dari OLT mana pun menghalangi hapus.
+    guard hampir selalu lolos. Untuk VLAN global (`olt_id` NULL) rujukan nomor
+    dari OLT mana pun menghalangi hapus, kecuali OLT berbayang yang baris
+    VLAN-nya sendiri adalah master efektif nomor itu (B313-1).
     `reason` hanya mengubah kata kerja di pesan error (hapus vs mengubah tipe).
     """
     # Tujuh probe rujukan murah (LIMIT 1 terindeks) dalam satu
@@ -875,14 +1214,25 @@ async def _ensure_unused(db: AsyncSession, vlan: Vlan, reason: str = "deleted") 
     # Baris VLAN lain bisa menunjuk nomor ini sebagai user_vlan
     # (target translate): menghapus targetnya meninggalkan rujukan
     # menggantung. Target translate berlaku per OLT, jadi untuk
-    # VLAN OLT hanya baris OLT yang sama yang menghalangi; VLAN
-    # global menjadi target baris mana pun.
+    # VLAN OLT hanya baris OLT yang sama yang menghalangi. Untuk
+    # VLAN global, perujuk di OLT yang punya baris sendiri
+    # bernomor target menunjuk baris OLT itu sebagai target
+    # efektifnya (B313-1), jadi hanya perujuk global atau
+    # perujuk di OLT tak berbayang yang menghalangi.
     user_vlan_stmt = select(literal("user_vlan").label("label"),
                             Vlan.id.label("id")).where(
                                 Vlan.user_vlan == vlan.vlan_id,
                                 Vlan.id != vlan.id)
     if vlan.olt_id is not None:
         user_vlan_stmt = user_vlan_stmt.where(Vlan.olt_id == vlan.olt_id)
+    else:
+        eff_target = aliased(Vlan, name="vlan_eff_target")
+        user_vlan_stmt = user_vlan_stmt.where(~exists(
+            select(eff_target.id).where(
+                eff_target.vlan_id == vlan.vlan_id,
+                eff_target.olt_id == Vlan.olt_id)))
+    # Probe nomor mengecualikan OLT berbayang (B313-1).
+    shadow_scope = _shadow_olt_scope(vlan)
     branches = [
         ("primer", select(literal("primer").label("label"),
                           Onu.id.label("id")).where(
@@ -895,11 +1245,11 @@ async def _ensure_unused(db: AsyncSession, vlan: Vlan, reason: str = "deleted") 
         ("layanan", select(literal("layanan").label("label"),
                            Onu.id.label("id")).where(
                                Onu.service_vlan_ids.contains([vlan.vlan_id]),
-                               *onu_scope).limit(1)),
+                               *onu_scope, *shadow_scope).limit(1)),
         ("wan", select(literal("wan").label("label"),
                        Onu.id.label("id")).where(
                            Onu.wan_vlan == vlan.vlan_id,
-                           *onu_scope).limit(1)),
+                           *onu_scope, *shadow_scope).limit(1)),
         # Profil TR-069 merujuk VLAN manajemen lewat nomor
         # (mgmt_vlan), bukan FK: menghapus baris master atau
         # mengubah tipenya dari management membuat sinkron IP
@@ -942,7 +1292,7 @@ async def _ensure_unused(db: AsyncSession, vlan: Vlan, reason: str = "deleted") 
         text("'$.** ? (@.vlan_id == $n || @.allowed_vlans[*] == $n)'"),
         func.jsonb_build_object("n", vlan.vlan_id))
     if await db.scalar(select(Onu.id).where(
-            port_ref, *onu_scope).limit(1)) is not None:
+            port_ref, *onu_scope, *shadow_scope).limit(1)) is not None:
         raise ConflictError(
             f"VLAN {vlan.vlan_id} is still bound to an ONU port configuration "
             f"(port_configs) and cannot be {reason}")
@@ -999,23 +1349,31 @@ def _payload_removed_ports(payload: dict) -> list[str]:
 async def _record(db: AsyncSession, job: Job, vlan: Vlan, action: str,
                   result: DriverResult) -> None:
     # Pola sama dengan onu_service._record: log command mentah, commit sebelum raise.
-    if not result.success and not await job_repo.claim_owned(
+    if not await job_repo.claim_owned(
             db, job.id, getattr(job, "started_at", None)):
         # Klaim berpindah (zombie): job.result di bawah ditulis
         # lewat flush ORM tanpa syarat token dan akan menimpa
-        # result klaim pengganti yang sudah terminal. Buang
+        # result klaim pengganti yang sudah terminal. Jalur
+        # sukses sama berbahayanya: mutasi sesudah _record
+        # (is_active, uplink_ports, delete baris) ikut
+        # ter-commit worker di atas hasil klaim pengganti
+        # (putaran 327, pola onu_service._record). Buang
         # mutasi pending, simpan hanya log pertukarannya
-        # (putaran 269 C2, pola onu_service._record).
+        # (putaran 269 C2).
         vlan_id, olt_id = vlan.id, vlan.olt_id
         job_id, created_by = job.id, job.created_by
         await db.rollback()
         await log_activity(db, action=action, entity_type="vlan",
-                           entity_id=str(vlan_id), success=False,
+                           entity_id=str(vlan_id), success=result.success,
                            user_id=created_by, job_id=job_id, olt_id=olt_id,
                            raw_command=result.raw_command,
                            raw_output=result.raw_output)
         await db.commit()
-        raise result_error(result, "OLT rejected command")
+        if not result.success:
+            raise result_error(result, "OLT rejected command")
+        raise DriverError(
+            "The job was superseded by a newer claim; this "
+            "execution stopped before changing anything else")
     await log_activity(db, action=action, entity_type="vlan", entity_id=str(vlan.id),
                        success=result.success, user_id=job.created_by, job_id=job.id,
                        olt_id=vlan.olt_id, raw_command=result.raw_command,
@@ -1032,7 +1390,11 @@ async def _record(db: AsyncSession, job: Job, vlan: Vlan, action: str,
 async def push_create(db: AsyncSession, job: Job, driver: OltDriver) -> dict:
     ensure_writes_allowed()
     vlan = await _load(db, job)
-    result = await driver.create_vlan(vlan.vlan_id, vlan.description or vlan.name)
+    # Baris warisan berdescription spasi saja (sebelum kanonisasi
+    # putaran 359) tetap jatuh ke cadangan nama: description
+    # kosong bukan deskripsi yang bisa dipasang perangkat.
+    description = (vlan.description or "").strip() or vlan.name
+    result = await driver.create_vlan(vlan.vlan_id, description)
     await _record(db, job, vlan, "vlan.push_create", result)
     vlan.is_active = True
     return {"debug_log": debug_log(result)}

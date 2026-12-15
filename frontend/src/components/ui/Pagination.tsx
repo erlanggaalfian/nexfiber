@@ -1,4 +1,4 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { CaretDoubleLeft, CaretDoubleRight, CaretLeft, CaretRight } from "@phosphor-icons/react";
 import { Button } from "./button";
 import { nf, pluralUnit } from "../data";
@@ -51,6 +51,11 @@ export function Pagination({
 }) {
   const numbers = pageWindow(page, pages);
   const context = label === "Pagination" ? "" : `, ${label.replace(/^Pagination\s*/i, "")}`;
+  /* Panah mati menyatakan sebabnya di nama aksesibel seperti
+     kontrol mati lain (putaran 314): label aksi polos lama
+     tidak menyebut mengapa panahnya mati. */
+  const firstReason = page <= 1 ? " (already on the first page)" : "";
+  const lastReason = page >= pages ? " (already on the last page)" : "";
   const navRef = useRef<HTMLElement>(null);
   /* Pindah halaman bisa melepas tombol yang sedang terfokus
      (nomor yang keluar dari jendela geser) atau menonaktifkannya
@@ -58,29 +63,55 @@ export function Pagination({
      dan pengguna keyboard kehilangan tempatnya di daftar. Bila
      fokus memang hilang sesudah halaman berubah, pulihkan ke
      tombol halaman aktif; tombol yang masih hidup dan terfokus
-     tidak diganggu. */
+     tidak diganggu.
+     Pemeriksaannya sesudah render halaman baru terpasang
+     (useEffect [page]), bukan satu frame sesudah klik
+     (putaran 500): frame itu berjalan sebelum render halaman
+     tujuan menonaktifkan panah batasnya, jadi tombolnya masih
+     terbaca hidup dan terfokus, lalu render berikutnya
+     menonaktifkannya dan fokus jatuh ke body tanpa ada yang
+     memulihkannya (terbukti live daftar OLT 45 baris sintetis:
+     Next ke halaman terakhir dan First dari halaman terakhir
+     sama-sama berakhir BODY di desktop dan mobile, sedangkan
+     tombol nomor yang tetap hidup mempertahankan fokusnya).
+     Penanda pending memastikan pemulihan hanya untuk pindah
+     halaman yang dimulai pager ini, bukan perubahan halaman
+     dari luar atau render pertama. */
+  const pendingFocusRef = useRef(false);
+  useEffect(() => {
+    if (!pendingFocusRef.current) return;
+    pendingFocusRef.current = false;
+    const active = document.activeElement as HTMLElement | null;
+    const lost = !active || active === document.body
+      || (active instanceof HTMLButtonElement && active.disabled);
+    if (lost) navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
+  }, [page]);
   const goPage = (p: number) => {
+    if (p !== page) {
+      pendingFocusRef.current = true;
+      /* Halaman tujuan yang dijepit induk kembali ke halaman
+         ini tidak memicu effect di atas; penandanya tidak
+         boleh menggantung untuk perubahan halaman berikutnya. */
+      setTimeout(() => { pendingFocusRef.current = false; }, 2000);
+    }
     onPage(p);
-    requestAnimationFrame(() => {
-      const active = document.activeElement as HTMLElement | null;
-      const lost = !active || active === document.body
-        || (active instanceof HTMLButtonElement && active.disabled);
-      if (lost) navRef.current?.querySelector<HTMLElement>('[aria-current="page"]')?.focus();
-    });
   };
   if (compact) {
     return (
       <nav ref={navRef} aria-label={label} className={`flex items-center gap-2 ${className}`}>
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => goPage(page - 1)} aria-label={`Previous page${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => goPage(page - 1)} aria-label={`Previous page${context}${firstReason}`}>
           <CaretLeft size={16} aria-hidden />
         </Button>
         {/* Teks halaman aktif menerima aria-current + tabIndex -1:
             pemulihan fokus goPage menunjuk [aria-current="page"]
             yang sama seperti deret nomor bentuk penuh. */}
+        {/* "Card page": bentuk ringkas hanya dipakai pager kartu
+            mobile, dan "Page 1 of 5" polos di atas pager server
+            bernomor terbaca halaman daftar yang sama (putaran 329). */}
         <span tabIndex={-1} aria-current="page" className="rounded-sm text-sm whitespace-nowrap text-muted outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
-          Page <span className="font-mono-num font-semibold text-ink">{nf.format(page)}</span> of <span className="font-mono-num">{nf.format(pages)}</span>
+          Card page <span className="font-mono-num font-semibold text-ink">{nf.format(page)}</span> of <span className="font-mono-num">{nf.format(pages)}</span>
         </span>
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => goPage(page + 1)} aria-label={`Next page${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => goPage(page + 1)} aria-label={`Next page${context}${lastReason}`}>
           <CaretRight size={16} aria-hidden />
         </Button>
       </nav>
@@ -99,10 +130,10 @@ export function Pagination({
       className={`flex flex-wrap items-center justify-center gap-x-2 gap-y-4 md:justify-start ${className}`}
     >
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => goPage(1)} aria-label={`First page${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => goPage(1)} aria-label={`First page${context}${firstReason}`}>
           <CaretDoubleLeft size={16} aria-hidden />
         </Button>
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => goPage(page - 1)} aria-label={`Previous page${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page <= 1} onClick={() => goPage(page - 1)} aria-label={`Previous page${context}${firstReason}`}>
           <CaretLeft size={16} aria-hidden />
         </Button>
       </div>
@@ -117,7 +148,7 @@ export function Pagination({
             size="sm"
             variant={n === page ? "primary" : "quiet"}
             className="min-h-11 min-w-11 font-mono-num lg:min-h-[42px] lg:min-w-[42px]"
-            aria-label={`Page ${nf.format(n)}${context}`}
+            aria-label={`${nf.format(n)}: page${context}`}
             aria-current={n === page ? "page" : undefined}
             onClick={() => goPage(n)}
           >
@@ -129,10 +160,10 @@ export function Pagination({
         ))}
       </div>
       <div className="flex items-center gap-2">
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => goPage(page + 1)} aria-label={`Next page${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => goPage(page + 1)} aria-label={`Next page${context}${lastReason}`}>
           <CaretRight size={16} aria-hidden />
         </Button>
-        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => goPage(pages)} aria-label={`Last page${context}`}>
+        <Button size="sm" className="min-h-11 min-w-11 lg:min-h-[42px] lg:min-w-[42px]" disabled={page >= pages} onClick={() => goPage(pages)} aria-label={`Last page${context}${lastReason}`}>
           <CaretDoubleRight size={16} aria-hidden />
         </Button>
       </div>
@@ -146,11 +177,23 @@ export function Pagination({
  *  (plus pemilih ukuran halaman bila ada) dalam satu
  *  pola. Desktop sebaris (hitungan kiri, pager kanan); mobile menumpuk
  *  (hitungan di tengah, pagination dua baris di bawahnya). */
-export function PageFooter({ from, to, total, unit, children }: {
+export function PageFooter({ from, to, total, unit, totalNote, busy = false, children }: {
   from: number;
   to: number;
   total: number;
   unit: string;
+  /** Kualifikasi total dari daftar terpotong (putaran 289):
+      total footer adalah baris termuat saja, jadi kalimatnya
+      menyebut cakupan itu, bukan total server. */
+  totalNote?: string;
+  /** Hitungan dan pager menilai baris placeholder selagi
+      halaman/saringan baru dimuat (putaran 319): footer
+      meredup ber-aria-busy seperti tabelnya, bukan mengaku
+      hitungan lama sebagai hasil saringan baru. Pembungkus
+      manual per halaman (putaran 318) tetap sah; prop ini
+      untuk pemanggil yang footernya berdiri di luar
+      pembungkus itu. */
+  busy?: boolean;
   children: ReactNode;
 }) {
   return (
@@ -162,7 +205,9 @@ export function PageFooter({ from, to, total, unit, children }: {
        desktop setoken baris kontrol membungkus lain; gap-3 rata
        lama membuat tumpukan footer satu-satunya tumpukan
        teks-ke-kontrol 12px di daftar (putaran 234). */
-    <div className="mt-5 flex flex-col items-center gap-x-3 gap-y-4 md:flex-row md:flex-wrap md:justify-between">
+    <div aria-busy={busy || undefined}
+         className={`mt-5 flex flex-col items-center gap-x-3 gap-y-4 md:flex-row md:flex-wrap md:justify-between ${busy ? "opacity-60 transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none" : "transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none"}`}>
+      {busy && <span className="sr-only" role="status">Loading latest data…</span>}
       {/* Hitungan terumumkan saat halaman atau pencarian berubah:
           tanpa ini pembaca layar tidak tahu daftarnya sudah berganti
           isi sesudah tombol halaman atau isian cari dipakai. */}
@@ -171,14 +216,14 @@ export function PageFooter({ from, to, total, unit, children }: {
           /* Angka nol mono seperti cabang terisi di bawahnya:
              nol sans polos membuat hitungan kosong satu-satunya
              hitungan footer yang tidak tabular (putaran 154). */
-          <>Showing <span className="font-mono-num">0</span> of <span className="font-mono-num">0</span> {pluralUnit(unit, 0)}.</>
+          <>Showing <span className="font-mono-num">0</span> of <span className="font-mono-num">0</span> {pluralUnit(unit, 0)}{totalNote ? ` ${totalNote}` : "."}</>
         ) : (
           <>
             {/* Kata sampai sans di antara dua angka mono:
                 pembungkus mono tunggal lama ikut memono-kan
                 kata penghubungnya (putaran 162). */}
             Showing <span className="font-mono-num">{nf.format(from)}</span> to <span className="font-mono-num">{nf.format(to)}</span> of{" "}
-            <span className="font-mono-num">{nf.format(total)}</span> {pluralUnit(unit, total)}.
+            <span className="font-mono-num">{nf.format(total)}</span> {pluralUnit(unit, total)}{totalNote ? ` ${totalNote}` : "."}
           </>
         )}
       </p>

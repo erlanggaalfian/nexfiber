@@ -3,18 +3,21 @@
 from datetime import UTC, datetime
 from typing import NamedTuple
 
-from sqlalchemy import Float, Select, String, case, cast, func, literal, or_, select, text, true
+from sqlalchemy import Float, Select, String, and_, case, cast, func, literal, or_, select, text, true
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased, load_only
 
 from app.core.exceptions import ValidationAppError
 from app.core.like import like_contains
 from app.core.rbac import Scope, scoped
-from app.core.serial import normalize_serial
-from app.core.signal import RX_MIN_DBM, SIGNAL_RANK_STATUS, SIGNAL_WARN_DEFAULT_DBM, BUCKETS, bucket_filter, finite_case, signal_status_rank_case, signal_warn_dbm_value, valid_rx_dbm
+from app.core.serial import ascii_upper, normalize_serial
+from app.core.signal import RX_MIN_DBM, SIGNAL_RANK_STATUS, SIGNAL_WARN_DEFAULT_DBM, BUCKETS, bucket_filter, signal_status_rank_case, signal_warn_dbm_value, valid_rx_case, valid_rx_dbm, valid_tx_case
 from app.models.activity_log import ActivityLog
+from app.models.job import Job
 from app.models.olt import Olt, PonPort
-from app.models.onu import Onu, OnuSignalHistory
+from app.models.onu import (
+    ONU_ADMIN_STATE_VALUES, ONU_STATUS_VALUES, Onu, OnuSignalHistory,
+    canonical_admin_state, canonical_onu_status)
 from app.models.onu_preset import OnuPreset
 from app.models.speed_profile import SpeedProfile
 from app.models.splitter import Splitter
@@ -22,6 +25,7 @@ from app.models.tr069 import Tr069Profile
 from app.models.unconfigured_onu import UnconfiguredOnu
 from app.models.user import User
 from app.models.vlan import Vlan
+from app.repositories.activity_log_repo import has_raw_expr
 from app.models.zone import Zone
 from app.schemas.onu import DEFAULT_ONU_MODE, DEFAULT_WAN_MODE
 
@@ -35,7 +39,43 @@ SORT_COLUMNS = {
     "olt_rx": Onu.olt_rx_power_dbm,
     "status": Onu.status,
     "last_seen": Onu.last_seen_at,
+    # Auth date: registered_at diisi waktu authorize, atau tanggal
+    # _authd_ perangkat untuk ONU warisan SmartOLT. Urutan bawaan
+    # Configured sejak 2026-12-12 (permintaan pemilik), terbaru dulu
+    # lewat sort=-auth_date.
+    "auth_date": Onu.registered_at,
 }
+
+# Sortir tanpa indeks urutan btree (indeks customer/olt_rx/
+# last_seen sengaja dibuang migrasi e2130a000028/027/019,
+# status hanya komposit olt-first, kunci rx adalah CASE nilai
+# sah valid_rx_case sejak putaran 356 sehingga indeks kolom
+# mentah ix_onus_rx_active tidak lagi melayani urutannya):
+# CTE halaman sortir ini tidak bisa berhenti dini di LIMIT
+# lewat urutan indeks — planner memindai + top-N-sort seluruh
+# himpunan terfilter — jadi saringannya dinilai sekali lewat
+# himpunan termaterialisasi seperti jalur q (putaran 318 E,
+# argumen yang sama dengan materialisasi q putaran 243).
+# serial mempertahankan CTE halaman berhenti-di-LIMIT atas
+# indeks urutannya. auth_date ikut jalur itu sejak putaran 404:
+# ia sortir bawaan Configured (permintaan pemilik 2026-12-12)
+# tetapi lahir tanpa indeks urutan, sehingga tiap muat halaman
+# bawaan mematerialisasi + mengurutkan seluruh armada aktif
+# sebelum LIMIT (terukur produksi 2026-12-12: 2.601 baris,
+# 1.326 buffer, 17,2 ms untuk halaman 50). Indeks
+# ix_onus_registered_at_active (migrasi e2130a000071) memberi
+# urutan DESC NULLS LAST + id yang persis diminta sortir itu.
+# Arah naiknya (sort=auth_date) TIDAK dilayani indeks yang sama
+# (putaran 416 E): sapuan mundur indeks DESC NULLS LAST + id
+# menghasilkan ASC NULLS FIRST + id menurun, bukan ASC NULLS
+# LAST + id menaik yang diminta, jadi halaman sortir naik tidak
+# bisa berhenti dini di LIMIT dan saringannya dinilai dua kali
+# (CTE halaman + CTE total) seperti sortir tanpa indeks urutan
+# sebelum putaran 318. Ia ikut jalur termaterialisasi; arah
+# turun bawaan Configured tetap berhenti-di-LIMIT.
+_SORTS_WITHOUT_ORDER_INDEX = frozenset(
+    {"customer", "rx", "olt_rx", "status", "last_seen"})
+_SORTS_ASC_WITHOUT_ORDER_INDEX = frozenset({"auth_date"})
 
 # Kolom Onu yang benar-benar dibaca baris daftar (schemas OnuRow) plus
 # description untuk fallback nama zona/splitter di onu_service._row.
@@ -65,7 +105,16 @@ def _list_onu_columns():
                literal(None, type_=String), literal(None, type_=String),
                DownProfile.speed_kbps, UpProfile.speed_kbps,
                Olt.status, Olt.last_sync_at,
-               literal(None, type_=String))
+               literal(None, type_=String),
+               # Saklar aktif OLT (putaran 282): join Olt yang sama
+               # sudah ada di kedua jalur, jadi nilai aslinya ikut
+               # tanpa query tambahan; baris daftar mengabaikannya
+               # (OnuRow tanpa field itu), Detail ONU memakainya.
+               Olt.is_active,
+               # Host OLT (putaran 321): posisi ekor tuple sama
+               # dengan jalur detail supaya unpack _row tidak
+               # menyimpang antar jalur.
+               Olt.host)
     return columns, DownProfile, UpProfile
 
 
@@ -110,7 +159,15 @@ def _onu_rows(list_only: bool = False) -> Select:
                # sama menggantikan scalar terpisah per muat detail
                # ONU TR-069 (putaran 57). Hanya nama yang diambil,
                # acs_url dan password_enc profil tidak ikut.
-               Tr069Profile.name)
+               Tr069Profile.name,
+               # Saklar aktif OLT untuk gerbang Detail ONU
+               # (putaran 282): olt_status membeku saat OLT
+               # dinonaktifkan, jadi status saja tidak bisa
+               # membedakan OLT nonaktif dari OLT online.
+               Olt.is_active,
+               # Host OLT untuk label berhost Detail ONU
+               # (putaran 321) dari join yang sama.
+               Olt.host)
         .join(Olt, Olt.id == Onu.olt_id)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
         .outerjoin(DownProfile, DownProfile.id == Onu.download_speed_profile_id)
@@ -187,7 +244,27 @@ def _olt_warn_expr(olt_alias):
         else_=SIGNAL_WARN_DEFAULT_DBM)
 
 
-async def _rx_warn_thresholds(db: AsyncSession, scope: Scope) -> dict[int, float]:
+def _rx_warn_olt_filter(filters: dict) -> list[int] | None:
+    """OLT yang ambangnya perlu dibaca untuk filter rx_warn ini.
+
+    Presedensi yang sama dengan _apply_filters: daftar olt_ids
+    terisi menggantikan olt_id tunggal, daftar kosong berarti
+    tanpa filter OLT. None berarti seluruh scope (perilaku lama);
+    daftar terisi mempersempit pembacaan ambang ke OLT itu saja
+    (putaran 571 E), karena ambang OLT di luar filter tidak
+    pernah cocok dengan saringan olt_id di CTE yang sama tetapi
+    id-nya tetap menggembungkan cabang IN per ambang di CTE
+    halaman dan total."""
+    if filters.get("olt_ids"):
+        return list(filters["olt_ids"])
+    if filters.get("olt_id") is not None:
+        return [filters["olt_id"]]
+    return None
+
+
+async def _rx_warn_thresholds(db: AsyncSession, scope: Scope,
+                              olt_ids: list[int] | None = None
+                              ) -> dict[int, float]:
     """Ambang peringatan Rx per OLT dalam scope, dihitung sekali di
     Python lewat definisi tunggal signal_warn_dbm_value (settings
     rusak atau di luar rentang jatuh ke default yang sama seperti
@@ -198,11 +275,15 @@ async def _rx_warn_thresholds(db: AsyncSession, scope: Scope) -> dict[int, float
     lama menarik JSONB settings utuh per OLT (termasuk konfigurasi
     uplink dan kunci lain) hanya untuk membaca satu angka, dan
     koersinya lewat fungsi yang sama dengan jalur dict sehingga
-    hasilnya identik untuk semua bentuk nilai tersimpan."""
-    stmt = scoped(
-        select(Olt.id, Olt.settings["signal_warn_dbm"].astext)
-        .where(Olt.deleted_at.is_(None)),
-        Olt.id, scope)
+    hasilnya identik untuk semua bentuk nilai tersimpan. olt_ids
+    terisi (filter OLT Configured/ekspor, putaran 571 E)
+    mempersempit bacaan ke OLT terfilter di dalam scope yang
+    sama; himpunan baris cocok tidak berubah."""
+    stmt = select(Olt.id, Olt.settings["signal_warn_dbm"].astext) \
+        .where(Olt.deleted_at.is_(None))
+    if olt_ids:
+        stmt = stmt.where(Olt.id.in_(olt_ids))
+    stmt = scoped(stmt, Olt.id, scope)
     rows = (await db.execute(stmt)).all()
     return {int(r[0]): signal_warn_dbm_value(r[1]) for r in rows}
 
@@ -253,7 +334,12 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
         if types:
             conds.append(Onu.onu_type.in_(types))
         if any(t.lower() == "none" for t in onu_types):
-            conds.append(or_(Onu.onu_type.is_(None), Onu.onu_type == ""))
+            # Spasi saja juga belum terisi (putaran 442):
+            # type-options mengecualikannya sebagai bukan opsi,
+            # jadi filter "none" wajib menangkapnya, bukan hanya
+            # NULL dan string kosong persis.
+            conds.append(or_(Onu.onu_type.is_(None),
+                             func.btrim(Onu.onu_type) == ""))
         if conds:
             stmt = stmt.where(or_(*conds))
     elif onu_type:
@@ -281,11 +367,15 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
     # mencakup "" — filter mode yang hanya IS NULL melewatkan
     # baris "" dari filter default maupun "none". admin_state
     # kolom ENUM, perbandingan "" di sana meledak 22P02, jadi
-    # bentuk kosongnya tetap IS NULL saja.
-    for column, values, default, empty_str in (
-            (Onu.wan_mode, wan_modes, DEFAULT_WAN_MODE, True),
-            (Onu.onu_mode, onu_modes, DEFAULT_ONU_MODE, True),
-            (Onu.admin_state, admin_states, None, False)):
+    # bentuk kosongnya tetap IS NULL saja. Admin state asing
+    # (enum masa depan sesudah rollback, TolerantEnum) dibaca
+    # belum terbaca seperti responsnya, jadi "none" ikut
+    # menangkap NOT IN nilai sah, bukan hanya IS NULL
+    # (putaran 475, pola filter status unknown putaran 353).
+    for column, values, default, empty_str, foreign_none in (
+            (Onu.wan_mode, wan_modes, DEFAULT_WAN_MODE, True, False),
+            (Onu.onu_mode, onu_modes, DEFAULT_ONU_MODE, True, False),
+            (Onu.admin_state, admin_states, None, False, True)):
         if not values:
             continue
         real = [v for v in values if str(v).lower() != "none"]
@@ -293,8 +383,14 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
         if real:
             conds.append(column.in_(real))
         if default in real or any(str(v).lower() == "none" for v in values):
-            conds.append(or_(column.is_(None), column == "")
-                         if empty_str else column.is_(None))
+            if empty_str:
+                conds.append(or_(column.is_(None), column == ""))
+            elif foreign_none:
+                conds.append(or_(
+                    column.is_(None),
+                    column.notin_(sorted(ONU_ADMIN_STATE_VALUES))))
+            else:
+                conds.append(column.is_(None))
         if conds:
             stmt = stmt.where(or_(*conds))
     if mgmt_ip:
@@ -316,7 +412,16 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
         if conds:
             stmt = stmt.where(or_(*conds))
     if status:
-        stmt = stmt.where(Onu.status.in_(status))
+        if "unknown" in status:
+            # Status asing tampil unknown di dashboard/Detail OLT
+            # (canonical_onu_status), jadi filter unknown wajib
+            # ikut menangkapnya, bukan hanya baris persis
+            # "unknown" (putaran 353 B353-1).
+            stmt = stmt.where(or_(
+                Onu.status.in_(status),
+                Onu.status.notin_(ONU_STATUS_VALUES)))
+        else:
+            stmt = stmt.where(Onu.status.in_(status))
     if signal:
         # DECISIONS.md: satu definisi bucket, dari app.core.signal. Jangan ulangi batas dBm di sini.
         stmt = stmt.where(or_(*(bucket_filter(Onu.rx_power_dbm, b) for b in signal)))
@@ -340,9 +445,22 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
             stmt = stmt.where(Onu.rx_power_dbm >= RX_MIN_DBM,
                               Onu.rx_power_dbm < 0)
             if rx_warn_thresholds:
+                # OLT berambang sama dikelompokkan jadi satu cabang
+                # IN (putaran 489 E): ambang hampir selalu default
+                # yang sama untuk seluruh armada, dan cabang
+                # (olt_id = X AND rx < t) per OLT dinilai di kedua
+                # CTE halaman+total, jadi statement dan parameter
+                # tumbuh 2 x jumlah OLT x 2 CTE untuk satu ambang.
+                # Pengelompokan per nilai ambang persis: himpunan
+                # baris cocok tidak berubah, ambang berbeda tetap
+                # cabang terpisah.
+                by_threshold: dict[float, list[int]] = {}
+                for oid, threshold in rx_warn_thresholds.items():
+                    by_threshold.setdefault(threshold, []).append(oid)
                 stmt = stmt.where(or_(*(
-                    (Onu.olt_id == oid) & (Onu.rx_power_dbm < threshold)
-                    for oid, threshold in rx_warn_thresholds.items())))
+                    Onu.olt_id.in_(oids)
+                    & (Onu.rx_power_dbm < threshold)
+                    for threshold, oids in by_threshold.items())))
             else:
                 stmt = stmt.where(Onu.id.is_(None))
         # Query baris (_onu_rows) sudah men-join Olt utama per PK:
@@ -367,7 +485,13 @@ def _apply_filters(stmt: Select, *, q, olt_id, pon_port_id, state,
 def _search_order(sort: str):
     """(kolom sortir, ekspresi urutan) pencarian ONU, satu definisi
     untuk CTE halaman daftar dan ekspor."""
-    column = SORT_COLUMNS[sort.lstrip("-")]
+    sort_name = sort.lstrip("-")
+    column = SORT_COLUMNS[sort_name]
+    if sort_name in ("rx", "olt_rx"):
+        # Kunci sortir hanya Rx sah (valid_rx_case): artefak
+        # tanpa bacaan menjadi NULL dan nulls_last menaruhnya
+        # di ujung kedua arah, bukan di baris teratas (356).
+        column = valid_rx_case(column)
     order = column.desc().nulls_last() if sort.startswith("-") else column.asc().nulls_last()
     return column, order
 
@@ -419,11 +543,12 @@ def _search_total_cte(scope: Scope, filters: dict):
 
 
 def _search_filtered_cte(scope: Scope, filters: dict, sort: str):
-    """Himpunan terfilter pencarian q (id + kunci sortir) sebagai
-    CTE MATERIALIZED: saringan ILIKE delapan kolom trigram
-    dinilai SEKALI, lalu CTE halaman dan CTE total sama-sama
-    membaca hasil materialisasi itu (putaran 243 E, pola
-    _pending_filtered_cte putaran 159).
+    """Himpunan terfilter pencarian (id + kunci sortir) sebagai
+    CTE MATERIALIZED: saringan dinilai SEKALI, lalu CTE
+    halaman dan CTE total sama-sama membaca hasil
+    materialisasi itu (putaran 243 E untuk q — ILIKE delapan
+    kolom trigram — dan putaran 318 E untuk sortir tanpa
+    indeks urutan; pola _pending_filtered_cte putaran 159).
 
     Tanpa materialisasi, CTE halaman dan CTE total masing-masing
     menilai OR delapan ILIKE '%...%' atas delapan indeks GIN
@@ -452,10 +577,18 @@ def _search_ctes(scope: Scope, filters: dict, sort: str,
     untuk daftar dan ekspor: ber-q lewat himpunan terfilter
     termaterialisasi (saringan dinilai sekali), tanpa q lewat
     CTE halaman berhenti-di-LIMIT dan CTE total terpisah
-    seperti sebelumnya. Bentuk kolom halaman (id, sort_key)
-    dan total (n) sama pada kedua jalur, jadi
+    seperti sebelumnya. Sortir tanpa indeks urutan
+    (_SORTS_WITHOUT_ORDER_INDEX) ikut termaterialisasi walau
+    tanpa q (putaran 318 E): halaman sortir itu memang
+    memindai + mengurutkan seluruh himpunan terfilter, jadi
+    tidak ada keuntungan berhenti-dini yang hilang, sedangkan
+    bentuk lama menilai _apply_filters kedua kalinya di CTE
+    total. Bentuk kolom halaman (id, sort_key) dan total (n)
+    sama pada kedua jalur, jadi
     _search_rows_cte_stmt/_export_rows_stmt tidak berubah."""
-    if not filters.get("q"):
+    sort_name = sort[1:] if sort.startswith("-") else sort
+    if not filters.get("q") and sort_name not in _SORTS_WITHOUT_ORDER_INDEX \
+            and sort not in _SORTS_ASC_WITHOUT_ORDER_INDEX:
         return (_search_page_cte(scope, filters, sort, offset, limit),
                 _search_total_cte(scope, filters))
     filtered_cte = _search_filtered_cte(scope, filters, sort)
@@ -585,7 +718,8 @@ async def search_export(db: AsyncSession, scope: Scope, *, sort: str,
     menjadi baris CSV semu."""
     if filters.get("state") == "rx_warn" and "rx_warn_thresholds" not in filters:
         filters = {**filters,
-                   "rx_warn_thresholds": await _rx_warn_thresholds(db, scope)}
+                   "rx_warn_thresholds": await _rx_warn_thresholds(
+                       db, scope, _rx_warn_olt_filter(filters))}
     result = await db.stream(_export_stmt(scope, filters, sort, limit, chunk_size))
     yielded = False
     try:
@@ -625,7 +759,8 @@ async def search(db: AsyncSession, scope: Scope, *, q, olt_id, pon_port_id, stat
                    pon_port_ids=pon_port_ids, mgmt_ip=mgmt_ip,
                    wan_remote=wan_remote)
     if state == "rx_warn":
-        filters["rx_warn_thresholds"] = await _rx_warn_thresholds(db, scope)
+        filters["rx_warn_thresholds"] = await _rx_warn_thresholds(
+            db, scope, _rx_warn_olt_filter(filters))
     # Halaman + totalnya dalam satu statement CTE (pola
     # list_jobs_with_total putaran 117 E): CTE halaman berhenti
     # di LIMIT dan CTE total menghitung count() atas filter yang
@@ -778,7 +913,10 @@ async def get_onu_ids_by_serials(db: AsyncSession, serials: list[str],
     for onu_id, stored in await db.execute(stmt):
         if stored in canonicals:
             exact.setdefault(stored, []).append(int(onu_id))
-        folded.setdefault(stored.upper(), []).append(int(onu_id))
+        # ascii_upper, bukan str.upper() (putaran 664): upper penuh
+        # memetakan ß menjadi SS sehingga baris warisan non-ASCII
+        # terlipat ke serial lain yang tidak pernah diminta.
+        folded.setdefault(ascii_upper(stored), []).append(int(onu_id))
     resolved: dict[str, int] = {}
     for canonical in canonicals:
         candidates = exact.get(canonical) or folded.get(canonical) or []
@@ -808,6 +946,15 @@ class EnqueueTarget(NamedTuple):
     # nilai ini _validate_job_payload tidak bisa menolak pindah PON
     # yang meninggalkan splitter terikat PON asal.
     splitter_id: int | None = None
+    # Ringkasan keadaan massal Configured (putaran 300): dialog
+    # set_state menilai arah Enable/Disable dari keadaan hidup
+    # seluruh pilihan lintas halaman, bukan catatan baris tampil.
+    admin_state: str | None = None
+    # Gerbang resync menilai mode WAN tersimpan tanpa VLAN WAN
+    # (putaran 380): tanpa dua nilai ini penolakan 422 di pintu
+    # enqueue hanya bekerja di jalur per-id.
+    wan_mode: str | None = None
+    wan_vlan: int | None = None
 
 
 async def resolve_enqueue_targets(
@@ -837,7 +984,8 @@ async def resolve_enqueue_targets(
     stmt = scoped(
         select(Onu.id, Onu.olt_id, Onu.pon_port_id, Onu.onu_index,
                Onu.config_state, Onu.vlan_id, Onu.serial_number,
-               Onu.splitter_id).where(
+               Onu.splitter_id, Onu.admin_state, Onu.wan_mode,
+               Onu.wan_vlan).where(
             Onu.deleted_at.is_(None),
             or_(Onu.serial_number.in_(canonicals),
                 func.upper(Onu.serial_number).in_(canonicals))),
@@ -848,10 +996,14 @@ async def resolve_enqueue_targets(
         target = EnqueueTarget(
             id=int(row[0]), olt_id=int(row[1]), pon_port_id=int(row[2]),
             onu_index=row[3], config_state=str(row[4]),
-            vlan_id=row[5], serial_number=row[6], splitter_id=row[7])
+            vlan_id=row[5], serial_number=row[6], splitter_id=row[7],
+            admin_state=str(row[8]) if row[8] is not None else None,
+            wan_mode=str(row[9]) if row[9] is not None else None,
+            wan_vlan=row[10])
         if target.serial_number in canonicals:
             exact.setdefault(target.serial_number, []).append(target)
-        folded.setdefault(target.serial_number.upper(), []).append(target)
+        # ascii_upper, bukan str.upper() (putaran 664, pola di atas).
+        folded.setdefault(ascii_upper(target.serial_number), []).append(target)
     targets: dict[str, EnqueueTarget] = {}
     ambiguous: set[str] = set()
     for canonical in canonicals:
@@ -887,6 +1039,34 @@ async def get_traffic_target(db: AsyncSession, serial: str, scope: Scope):
     return tuple(rows[0]) if rows else None
 
 
+# Kolom Onu yang benar-benar dibaca kedua pemakai get_scoped_onu
+# (putaran 279 E, audit per aksi): panel TR-069 onu_detail membaca
+# serial/config_method/genieacs_device_id/tr069_profile_id lalu
+# ip_address dan pppoe_username lewat _onu_mgmt_ip/_verified_device;
+# enqueue_action membaca olt_id/config_method dan, lewat penjaga
+# IP statis dan _validate_tr069_push_path, wan_vlan/wan_mode/
+# wan_ip_address/service_vlan_ids/vlan_id. Bentuk lama memuat
+# seluruh entitas per permintaan panel dan per enqueue aksi,
+# termasuk bytes kredensial terenkripsi (auth_password_enc,
+# pppoe_password_enc), JSONB port_configs/service_port_indices,
+# dan teks panjang description/address yang tidak pernah dibaca
+# jalur ini — detoast dan angkutan kawatnya dibayar tiap buka
+# panel TR-069. load_only membatasi kolom terpilih entitas saja;
+# predikat scope/soft-delete dan semantik 404 tidak berubah.
+# Pemakai baru yang membaca kolom lain wajib menambahkannya di
+# sini: akses atribut di luar daftar pada sesi async memicu
+# lazy-load sinkron (MissingGreenlet), bukan nilai diam-diam.
+_TR069_ONU_COLUMNS = (
+    Onu.id, Onu.olt_id, Onu.serial_number, Onu.config_method,
+    Onu.genieacs_device_id, Onu.tr069_profile_id, Onu.ip_address,
+    Onu.pppoe_username, Onu.wan_vlan, Onu.wan_mode,
+    Onu.wan_ip_address, Onu.service_vlan_ids, Onu.vlan_id,
+    # Pertahankan-kredensial wan_mode (putaran 282): enqueue
+    # membaca password tersimpan sebelum kunci baris.
+    Onu.pppoe_password_enc,
+)
+
+
 async def get_scoped_onu(db: AsyncSession, onu_id: int, scope: Scope) -> Onu | None:
     """Entitas ONU aktif dalam scope pemanggil dalam SATU query.
 
@@ -896,12 +1076,59 @@ async def get_scoped_onu(db: AsyncSession, onu_id: int, scope: Scope) -> Onu | N
     antara dua query menjawab 404 dari query kedua padahal query
     pertama baru saja membuktikan keberadaannya). None = tidak ada /
     di luar scope / sudah soft-delete; pemanggil menjawab 404,
-    semantik yang sama seperti pasangan lama.
+    semantik yang sama seperti pasangan lama. Kolom yang dimuat
+    hanya _TR069_ONU_COLUMNS (putaran 279 E).
     """
     stmt = scoped(
-        select(Onu).where(Onu.id == onu_id, Onu.deleted_at.is_(None)),
+        select(Onu).where(Onu.id == onu_id, Onu.deleted_at.is_(None))
+        .options(load_only(*_TR069_ONU_COLUMNS)),
         Onu.olt_id, scope)
     return (await db.execute(stmt)).scalars().first()
+
+
+# Kolom Onu yang benar-benar dibaca pemakai get_scoped_onu_with_pon
+# SEBELUM kunci baris (putaran 280 B, audit per jalur): fase validasi
+# run_action (config_state/config_method, identitas posisi,
+# onu_type/onu_type_id, vlan_id, service_vlan_ids +
+# service_port_indices gerbang attached-vlans, wan_vlan +
+# wan_remote_access prepare onu-mode, download_speed_profile_id
+# prepare mgmt-ip), config_options (olt_id/pon_port_id/splitter_id/
+# zone_id sejak putaran 469; ketiadaannya membuat config-options
+# 500 MissingGreenlet live putaran 477; download/upload profile
+# dan onu_type_id untuk tempelan terpasang putaran 484),
+# refresh_ip (onu_index/ip_address/wan_ip_address), dan enqueue
+# per-id (_check_onu_job_gate +
+# _validate_job_payload: config_state/onu_index/pon_port_id/
+# serial_number/vlan_id, plus wan_mode/wan_vlan gerbang resync
+# _wan_vlan_missing item 9: wan_mode yang tertinggal membuat
+# POST resync-config 500 MissingGreenlet tanpa job). Fase tulis balik tidak bergantung daftar
+# ini: _lock_onu_row membaca select(Onu) penuh di bawah kunci dan
+# baca ulang populate_existing sebelum CLI mengisi kolom lain
+# (port_configs, pppoe_password_enc, mgmt_ip_mode, dst) ke instance
+# yang sama; update_info_by_id memuat ulang baris penuh per id.
+# Bentuk lama memuat seluruh entitas per permintaan aksi, termasuk
+# bytes kredensial terenkripsi, JSONB port_configs, teks
+# description/address, dan metrik optik yang tidak dibaca fase
+# validasi mana pun. PonPort hanya dibaca slot/port (identitas
+# interface) dan id/olt_id. Pemakai baru yang membaca kolom lain
+# sebelum kunci wajib menambahkannya di sini: akses atribut di luar
+# daftar pada sesi async memicu lazy-load sinkron (MissingGreenlet),
+# bukan nilai diam-diam.
+_ACTION_ONU_COLUMNS = (
+    Onu.id, Onu.olt_id, Onu.pon_port_id, Onu.onu_index,
+    Onu.serial_number, Onu.config_state, Onu.config_method,
+    Onu.onu_type, Onu.onu_type_id, Onu.vlan_id,
+    Onu.service_vlan_ids, Onu.service_port_indices,
+    Onu.wan_mode, Onu.wan_vlan, Onu.wan_remote_access, Onu.splitter_id,
+    Onu.zone_id,
+    Onu.download_speed_profile_id, Onu.upload_speed_profile_id,
+    Onu.ip_address,
+    Onu.wan_ip_address, Onu.deleted_at,
+    # Pertahankan-kredensial onu-mode (putaran 282): prepare
+    # membaca pasangan tersimpan sebelum kunci baris.
+    Onu.pppoe_username, Onu.pppoe_password_enc,
+)
+_ACTION_PON_COLUMNS = (PonPort.id, PonPort.olt_id, PonPort.slot, PonPort.port)
 
 
 async def get_scoped_onu_with_pon(db: AsyncSession, onu_id: int,
@@ -912,14 +1139,37 @@ async def get_scoped_onu_with_pon(db: AsyncSession, onu_id: int,
     + get_active + db.get(PonPort): tiga round trip untuk dua baris
     yang terhubung FK. None = ONU tidak ada / di luar scope /
     terhapus (PonPort selalu ada lewat FK), pemanggil menjawab 404.
+    Kolom yang dimuat hanya _ACTION_ONU_COLUMNS/_ACTION_PON_COLUMNS
+    (putaran 280 B); fase tulis balik membaca ulang baris penuh di
+    bawah kunci baris.
     """
     stmt = scoped(
         select(Onu, PonPort)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
-        .where(Onu.id == onu_id, Onu.deleted_at.is_(None)),
+        .where(Onu.id == onu_id, Onu.deleted_at.is_(None))
+        .options(load_only(*_ACTION_ONU_COLUMNS),
+                 load_only(*_ACTION_PON_COLUMNS)),
         Onu.olt_id, scope)
     row = (await db.execute(stmt)).first()
     return (row[0], row[1]) if row else None
+
+
+async def scoped_onu_exists(db: AsyncSession, onu_id: int,
+                            scope: Scope) -> bool:
+    """Keberadaan ONU aktif ter-scope, satu kolom id (putaran 581 E).
+
+    Gerbang yang hanya menilai ada/tidak (list_actions: daftar
+    kind-nya murni tabel statis) sebelumnya memakai
+    get_scoped_onu_with_pon, jadi join PonPort dan seluruh
+    _ACTION_ONU_COLUMNS termasuk pppoe_password_enc dimuat lalu
+    dibuang pada tiap buka Detail ONU. Scope dan soft-delete
+    dinilai persis sama; PonPort selalu ada lewat FK gabungan,
+    jadi join-nya tidak pernah mengubah putusan keberadaan."""
+    stmt = scoped(
+        select(Onu.id).where(Onu.id == onu_id,
+                             Onu.deleted_at.is_(None)),
+        Onu.olt_id, scope)
+    return await db.scalar(stmt) is not None
 
 async def lock_static_wan_ip(db: AsyncSession, olt_id: int, wan_vlan: int,
                              ip: str) -> None:
@@ -980,6 +1230,15 @@ async def static_wan_ip_holder(db: AsyncSession, olt_id: int, ip: str,
     Tanpa penjaga ini dua ONU bisa dipasang IP statis sama dan
     saling merebut ARP di VLAN yang sama sementara kedua job
     melaporkan sukses.
+
+    Pemegang ber-wan_vlan kosong ikut dinilai bentrok (putaran
+    316): sinkron inventaris menyisipkan ONU static dengan
+    wan_vlan NULL saat flow 1 tidak terbaca dan derive
+    mengosongkannya pada VLAN 0 eksplisit, jadi VLAN device
+    pemegang itu tidak terbukti berbeda dari VLAN pemeriksa.
+    Bentuk lama mensyaratkan kesamaan VLAN persis sehingga
+    pemegang seperti itu tidak pernah terlihat dan kedua job
+    sukses memasang IP yang sama.
     """
     # btrim: baris lama bisa menyimpan IP ber-spasi tepi dari jalur
     # tulis sebelum normalisasi kanonis (putaran 55).
@@ -988,7 +1247,7 @@ async def static_wan_ip_holder(db: AsyncSession, olt_id: int, ip: str,
         Onu.id != exclude_id,
         Onu.deleted_at.is_(None),
         Onu.wan_mode == "static",
-        Onu.wan_vlan == wan_vlan,
+        or_(Onu.wan_vlan == wan_vlan, Onu.wan_vlan.is_(None)),
         func.btrim(Onu.wan_ip_address) == ip).limit(1))
 
 
@@ -1024,18 +1283,33 @@ async def static_mgmt_ip_holder(db: AsyncSession, olt_id: int, ip: str,
     manajemen berbeda adalah L2 berbeda. IP manajemen ganda juga
     merusak pencocokan device TR-069 cadangan berbasis IP
     manajemen, jadi bentroknya harus ditolak di pintu masuk.
+
+    Pemegang yang service_vlan_ids-nya belum terisi (NULL atau
+    daftar kosong) ikut dinilai bentrok (putaran 316): sisipan
+    inventaris menulis klaim manajemen statis sebelum fase
+    metadata provisioning mengisi daftar VLAN-nya, dan
+    contains atas NULL bernilai NULL sehingga pemegang itu
+    tidak terlihat bentuk lama. Daftar yang terbukti berisi
+    VLAN manajemen lain tetap lolos.
     """
     # Tanpa btrim (beda dengan static_wan_ip_holder): ip_address
     # adalah kolom INET, Postgres menormalisasikannya saat simpan
     # sehingga spasi tepi tidak pernah ada, dan btrim(inet) tidak
-    # terdefinisi. Perbandingan INET langsung sudah kanonis.
+    # terdefinisi. Yang dinilai host-nya (putaran 661): kolom
+    # INET sah ber-netmask (10.0.0.5/24, putaran 622/643) dan
+    # kesamaan INET polos menilai netmask juga, jadi pemegang
+    # ber-netmask tidak terlihat dan IP yang sama lolos dipasang
+    # ke ONU kedua. host() mengembalikan teks host kanonisnya;
+    # indeks ekspresi ix_onus_ip_host_active melayani probe ini.
     return await db.scalar(select(Onu.serial_number).where(
         Onu.olt_id == olt_id,
         Onu.id != exclude_id,
         Onu.deleted_at.is_(None),
         Onu.mgmt_ip_mode == "static",
-        Onu.ip_address == ip,
-        Onu.service_vlan_ids.contains([mgmt_vlan_number])).limit(1))
+        func.host(Onu.ip_address) == ip,
+        or_(Onu.service_vlan_ids.is_(None),
+            Onu.service_vlan_ids == [],
+            Onu.service_vlan_ids.contains([mgmt_vlan_number]))).limit(1))
 
 
 async def exists_serial(db: AsyncSession, olt_id: int, serial: str,
@@ -1148,23 +1422,6 @@ def _pending_count_stmt(olt_id: int | None, scope: Scope):
         olt_id, scope)
 
 
-def _pending_page_stmt(olt_id: int | None, scope: Scope,
-                       limit: int | None, offset: int):
-    """Select halaman pending: id + kunci urut terfilter, terurut,
-    berhenti di LIMIT (tanpa total; dipakai list_pending)."""
-    stmt = _pending_filtered(
-        select(UnconfiguredOnu.id, UnconfiguredOnu.first_seen_at)
-        .select_from(UnconfiguredOnu), olt_id, scope).order_by(
-            # Tiebreaker id: baris hasil satu scan berbagi
-            # first_seen_at yang sama, dan tanpa penentu seri
-            # halaman limit/offset bisa menampilkan baris yang
-            # sama dua kali atau melewatkannya.
-            UnconfiguredOnu.first_seen_at, UnconfiguredOnu.id)
-    if limit is not None:
-        stmt = stmt.limit(limit).offset(offset)
-    return stmt
-
-
 def _pending_filtered_cte(olt_id: int | None, scope: Scope):
     """Himpunan pending terfilter (id + kunci urut) sebagai CTE
     MATERIALIZED: saringan anti-join _pending_visible dinilai
@@ -1189,7 +1446,7 @@ def _pending_filtered_cte(olt_id: int | None, scope: Scope):
 
 def _pending_page_cte(filtered_cte, limit: int | None, offset: int):
     """CTE halaman dari himpunan terfilter termaterialisasi:
-    urutan first_seen_at/id yang sama dengan _pending_page_stmt,
+    urutan first_seen_at/id yang sama dengan daftar pending,
     berhenti di LIMIT atas baris sempit hasil materialisasi."""
     stmt = (select(filtered_cte.c.id, filtered_cte.c.first_seen_at)
             .order_by(filtered_cte.c.first_seen_at, filtered_cte.c.id))
@@ -1235,12 +1492,6 @@ def _pending_rows_stmt(page_cte, total_cte=None):
         .order_by(page_cte.c.first_seen_at, page_cte.c.id))
 
 
-async def list_pending(db: AsyncSession, olt_id: int | None, scope: Scope,
-                       limit: int | None = None, offset: int = 0) -> list:
-    page_cte = _pending_page_stmt(olt_id, scope, limit, offset).cte("page")
-    return list(await db.execute(_pending_rows_stmt(page_cte)))
-
-
 async def list_pending_with_total(db: AsyncSession, olt_id: int | None,
                                   scope: Scope, limit: int,
                                   offset: int = 0) -> tuple[list, int]:
@@ -1267,25 +1518,210 @@ async def count_pending_filtered(db: AsyncSession, olt_id: int | None,
                                  scope: Scope) -> int:
     return int(await db.scalar(_pending_count_stmt(olt_id, scope)) or 0)
 
+
+async def last_unconfigured_scan_at(
+        db: AsyncSession, olt_ids) -> dict[int, datetime]:
+    """Cap pindai unconfigured sukses terakhir per OLT (putaran 294).
+
+    Probe per OLT menuruni ix_jobs_olt_id_id (olt_id, id) INCLUDE
+    job_type/status: job sinkron semenit mendominasi ujung indeks,
+    jadi baris cocok pertama ditemukan dalam segelintir entri tanpa
+    indeks baru. Hasil kosong tak terpercaya
+    (wipe_skipped_empty_untrusted) bukan pindai yang terbukti
+    membaca perangkat, jadi tidak dihitung sebagai pindai
+    terakhir. finished_at kosong pada baris sukses lama jatuh ke
+    created_at (pola gerbang save putaran 272).
+
+    Satu statement untuk semua OLT (putaran 312 E): unnest id
+    OLT + LATERAL probe yang sama per OLT, jadi rencana probe
+    indeksnya identik dengan bentuk scalar per OLT tetapi round
+    trip-nya satu berapa pun OLT di halaman/agregat. Bentuk
+    GROUP BY max(id) tidak dipakai: ia menilai seluruh job
+    sukses sinkron per OLT, bukan berhenti di baris cocok
+    pertama dari ujung indeks.
+
+    Cap masa depan tidak memenangkan probe (putaran 490, pola
+    cap sinkron OLT putaran 487): jam yang melompat mundur
+    sesudah pindai membuat finished_at/created_at job terbaru
+    selalu memenangkan cap per baris dan agregat header sampai
+    cap itu lewat, mengklaim pindai yang belum terjadi.
+    Saringannya di WHERE probe, bukan membuang hasil di Python,
+    supaya job sukses jujur sebelumnya tetap terbaca.
+    """
+    ids = sorted({int(i) for i in olt_ids})
+    if not ids:
+        return {}
+    from sqlalchemy.dialects.postgresql import array
+
+    id_rows = select(
+        func.unnest(array(ids)).label("olt_id")).subquery()
+    return await _scan_at_by_olt(db, id_rows)
+
+
+def _scan_probe_stmt(id_rows):
+    """Statement probe cap pindai atas baris id OLT (kolom
+    olt_id): satu definisi probe LATERAL untuk id konkret
+    halaman (unnest) dan himpunan OLT aktif (subquery,
+    putaran 516 E), supaya saringan terpercaya/cap masa
+    depan tidak menyimpang antar jalur."""
+    untrusted = Job.result["wipe_skipped_empty_untrusted"].astext
+    scan_at = func.coalesce(Job.finished_at, Job.created_at)
+    probe = (
+        select(scan_at.label("scan_at"))
+        .where(Job.olt_id == id_rows.c.olt_id,
+               Job.job_type == "sync_unconfigured",
+               Job.status == "success",
+               scan_at <= datetime.now(UTC),
+               or_(untrusted.is_(None), untrusted != "true"))
+        .order_by(Job.id.desc()).limit(1)
+        .lateral("scan_probe"))
+    return (select(id_rows.c.olt_id, probe.c.scan_at)
+            .select_from(id_rows.join(probe, true())))
+
+
+async def _scan_at_by_olt(db: AsyncSession, id_rows) -> dict[int, datetime]:
+    return {int(olt_id): scan_at
+            for olt_id, scan_at in await db.execute(
+                _scan_probe_stmt(id_rows))
+            if scan_at is not None}
+
+
+async def active_scan_olt_ids(
+        db: AsyncSession, olt_id: int | None,
+        scope: Scope) -> list[int]:
+    """Id OLT aktif belum soft-delete dalam scope (filter olt_id
+    mempersempit): himpunan yang cap pindainya dinilai agregat
+    header Unconfigured, sama dengan himpunan yang antreannya
+    ditawarkan _pending_filtered. Satu definisi untuk agregat
+    latest_unconfigured_scan_at dan halaman gabungan
+    list_pending_page (putaran 318 E)."""
+    stmt = _active_scan_olt_stmt(olt_id, scope)
+    return [int(i) for i in (await db.execute(stmt)).scalars().all()]
+
+
+def _active_scan_olt_stmt(olt_id: int | None, scope: Scope):
+    """Select id OLT aktif ter-scope (kolom olt_id), satu
+    definisi himpunan untuk daftar id dan probe cap satu
+    statement (putaran 516 E)."""
+    stmt = select(Olt.id.label("olt_id")).where(
+        Olt.deleted_at.is_(None), Olt.is_active.is_(True))
+    if olt_id is not None:
+        stmt = stmt.where(Olt.id == olt_id)
+    return scoped(stmt, Olt.id, scope)
+
+
+async def active_unconfigured_scan_at(
+        db: AsyncSession, olt_id: int | None,
+        scope: Scope) -> dict[int, datetime]:
+    """Cap pindai per OLT aktif ter-scope dalam SATU statement
+    (putaran 516 E): probe LATERAL yang sama menempel langsung
+    pada subquery OLT aktif, bukan mematerialisasi id-nya dulu
+    lalu mengirimnya kembali sebagai unnest(array[...]) pada
+    statement kedua tiap muat Unconfigured. Himpunan OLT dan
+    saringan probe persis bentuk lama; himpunan kosong
+    menjawab peta kosong dari statement yang sama."""
+    id_rows = _active_scan_olt_stmt(olt_id, scope).subquery()
+    return await _scan_at_by_olt(db, id_rows)
+
+
+async def list_pending_page_with_scan(
+        db: AsyncSession, olt_id: int | None, scope: Scope,
+        limit: int, offset: int = 0) -> tuple[list, int, dict, bool]:
+    """Halaman pending + total + peta cap pindai + gerbang filter
+    OLT dalam SATU statement (putaran 574 E).
+
+    Bentuk lama halaman Unconfigured membayar statement halaman
+    lalu probe cap LATERAL terpisah, ditambah probe gerbang
+    require_olt_filter di depannya bila olt_id terisi, padahal
+    ketiganya membaca snapshot yang sama dan tidak ada yang
+    membaca hasil yang lain. Di sini probe cap yang sama
+    (_scan_probe_stmt atas OLT aktif ter-scope) diagregasi
+    menjadi satu peta jsonb dan gerbang menjadi kolom EXISTS
+    (pola gerbang jobs putaran 543: OLT ter-soft-delete tetap
+    lolos, scope saja penentunya), keduanya menumpang baris
+    pembawa total CTE halaman yang sudah ada. Ekor paginasi
+    kosong tetap membawa total, peta cap, dan putusan gerbang.
+    Mengembalikan (baris, total, peta cap per olt_id, gerbang
+    lolos); pemanggil yang menilai 404 dari gerbangnya."""
+    from sqlalchemy.dialects.postgresql import JSONB
+
+    filtered_cte = _pending_filtered_cte(olt_id, scope)
+    page_cte = _pending_page_cte(filtered_cte, limit, offset)
+    total_cte = _pending_total_cte(filtered_cte)
+    probe = _scan_probe_stmt(
+        _active_scan_olt_stmt(olt_id, scope).subquery()).subquery()
+    scan_agg = (select(
+        cast(func.jsonb_object_agg(
+            cast(probe.c.olt_id, String), probe.c.scan_at).filter(
+                probe.c.scan_at.is_not(None)), JSONB).label("scan_map"))
+        .select_from(probe).cte("scan_agg"))
+    gate = (literal(True) if olt_id is None else scoped(
+        select(Olt.id).where(Olt.id == olt_id), Olt.id, scope).exists())
+    stmt = (
+        select(UnconfiguredOnu, Olt.name, PonPort.slot, PonPort.port,
+               total_cte.c.n, gate.label("gate_ok"),
+               scan_agg.c.scan_map)
+        .select_from(total_cte)
+        .join(scan_agg, true())
+        .outerjoin(page_cte, true())
+        .outerjoin(UnconfiguredOnu, UnconfiguredOnu.id == page_cte.c.id)
+        .outerjoin(Olt, Olt.id == UnconfiguredOnu.olt_id)
+        .outerjoin(PonPort, PonPort.id == UnconfiguredOnu.pon_port_id)
+        .order_by(page_cte.c.first_seen_at, page_cte.c.id))
+    rows = list(await db.execute(stmt))
+    if not rows:
+        return [], 0, {}, True
+    raw_map = rows[0][6] or {}
+    if isinstance(raw_map, str):
+        import json
+
+        raw_map = json.loads(raw_map)
+    scan_at = {int(key): datetime.fromisoformat(value)
+               for key, value in raw_map.items()}
+    return ([row[:4] for row in rows if row[0] is not None],
+            int(rows[0][4] or 0), scan_at, bool(rows[0][5]))
+
+
+async def latest_unconfigured_scan_at(
+        db: AsyncSession, olt_id: int | None,
+        scope: Scope) -> datetime | None:
+    """Cap pindai unconfigured sukses terbaru agregat (putaran 296).
+
+    Field per baris A294-1 tidak terbawa saat antrean pending
+    kosong, jadi label "Last scan" kehilangan cap-nya justru
+    saat antrean bersih. Agregat ini memilih cap terbaru dari
+    probe per-OLT yang sama (last_unconfigured_scan_at) di
+    antara OLT aktif belum soft-delete dalam scope — himpunan
+    yang sama dengan yang antreannya ditawarkan
+    (_pending_filtered menyaring is_active/deleted_at): cap
+    OLT nonaktif membeku karena tidak dipoll lagi dan bukan
+    pindai terakhir antrean ini. Filter olt_id eksplisit
+    mempersempit ke OLT itu. Tanpa pindai sukses tercatat
+    menjawab None jujur.
+    """
+    scan_at = await active_unconfigured_scan_at(db, olt_id, scope)
+    return max(scan_at.values()) if scan_at else None
+
+
 async def get_pending(db: AsyncSession, olt_id: int, serial: str) -> UnconfiguredOnu | None:
-    stmt = select(UnconfiguredOnu).where(
-        UnconfiguredOnu.olt_id == olt_id,
-        UnconfiguredOnu.serial_number == normalize_serial(serial))
-    found = await db.scalar(stmt)
-    if found is not None:
-        return found
-    # Fallback tahan huruf untuk pending lama berhuruf campuran.
-    # Unik (olt_id, serial_number) peka huruf, jadi dua baris
-    # warisan yang hanya beda huruf bisa sama-sama cocok di sini
-    # dan membawa posisi PON berbeda; last_seen_at yang sama
-    # (satu sapuan scan menulis cap yang sama) membuat pilihan
-    # limit(1) tanpa tiebreaker bergantung rencana query.
-    # id DESC memilih baris termuda secara deterministik
-    # (putaran 274).
+    # Satu statement eksak-dulu (putaran 312 E, pola
+    # get_row_by_serial putaran 189): bentuk lama membayar
+    # statement fallback kedua pada setiap serial yang tidak
+    # cocok eksak, termasuk jalur 404 otorisasi. Urutan eksak
+    # DESC lalu last_seen_at/id DESC memberi hasil yang sama
+    # persis: baris eksak (unik (olt_id, serial_number)) menang
+    # atas varian huruf yang lebih baru, dan tanpa baris eksak
+    # fallback huruf memilih baris termuda secara deterministik
+    # (last_seen_at yang sama dari satu sapuan scan tidak
+    # membuat pilihan bergantung rencana query, putaran 274).
+    canonical = normalize_serial(serial)
+    exact = case(
+        (UnconfiguredOnu.serial_number == canonical, 1), else_=0)
     stmt = (select(UnconfiguredOnu).where(
         UnconfiguredOnu.olt_id == olt_id,
-        func.upper(UnconfiguredOnu.serial_number) == normalize_serial(serial))
-        .order_by(UnconfiguredOnu.last_seen_at.desc(),
+        func.upper(UnconfiguredOnu.serial_number) == canonical)
+        .order_by(exact.desc(),
+                  UnconfiguredOnu.last_seen_at.desc(),
                   UnconfiguredOnu.id.desc()).limit(1))
     return (await db.execute(stmt)).scalars().first()
 
@@ -1315,10 +1751,10 @@ async def signal_history_bucketed(db: AsyncSession, onu_id: int, since: datetime
                                   bucket,
                                   until: datetime | None = None) -> list[tuple]:
     """Agregasi histori signal per bucket date_bin di SQL, semantik sama
-    dengan aggregate_signal_points Python: rata-rata Rx/OLT-Rx hanya dari
-    nilai sah (-40 <= dBm < 0) pada baris pengukuran (bukan salinan
-    source='status_change', yang menyimpan Rx terakhir sebelum status
-    berubah), Tx rata-rata nilai finite tak-kosong, status terburuk bucket dari
+    dengan aggregate_signal_points Python: rata-rata Rx/OLT-Rx/Tx hanya
+    dari nilai sah pada baris pengukuran (bukan salinan
+    source='status_change', yang menyimpan angka optik terakhir sebelum
+    status berubah, putaran 576), status terburuk bucket dari
     SEMUA baris termasuk status_change, sample_count jumlah sampel
     mentah. Baris yang menyeberang dari DB sebanding jumlah bucket,
     bukan jumlah sampel. Interval date_bin adalah timedelta (bukan
@@ -1340,10 +1776,14 @@ async def signal_history_bucketed(db: AsyncSession, onu_id: int, since: datetime
     stmt = (
         select(bucket_expr.label("bucket"),
                func.avg(_valid(OnuSignalHistory.rx_power_dbm)),
-               # Tx di luar domain Rx, tetapi NaN warisan tetap harus
-               # disaring: satu NaN meracuni avg() seluruh bucket
-               # menjadi NaN (finite_case, core.signal).
-               func.avg(finite_case(OnuSignalHistory.tx_power_dbm)),
+               # Tx hanya nilai sah domain penulis -10..15 dBm
+               # pada baris pengukuran yang ikut avg(): artefak
+               # warisan di luar domain (termasuk NaN peracun avg)
+               # adalah tanpa bacaan, bayangan SQL valid_tx_dbm
+               # (putaran 374), dan salinan status_change bukan
+               # pengukuran baru seperti Rx/OLT-Rx (putaran 576).
+               func.avg(valid_tx_case(OnuSignalHistory.tx_power_dbm,
+                                      not_status_change)),
                func.avg(_valid(OnuSignalHistory.olt_rx_power_dbm)),
                func.max(_SIGNAL_RANK_CASE),
                # count() bukan count(id): id PK non-null, hasil sama,
@@ -1390,16 +1830,70 @@ async def signal_history(db: AsyncSession, onu_id: int, since: datetime,
         stmt = stmt.where(OnuSignalHistory.sampled_at < until)
     return list(await db.execute(stmt))
 
-async def logs(db: AsyncSession, onu_id: int, limit: int) -> list:
+async def logs_with_total(db: AsyncSession, onu_id: int, limit: int,
+                          offset: int = 0) -> tuple[list, int]:
+    # Paginasi log per ONU (putaran 300): tanpa offset baris
+    # ke-501 dan seterusnya tidak terjangkau lewat API mana pun.
+    # Halaman + total dalam SATU statement CTE (putaran 308 B2,
+    # pola list_jobs_with_total): count dan halaman terpisah
+    # membaca dua snapshot, jadi log yang masuk di antara
+    # keduanya membuat total tidak menjumlah ke halaman yang
+    # disajikan (halaman terakhir bisa hilang dari paginasi
+    # UI). Ekor paginasi (halaman kosong offset > 0) tetap
+    # membawa total lewat baris berlog NULL dari LEFT JOIN
+    # CTE total.
+    # Penanda raw satu definisi dengan daftar Logs
+    # (activity_log_repo.has_raw_expr): irisan substr satu
+    # karakter, bukan length() yang mendetoast raw utuh
+    # per baris halaman (putaran 318 E).
+    has_raw = has_raw_expr()
+    # CTE halaman membawa (id, created_at) dan join tampilan
+    # memakai pasangan PK komposit itu (putaran 312 E, pola
+    # activity_log_repo.search): activity_logs berpartisi
+    # created_at, jadi join id-saja tidak bisa memangkas
+    # partisi dan membayar probe indeks PK di tiap partisi
+    # per baris halaman.
+    page = (select(ActivityLog.id, ActivityLog.created_at)
+            .where(ActivityLog.onu_id == onu_id)
+            .order_by(ActivityLog.created_at.desc(),
+                      ActivityLog.id.desc())
+            .limit(limit).offset(offset).cte("page"))
+    total_cte = (select(func.count().label("n"))
+                 .where(ActivityLog.onu_id == onu_id)
+                 .cte("total"))
+    stmt = (select(ActivityLog, User.username, has_raw,
+                   total_cte.c.n)
+            .select_from(total_cte)
+            .outerjoin(page, true())
+            .outerjoin(ActivityLog, and_(
+                ActivityLog.id == page.c.id,
+                ActivityLog.created_at == page.c.created_at))
+            .outerjoin(User, User.id == ActivityLog.user_id)
+            .options(load_only(
+                ActivityLog.created_at, ActivityLog.action,
+                ActivityLog.success, ActivityLog.job_id))
+            .order_by(ActivityLog.created_at.desc(),
+                      ActivityLog.id.desc()))
+    rows = list(await db.execute(stmt))
+    if not rows:
+        return [], 0
+    total = int(rows[0][3] or 0)
+    return [(row[0], row[1], row[2]) for row in rows
+            if row[0] is not None], total
+
+
+async def logs(db: AsyncSession, onu_id: int, limit: int,
+               offset: int = 0) -> list:
     # Daftar log per ONU tidak membawa raw_command/raw_output: panel
     # "Log aksi terakhir" hanya membaca aksi/waktu/hasil dan menautkan
     # ke halaman Logs, jadi transkrip CLI utuh per baris (sampai 500
     # baris) hanya membebani payload. Teks utuh diambil per id lewat
     # GET /api/logs/{id}; baris daftar cukup membawa penanda has_raw.
-    has_raw = or_(
-        func.coalesce(func.length(ActivityLog.raw_command), 0) > 0,
-        func.coalesce(func.length(ActivityLog.raw_output), 0) > 0,
-    ).label("has_raw")
+    # Penanda raw satu definisi dengan daftar Logs
+    # (activity_log_repo.has_raw_expr): irisan substr satu
+    # karakter, bukan length() yang mendetoast raw utuh
+    # per baris halaman (putaran 318 E).
+    has_raw = has_raw_expr()
     stmt = (
         select(ActivityLog, User.username, has_raw)
         # Hanya kolom OnuLog: JSONB before/after dan ip/user_agent
@@ -1412,6 +1906,7 @@ async def logs(db: AsyncSession, onu_id: int, limit: int) -> list:
         .where(ActivityLog.onu_id == onu_id)
         .order_by(ActivityLog.created_at.desc(), ActivityLog.id.desc())
         .limit(limit)
+        .offset(offset)
     )
     return list(await db.execute(stmt))
 
@@ -1426,6 +1921,9 @@ def _signal_bucket_case():
         (bucket_filter(Onu.rx_power_dbm, "fair"), "fair"),
         else_="good",
     )
+
+
+_canonical_onu_status = canonical_onu_status
 
 
 def _attention_kind(status: str, bucket: str) -> str | None:
@@ -1470,6 +1968,7 @@ async def count_status_signal_attention(
     by_signal = {b: 0 for b in BUCKETS}
     by_kind: dict[str, int] = {}
     for status, bucket, n in await db.execute(stmt):
+        status = _canonical_onu_status(status)
         by_status[status] = by_status.get(status, 0) + n
         by_signal[bucket] += n
         kind = _attention_kind(status, bucket)
@@ -1492,14 +1991,48 @@ async def dashboard_counts_by_olt(db: AsyncSession, scope: Scope) -> list[tuple]
     Indeks parsial (olt_id, status, rx_power_dbm) INCLUDE id
     melayani pengelompokan ini secara index-only (bucket diturunkan
     dari rx_power_dbm). Baris hasil: (olt_id, status, bucket, n)."""
+    return [(int(olt_id), status, bucket, int(n))
+            for olt_id, status, bucket, n
+            in await db.execute(_dashboard_counts_stmt(scope))]
+
+
+def _dashboard_counts_stmt(scope: Scope) -> Select:
     bucket_case = _signal_bucket_case()
-    stmt = scoped(
-        select(Onu.olt_id, Onu.status, bucket_case, func.count())
+    return scoped(
+        select(Onu.olt_id.label("olt_id"), Onu.status.label("status"),
+               bucket_case.label("bucket"), func.count().label("n"))
         .where(Onu.deleted_at.is_(None))
         .group_by(Onu.olt_id, Onu.status, bucket_case),
         Onu.olt_id, scope)
-    return [(int(olt_id), status, bucket, int(n))
-            for olt_id, status, bucket, n in await db.execute(stmt)]
+
+
+async def dashboard_counts_and_pending(
+        db: AsyncSession, scope: Scope) -> tuple[list[tuple], int]:
+    """Baris dashboard_counts_by_olt + hitungan pending, satu
+    statement (putaran 540 E).
+
+    Dashboard sebelumnya membayar count_pending sebagai statement
+    terpisah sesudah GROUP BY ini pada tiap polling, padahal
+    keduanya agregat baca atas snapshot yang sama dan
+    _pending_count_stmt sudah menyaring OLT aktif/belum terhapus
+    sendiri, jadi scope penuh di sini menghasilkan angka pending
+    yang sama dengan _active_scope pemanggil lama. CTE pending
+    selalu satu baris; LEFT JOIN ke turunan GROUP BY membuat
+    armada tanpa ONU aktif tetap membawa angka pending lewat
+    baris ber-olt NULL (pola halaman+total daftar)."""
+    pending = _pending_count_stmt(None, scope).cte("pending")
+    counts = _dashboard_counts_stmt(scope).subquery()
+    stmt = (select(counts.c.olt_id, counts.c.status, counts.c.bucket,
+                   counts.c.n, pending.c.n)
+            .select_from(pending)
+            .outerjoin(counts, true()))
+    rows = list(await db.execute(stmt))
+    if not rows:
+        return [], 0
+    return ([(int(olt_id), status, bucket, int(n))
+             for olt_id, status, bucket, n, _pending in rows
+             if olt_id is not None],
+            int(rows[0][4] or 0))
 
 
 def per_olt_onu_counts(rows: list[tuple]) -> dict[int, tuple[int, int, int]]:
@@ -1532,6 +2065,7 @@ def active_dashboard_counts(rows: list[tuple], active_ids) -> tuple[dict, dict, 
     for olt_id, status, bucket, n in rows:
         if olt_id not in active_ids:
             continue
+        status = _canonical_onu_status(status)
         by_status[status] = by_status.get(status, 0) + n
         by_signal[bucket] += n
         kind = _attention_kind(status, bucket)
@@ -1619,12 +2153,16 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
     # sebelumnya memilih sebelas kolom tampilan di subquery,
     # sehingga heap disentuh untuk seluruh himpunan perhatian
     # sebelum LIMIT sempat berhenti.
+    # Kunci rx halaman hanya nilai sah (valid_rx_case, pola
+    # sortir Configured putaran 356): artefak tanpa bacaan
+    # menjadi NULL dan urut sesudah Rx sah dalam peringkatnya.
+    valid_rx = valid_rx_case(Onu.rx_power_dbm)
     page = scoped(
         select(Onu.id, rank_case.label("rank"),
-               Onu.rx_power_dbm.label("rx"))
+               valid_rx.label("rx"))
         .where(Onu.deleted_at.is_(None))
         .where(attention_where)
-        .order_by(rank_case, Onu.rx_power_dbm.asc().nulls_last(), Onu.id)
+        .order_by(rank_case, valid_rx.asc().nulls_last(), Onu.id)
         .limit(limit),
         Onu.olt_id, scope).subquery()
     stmt = (
@@ -1632,7 +2170,7 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
                Onu.name, Onu.status, Onu.admin_state,
                Onu.rx_power_dbm, Onu.last_down_reason,
                Onu.last_down_at, Olt.name, PonPort.slot, PonPort.port,
-               kind_case.label("kind"))
+               kind_case.label("kind"), Onu.olt_id)
         .join(page, Onu.id == page.c.id)
         .join(Olt, Olt.id == Onu.olt_id)
         .join(PonPort, PonPort.id == Onu.pon_port_id)
@@ -1658,13 +2196,20 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
     out = []
     for r in rows:
         (onu_id, sn, cust, name, status, admin_state, rx, reason, down_at,
-         olt_name, slot, port, kind) = r
+         olt_name, slot, port, kind, olt_id) = r
         out.append({
             "onu_id": onu_id, "serial_number": sn,
-            "customer_name": cust or name, "status": status,
+            # Fallback dinilai sesudah strip (putaran 545):
+            # customer_name spasi-saja truthy sebelumnya
+            # menutupi nama ONU dan tampil kosong.
+            "customer_name": (cust or "").strip()
+            or (name or "").strip() or None,
+            "status": _canonical_onu_status(status),
             # admin_state ikut supaya UI melabeli ONU nonaktif admin
             # sebagai Nonaktif, sama seperti daftar ONU lain.
-            "admin_state": admin_state, "kind": kind,
+            # Nilai asing dikanonisasi belum terbaca (putaran 475).
+            "admin_state": canonical_admin_state(admin_state),
+            "kind": kind,
             # Rx artefak/NaN baris lama adalah tanpa bacaan, sama
             # seperti OnuRow/SignalPoint: float() polos meneruskan
             # NaN ke respons dashboard tanpa response_model, dan
@@ -1673,7 +2218,8 @@ async def attention_onus(db: AsyncSession, scope: Scope, limit: int = 8,
                              else None),
             "last_down_reason": reason,
             "last_down_at": down_at.isoformat() if down_at else None,
-            "olt_name": olt_name, "slot": slot, "port": port,
+            "olt_id": olt_id, "olt_name": olt_name, "slot": slot,
+            "port": port,
         })
     return out, sum(by_kind.values()), by_kind
 
@@ -1695,12 +2241,47 @@ def _global_or_scoped(stmt: Select, col, olt_id: int | None, scope: Scope) -> Se
     return stmt
 
 async def list_vlans(db: AsyncSession, olt_id: int | None, scope: Scope,
-                     include_inactive: bool = False) -> list[Vlan]:
+                     include_inactive: bool = False, *,
+                     limit: int | None = None,
+                     offset: int = 0) -> list[Vlan]:
     stmt = select(Vlan).order_by(Vlan.vlan_id, Vlan.id)
     if not include_inactive:
         stmt = stmt.where(Vlan.is_active.is_(True))
     stmt = _global_or_scoped(stmt, Vlan.olt_id, olt_id, scope)
+    if limit is not None:
+        stmt = stmt.limit(limit).offset(offset)
+    elif offset:
+        stmt = stmt.offset(offset)
     return list((await db.execute(stmt)).scalars().all())
+
+
+async def list_vlans_with_total(db: AsyncSession, olt_id: int | None,
+                                scope: Scope,
+                                include_inactive: bool = False, *,
+                                limit: int,
+                                offset: int) -> tuple[list[Vlan], int]:
+    """Halaman VLAN + total satu statement (putaran 321
+    E321-4, sisa B319-1): saringan aktif + global/ter-scope
+    yang sama dengan list_vlans."""
+    ids = select(Vlan.id).order_by(Vlan.vlan_id, Vlan.id)
+    if not include_inactive:
+        ids = ids.where(Vlan.is_active.is_(True))
+    ids = _global_or_scoped(ids, Vlan.olt_id, olt_id, scope)
+    page = ids.limit(limit).offset(offset).cte("page")
+    total_cte = (select(func.count().label("n"))
+                 .select_from(ids.subquery()).cte("total"))
+    stmt = (
+        select(Vlan, total_cte.c.n)
+        .select_from(total_cte)
+        .outerjoin(page, true())
+        .outerjoin(Vlan, Vlan.id == page.c.id)
+        .order_by(Vlan.vlan_id, Vlan.id)
+    )
+    rows = list(await db.execute(stmt))
+    if not rows:
+        return [], 0
+    total = int(rows[0][-1] or 0)
+    return [v for v, _t in rows if v is not None], total
 
 
 def effective_vlan_types(pairs, olt_id: int) -> dict[int, tuple[int | None, str]]:
@@ -1814,39 +2395,76 @@ async def lock_vlans_share(db: AsyncSession,
     return {v.id: v for v in rows}
 
 
-async def list_speed_profiles(db: AsyncSession, olt_id: int | None,
-                              scope: Scope) -> list[SpeedProfile]:
-    stmt = select(SpeedProfile).where(SpeedProfile.is_active.is_(True)).order_by(SpeedProfile.name, SpeedProfile.id)
-    stmt = _global_or_scoped(stmt, SpeedProfile.olt_id, olt_id, scope)
-    return list((await db.execute(stmt)).scalars().all())
+async def lock_speed_profiles_share(db: AsyncSession,
+                                    profile_ids) -> dict[int, SpeedProfile]:
+    """lock_vlans_share untuk profil kecepatan: FOR SHARE urutan id.
+
+    Jalur yang mengikat profil ke ONU (enqueue authorize, worker
+    authorize_onu, prasyarat reauthorize move/replace) wajib
+    membaca profil lewat kunci ini: update/delete profil
+    mengunci FOR UPDATE baris yang sama dan penjaga in_use-nya
+    menghitung ONU terikat, jadi bacaan polos membuka celah
+    ubah nama/kecepatan/nonaktif mendarat di antara cek profil
+    dan commit pengikatan (atau CLI authorize), meninggalkan
+    ONU terikat profil yang penjaganya tidak pernah melihat
+    (sisa B296-1, putaran 297). Baris terhapus tidak muncul di
+    hasil: pemanggil membacanya sebagai profil tidak valid,
+    bukan mengarang pengganti."""
+    ids = sorted({int(i) for i in profile_ids if i})
+    if not ids:
+        return {}
+    rows = (await db.execute(
+        select(SpeedProfile).where(SpeedProfile.id.in_(ids))
+        .order_by(SpeedProfile.id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True))).scalars().all()
+    return {p.id: p for p in rows}
 
 
 async def list_vlan_options(db: AsyncSession, olt_id: int | None,
-                            scope: Scope) -> list[tuple]:
-    """(vlan_id, name, type) aktif untuk dropdown config-options.
+                            scope: Scope, *,
+                            limit: int | None = None) -> list[tuple]:
+    """(id, vlan_id, name, type, olt_id, uplink_ports) aktif untuk
+    dropdown config-options.
 
-    Proyeksi kolom list_vlans: saringan global/ter-scope dan urutan
-    yang sama, tetapi config-options hanya membaca tiga kolom ini —
-    entitas Vlan penuh ikut menarik kolom lain dan menghidrasi
-    identity map per buka Detail ONU (putaran 159). Pemanggil yang
-    butuh entitas (validasi VLAN terpasang, daftar Settings) tetap
-    memakai list_vlans."""
-    stmt = (select(Vlan.vlan_id, Vlan.name, Vlan.type)
+    Proyeksi kolom list_vlans: saringan global/ter-scope yang sama,
+    tetapi config-options hanya membaca kolom ini — entitas Vlan
+    penuh ikut menarik kolom lain dan menghidrasi identity map per
+    buka Detail ONU (putaran 159). id/olt_id/uplink_ports ikut
+    sejak putaran 280: dropdown kini menilai baris efektif per
+    nomor dan penanda egress dari proyeksi yang sama, bukan
+    menebak dari nomor saja. Pemanggil yang butuh entitas
+    (validasi VLAN terpasang, daftar Settings) tetap memakai
+    list_vlans.
+
+    Urutan per nomor menaruh baris OLT sebelum baris global
+    senomor (putaran 322): pemanggil memotong hasil berplafon
+    sesudah dedup efektif, dan potongan di tengah pasangan
+    global/OLT tidak boleh menyisakan baris global sebagai
+    baris efektif nomor itu. Dedup pemanggil menghasilkan
+    baris efektif yang sama pada kedua urutan."""
+    stmt = (select(Vlan.id, Vlan.vlan_id, Vlan.name, Vlan.type,
+                   Vlan.olt_id, Vlan.uplink_ports)
             .where(Vlan.is_active.is_(True))
-            .order_by(Vlan.vlan_id, Vlan.id))
+            .order_by(Vlan.vlan_id, Vlan.olt_id.is_(None), Vlan.id))
     stmt = _global_or_scoped(stmt, Vlan.olt_id, olt_id, scope)
+    if limit is not None:
+        stmt = stmt.limit(limit)
     return list(await db.execute(stmt))
 
 
 async def list_speed_profile_options(db: AsyncSession, olt_id: int | None,
-                                     scope: Scope) -> list[tuple]:
+                                     scope: Scope, *,
+                                     limit: int | None = None) -> list[tuple]:
     """(id, name, direction, speed_kbps, device_profile_id) aktif
-    untuk dropdown config-options; proyeksi list_speed_profiles
-    dengan alasan yang sama seperti list_vlan_options."""
+    untuk dropdown config-options; proyeksi daftar profil
+    aktif dengan alasan yang sama seperti list_vlan_options."""
     stmt = (select(SpeedProfile.id, SpeedProfile.name,
                    SpeedProfile.direction, SpeedProfile.speed_kbps,
                    SpeedProfile.device_profile_id)
             .where(SpeedProfile.is_active.is_(True))
             .order_by(SpeedProfile.name, SpeedProfile.id))
     stmt = _global_or_scoped(stmt, SpeedProfile.olt_id, olt_id, scope)
+    if limit is not None:
+        stmt = stmt.limit(limit)
     return list(await db.execute(stmt))

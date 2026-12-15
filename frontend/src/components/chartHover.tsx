@@ -173,10 +173,14 @@ export function ChartPopup({ xPct, title, rows }: {
     ro?.observe(parent);
     return () => ro?.disconnect();
   }, [xPct, title, rows]);
+  /* shadow-overlay, bukan shadow-lg: tema mereset namespace
+     --shadow-* dan hanya mendefinisikan overlay/modal/card, jadi
+     shadow-lg tidak menghasilkan CSS apa pun dan popup grafik ini
+     satu-satunya overlay tanpa bayangan (putaran 527). */
   return (
     <div
       ref={popupRef}
-      className="pointer-events-none absolute top-1 z-10 max-w-[calc(100%-8px)] rounded-lg border border-subtle bg-surface px-2.5 py-2 shadow-lg"
+      className="pointer-events-none absolute top-1 z-10 max-w-[calc(100%-8px)] rounded-lg border border-subtle bg-surface px-2.5 py-2 shadow-overlay"
       style={left === null
         ? { left: `${xPct}%`, transform: xPct > 55 ? "translateX(calc(-100% - 10px))" : "translateX(10px)" }
         : { left: `${left}px` }}

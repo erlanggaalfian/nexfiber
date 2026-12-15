@@ -36,18 +36,22 @@ const PILL: Record<string, string> = {
  *  StatusBadge, nada dari peta PILL yang sama. `brand` untuk penanda
  *  bawaan/default; `dot={false}` untuk label kategori yang bukan
  *  keadaan hidup (peran, bawaan) supaya titik tidak mengklaim status. */
-export function TonePill({ tone, title, className = "", dot = true, children }: {
+export function TonePill({ tone, title, className = "", dot = true, wrap = false, children }: {
   tone: "up" | "down" | "warn" | "idle" | "brand";
   title?: string;
   className?: string;
   dot?: boolean;
+  /** Kapsul boleh membungkus isinya (serial warisan panjang):
+      nowrap bawaan membuat kapsul selebar isi meluber terpotong
+      tepi layar tanpa jalan membaca ekornya (putaran 282). */
+  wrap?: boolean;
   children: React.ReactNode;
 }) {
   const pill = tone === "brand"
     ? "border-brand-soft bg-brand-soft text-brand-text"
     : PILL[`text-${tone}`] ?? PILL["text-idle"];
   return (
-    <span title={title} className={`inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap ${pill} ${className}`}>
+    <span title={title} className={`inline-flex items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs font-medium ${wrap ? "min-w-0 max-w-full whitespace-normal break-words" : "shrink-0 whitespace-nowrap"} ${pill} ${className}`}>
       {dot && <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-current" />}
       {children}
     </span>

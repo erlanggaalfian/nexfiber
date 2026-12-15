@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
@@ -7,30 +7,45 @@ from app.core.rbac import MANAGERS
 from app.models.user import User
 from app.schemas.master_data import OnuPresetCreate, OnuPresetOut, OnuPresetPatch
 from app.services import master_data_service as svc
-from app.schemas.base import PathId
+from app.schemas.base import DigitInt, PathId
 
 router = APIRouter(prefix="/api/onu-presets", tags=["onu-presets"])
 manager = require_roles(MANAGERS)  # User hanya baca (PRD 3.7)
 
 
 @router.get("", response_model=list[OnuPresetOut])
-async def list_presets(db: AsyncSession = Depends(get_db),
+async def list_presets(response: Response,
+                       q: str | None = Query(None, max_length=200),
+                       limit: DigitInt | None = Query(None, ge=1, le=5000),
+                       offset: DigitInt = Query(0, ge=0, le=1_000_000),
+                       db: AsyncSession = Depends(get_db),
                        user: User = Depends(get_current_user)):
-    return await svc.list_presets(db, user)
+    # Preset per pemilik (owner_id, hitungan ONU): no-store
+    # pola A253-1 (putaran 277). Paginasi opsional +
+    # X-Total-Count, terplafon tanpa limit (putaran 286).
+    rows, total = await svc.list_presets_page(
+        db, user, q, limit=limit, offset=offset)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 
 @router.post("", response_model=OnuPresetOut, status_code=status.HTTP_201_CREATED)
-async def create_preset(body: OnuPresetCreate, db: AsyncSession = Depends(get_db),
+async def create_preset(body: OnuPresetCreate, response: Response,
+                        db: AsyncSession = Depends(get_db),
                         user: User = Depends(manager)):
+    response.headers["Cache-Control"] = "no-store"
     return await svc.create_preset(db, body, user)
 
 
 @router.patch("/{preset_id}", response_model=OnuPresetOut)
 async def update_preset(preset_id: PathId, body: OnuPresetPatch,
+                        response: Response,
                         db: AsyncSession = Depends(get_db),
                         user: User = Depends(manager)):
     # PATCH parsial: hanya field terkirim yang berubah (UI edit yang
     # mengirim body penuh tetap bekerja).
+    response.headers["Cache-Control"] = "no-store"
     return await svc.update_preset(db, preset_id, body, user)
 
 

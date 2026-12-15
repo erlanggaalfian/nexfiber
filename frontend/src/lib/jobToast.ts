@@ -64,13 +64,35 @@ const JOB_TYPE_LABEL: Record<string, string> = {
 };
 
 export function jobTypeLabel(job: Pick<Job, "job_type" | "payload">): string {
-  if (job.job_type === "set_state") {
+  /* Kunci dinilai hasil trim tanpa peka huruf (putaran 663):
+     job_type warisan bertepi spasi atau berhuruf besar lama
+     jatuh ke label Job generik, dan SET_STATE kehilangan
+     pembeda Enable/Disable-nya. */
+  const key = job.job_type.trim().toLowerCase();
+  if (key === "set_state") {
     return job.payload?.enabled === true ? "Enable ONU" : "Disable ONU";
   }
-  return JOB_TYPE_LABEL[job.job_type] ?? "Job";
+  return JOB_TYPE_LABEL[key] ?? "Job";
 }
 
-const DONE = new Set(["success", "failed", "cancelled"]);
+/** Status job dari API dinilai hasil trim tanpa peka huruf
+ *  (putaran 671): nilai warisan " Success " atau "FAILED" lama
+ *  tidak pernah terbaca selesai, sehingga polling job tidak
+ *  berhenti, toast hasil tidak muncul, dan penangan sukses di
+ *  modal, tab OLT, Authorize, dan Detail ONU tidak jalan,
+ *  padahal label statusnya sudah menilai ter-trim sejak
+ *  putaran 658 sehingga permukaan yang sama bertabrakan.
+ *  Nilai kosong atau asing menjawab false untuk semua status
+ *  yang dikenal. Satu-satunya sumber aturan ini; tinggal di
+ *  modul murni ini supaya jobs.ts dan pelacak toast berbagi
+ *  definisi yang sama tanpa impor melingkar. */
+export function jobStatusIs(status: string | null | undefined, expected: string): boolean {
+  return (status ?? "").trim().toLowerCase() === expected.trim().toLowerCase();
+}
+
+export function jobIsDone(status: string | null | undefined): boolean {
+  return jobStatusIs(status, "success") || jobStatusIs(status, "failed") || jobStatusIs(status, "cancelled");
+}
 
 type Entry = { watchers: number; done: boolean };
 
@@ -97,17 +119,17 @@ export function createJobToastTracker() {
      *  ditonton, atau sudah diputuskan). Keputusan dibuat sekali:
      *  laporan selesai berikutnya untuk job yang sama tidak mengulang. */
     onJob(job: Job): JobToastDecision | null {
-      if (!DONE.has(job.status)) return null;
+      if (!jobIsDone(job.status)) return null;
       const e = entries.get(job.id);
       if (!e || e.done) return null;
       e.done = true;
       entries.delete(job.id);
       if (e.watchers > 0) return null;
       const label = jobTypeLabel(job);
-      if (job.status === "success") {
+      if (jobStatusIs(job.status, "success")) {
         return { kind: "success", message: `${label} completed`, detail: null };
       }
-      if (job.status === "cancelled") {
+      if (jobStatusIs(job.status, "cancelled")) {
         return { kind: "info", message: `${label} cancelled`, detail: job.error_message };
       }
       // Pesan tampil error disusun pemanggil (jembatan Layout) dari

@@ -1,13 +1,18 @@
 from pydantic import BaseModel, Field, field_validator, model_validator
 
+from app.core.serial import ascii_lower
 from app.schemas.base import RequestModel
-from app.schemas.master_data import clean_name
+from app.schemas.master_data import clean_name, required_text_out
+from app.schemas.user import username_out
 
 
 def _lower_username(value):
     """Username tidak peka huruf besar/kecil: dinormalisasi lowercase
     saat login dan setup, sama seperti saat user dibuat."""
-    return value.strip().lower() if isinstance(value, str) else value
+    # ascii_lower, bukan str.lower() (putaran 669): lower penuh
+    # memetakan K menjadi k sehingga "Kadmin" login sebagai
+    # akun kadmin; username kanonis selalu ASCII.
+    return ascii_lower(value.strip()) if isinstance(value, str) else value
 
 
 class LoginRequest(RequestModel):
@@ -47,5 +52,12 @@ class MeResponse(BaseModel):
     role: str
     admin_id: int | None
     must_change_password: bool
+
+    # Identitas warisan kanonis sama seperti UserOut (putaran
+    # 551, satu definisi username_out/required_text_out).
+    _v_username_out = field_validator("username", mode="before")(
+        username_out)
+    _v_full_name_out = field_validator("full_name", mode="before")(
+        required_text_out(255))
 
     model_config = {"from_attributes": True}

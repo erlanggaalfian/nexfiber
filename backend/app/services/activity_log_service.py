@@ -3,16 +3,17 @@ from datetime import datetime
 from typing import get_args
 from zoneinfo import ZoneInfo
 
-from sqlalchemy import exists, select
+from sqlalchemy import literal, select, union_all
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.exceptions import NotFoundError, ValidationAppError, short_repr
 from app.core.like import clean_search_term
 from app.core.pagination import require_page_size
 from app.core.payload_int import payload_id
-from app.core.rbac import require_olt_filter, scope_olt_ids
+from app.core.rbac import scope_olt_ids, scoped
 from app.drivers.errors import redact_secrets
 from app.models.activity_log import ActivityLog
+from app.models.olt import Olt
 from app.models.user import User
 from app.repositories import activity_log_repo
 from app.schemas.activity_log import LogCategory, LogPage, LogRow, category_of
@@ -81,6 +82,80 @@ def _row(log, username, olt_name, onu_serial, cmd_head=None, out_head=None,
     )
 
 
+async def _validate_log_filters(db: AsyncSession, user: User, *,
+                                olt_id: int | None,
+                                user_id: int | None) -> None:
+    """Filter olt_id/user_id eksplisit wajib nyata (404).
+
+    Filter OLT eksplisit yang tidak ada/di luar scope menjawab
+    404, bukan halaman kosong seolah OLT itu tidak punya log
+    (pola A1 daftar VLAN/speed profile). Dashboard memanggil
+    tanpa olt_id dan tidak terpengaruh.
+
+    Filter pengguna eksplisit yang tidak pernah ada menjawab
+    404 yang sama (putaran 163): sebelumnya id hantu
+    diteruskan ke kesetaraan kolom dan menjawab daftar
+    kosong seolah pengguna itu tidak punya log, satu-satunya
+    filter id eksplisit tanpa cek keberadaan. Keberadaan
+    dinilai atas baris apa adanya, termasuk ter-soft-delete:
+    log historis pengguna yang sudah dihapus tetap nyata
+    dan sah difilter (pola filter job atas OLT terhapus),
+    dan log dalam scope OLT pemanggil bisa memuat aksi
+    aktor mana pun sehingga visibilitas manajer bukan
+    penentunya.
+    Putaran 241: keberadaan dinilai di dalam semesta log
+    pemanggil, bukan global. Bentuk global membocorkan
+    oracle: pengguna nyata tenant lain (seluruh lognya di
+    luar scope) menjawab 200 kosong sedangkan id hantu
+    404, jadi pemanggil bisa memetakan id pengguna mana
+    yang pernah ada di tenant yang daftar penggunanya
+    tidak pernah ia lihat. Yang sah difilter: dirinya
+    sendiri, aktor yang punya log pada OLT dalam scope
+    (aktor ter-soft-delete tetap lolos lewat lognya),
+    dan untuk Superadmin (scope tak terbatas) pengguna
+    mana pun yang pernah ada. Di luar itu 404 yang sama
+    persis dengan id hantu (pola luar-cakupan = 404).
+
+    Kedua probe dinilai dalam satu statement UNION ALL
+    berlabel (putaran 318 E, pola _validate_job_filters
+    putaran 117): bentuk lama membayar dua round trip
+    berurutan (probe OLT require_olt_filter lalu probe
+    pengguna) pada tiap muat Logs berfilter ganda. Urutan
+    galat tidak berubah: bentuk id sudah dinilai pemanggil
+    (olt lalu user) sebelum probe apa pun, lalu keberadaan
+    OLT (404), lalu keberadaan pengguna (404) — persis
+    rangkaian lama. Cabang pengguna dirinya sendiri tidak
+    butuh probe dan tidak menambah cabang."""
+    scope = scope_olt_ids(user)
+    branches = []
+    if olt_id is not None:
+        branches.append(scoped(
+            select(literal("OLT").label("label"), Olt.id.label("id"))
+            .where(Olt.id == olt_id), Olt.id, scope))
+    user_probe = False
+    if user_id is not None and user_id != user.id:
+        user_probe = True
+        if scope is None:
+            branches.append(
+                select(literal("USER").label("label"), User.id.label("id"))
+                .where(User.id == user_id))
+        else:
+            branches.append(
+                select(literal("USER").label("label"),
+                       ActivityLog.user_id.label("id"))
+                .where(ActivityLog.user_id == user_id,
+                       ActivityLog.olt_id.in_(scope))
+                .limit(1))
+    found: set[str] = set()
+    if branches:
+        for label, _found_id in await db.execute(union_all(*branches)):
+            found.add(str(label))
+    if olt_id is not None and "OLT" not in found:
+        raise NotFoundError("OLT not found")
+    if user_probe and "USER" not in found:
+        raise NotFoundError(f"User {user_id} not found")
+
+
 async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: int | None,
                       user_id: int | None, category: LogCategory | None,
                       since: datetime | None, until: datetime | None,
@@ -122,48 +197,7 @@ async def search_logs(db: AsyncSession, user: User, *, q: str | None, olt_id: in
     # operator mengira tidak ada log, padahal filternya yang salah.
     if since is not None and until is not None and since > until:
         raise ValidationAppError("Invalid date range: since is after until")
-    if olt_id is not None:
-        # Filter OLT eksplisit yang tidak ada/di luar scope menjawab
-        # 404, bukan halaman kosong seolah OLT itu tidak punya log
-        # (pola A1 daftar VLAN/speed profile). Dashboard memanggil
-        # tanpa olt_id dan tidak terpengaruh.
-        await require_olt_filter(db, olt_id, scope_olt_ids(user))
-    if user_id is not None:
-        # Filter pengguna eksplisit yang tidak pernah ada menjawab
-        # 404 yang sama (putaran 163): sebelumnya id hantu
-        # diteruskan ke kesetaraan kolom dan menjawab daftar
-        # kosong seolah pengguna itu tidak punya log, satu-satunya
-        # filter id eksplisit tanpa cek keberadaan. Keberadaan
-        # dinilai atas baris apa adanya, termasuk ter-soft-delete:
-        # log historis pengguna yang sudah dihapus tetap nyata
-        # dan sah difilter (pola filter job atas OLT terhapus),
-        # dan log dalam scope OLT pemanggil bisa memuat aksi
-        # aktor mana pun sehingga visibilitas manajer bukan
-        # penentunya.
-        # Putaran 241: keberadaan dinilai di dalam semesta log
-        # pemanggil, bukan global. Bentuk global membocorkan
-        # oracle: pengguna nyata tenant lain (seluruh lognya di
-        # luar scope) menjawab 200 kosong sedangkan id hantu
-        # 404, jadi pemanggil bisa memetakan id pengguna mana
-        # yang pernah ada di tenant yang daftar penggunanya
-        # tidak pernah ia lihat. Yang sah difilter: dirinya
-        # sendiri, aktor yang punya log pada OLT dalam scope
-        # (aktor ter-soft-delete tetap lolos lewat lognya),
-        # dan untuk Superadmin (scope tak terbatas) pengguna
-        # mana pun yang pernah ada. Di luar itu 404 yang sama
-        # persis dengan id hantu (pola luar-cakupan = 404).
-        scope = scope_olt_ids(user)
-        if scope is None:
-            known = await db.scalar(select(User.id).where(
-                User.id == user_id)) is not None
-        elif user_id == user.id:
-            known = True
-        else:
-            known = bool(await db.scalar(select(exists().where(
-                ActivityLog.user_id == user_id,
-                ActivityLog.olt_id.in_(scope)))))
-        if not known:
-            raise NotFoundError(f"User {user_id} not found")
+    await _validate_log_filters(db, user, olt_id=olt_id, user_id=user_id)
     rows, total = await activity_log_repo.search(
         db, scope_olt_ids(user), q=q, olt_id=olt_id, user_id=user_id,
         category=category, since=since, until=until, page=page, size=size,

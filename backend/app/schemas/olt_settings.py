@@ -9,8 +9,10 @@ from ipaddress import IPv4Address
 
 from pydantic import BaseModel, Field, field_validator
 
-from app.schemas.base import PatchModel, StrictBool, StrictBoolOpt, StrictFloat, StrictInt
-from app.schemas.master_data import clean_name, clean_optional_community
+from app.schemas.base import PatchModel, StrictBool, StrictBoolOpt, StrictFloat, StrictInt, bounded_text_or_none
+from app.schemas.master_data import (
+    clean_name, clean_optional_community, clean_optional_text,
+    required_text_out)
 
 
 class OltSettingsOut(BaseModel):
@@ -29,8 +31,8 @@ class OltSettingsOut(BaseModel):
     has_snmp_community: bool
     has_snmp_community_rw: bool
     max_onu_per_port: int
-    software_version: str | None
-    hardware_version: str | None
+    software_version: bounded_text_or_none(100) = None
+    hardware_version: bounded_text_or_none(50) = None
     connection_note: str | None
     signal_warn_dbm: float
     signal_critical_dbm: float
@@ -39,6 +41,12 @@ class OltSettingsOut(BaseModel):
     iptv_enabled: bool
     max_igmp_channels: int | None
     snmp_traps_enabled: bool
+
+    # Nama/model kanonis yang sama dengan OltOut (putaran 541).
+    _v_name_out = field_validator("name", mode="before")(
+        required_text_out(100))
+    _v_model_out = field_validator("model", mode="before")(
+        required_text_out(50))
 
 
 def _ntp_servers(values):
@@ -53,6 +61,15 @@ def _ntp_servers(values):
     itu sendiri."""
     if values is None:
         return values
+    # Plafon 8 ditegakkan di definisi bersama ini, bukan hanya
+    # max_length Field skema (putaran 628): gerbang service
+    # update_olt_settings memakai fungsi yang sama untuk
+    # pemanggil non-router, dan tanpa cek ini daftar sepanjang
+    # apa pun tersimpan ke JSONB lalu tampilannya dipotong
+    # diam-diam ke 8 oleh _ntp_servers_out. Dinilai atas daftar
+    # mentah seperti max_length, sebelum dedup.
+    if len(values) > 8:
+        raise ValueError("At most 8 NTP servers")
     from app.core.ipv4 import StaticIpv4Error, normalize_host_token
 
     cleaned = []
@@ -134,6 +151,12 @@ class OltSettingsUpdate(PatchModel):
         clean_optional_community)
     _v_host = field_validator("host")(_host_ip)
     _v_ntp = field_validator("ntp_servers")(_ntp_servers)
+    # Catatan koneksi kanonis seperti teks opsional lain
+    # (putaran 499): spasi tepi dibuang, kosong menjadi None,
+    # karakter kontrol ditolak; bentuk lama hanya membatasi
+    # panjang sehingga spasi-saja dan newline tersimpan.
+    _v_connection_note = field_validator("connection_note")(
+        clean_optional_text)
 
 
 class AdvancedSettingsOut(BaseModel):

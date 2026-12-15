@@ -26,13 +26,29 @@ export type OltSyncStatus = {
   stages: OltSyncStage[];
 };
 
-export const ACTIVE_STATES = new Set<SyncState>(["pending", "running"]);
-const SETTLED = new Set<SyncStageStatus>(["success", "failed", "skipped"]);
 // Jumlah ONU yang dicari user = hasil tahap "Status ONU"; tahap onu_* lain
 // (belum terdaftar, metadata) menghitung hal lain dan tidak boleh menggantikannya.
 const ONU_COUNT_KEY = "onu_status";
 
-export const isSyncActive = (s: OltSyncStatus) => ACTIVE_STATES.has(s.state);
+/** State sinkron dan status tahapnya dari API dinilai hasil trim tanpa
+ *  peka huruf (putaran 675): nilai warisan " Running " lama tidak
+ *  terbaca aktif sehingga polling 3 detik berhenti di tengah sinkron
+ *  dan daftar tidak di-refresh saat selesai, " Success " membuat pita
+ *  progres sukses lama tidak disembunyikan, dan " Failed " kehilangan
+ *  label gagal, nada merah, dan tombol Try Again, padahal status job
+ *  sudah dinilai ter-trim sejak putaran 671. Nilai kosong atau asing
+ *  menjawab false untuk semua state yang dikenal, jadi tidak pernah
+ *  mengaku aktif, sukses, atau gagal tanpa bukti. Modul murni ini
+ *  sumbernya, pola jobStatusIs di jobToast.ts, supaya hook dan
+ *  komponen berbagi satu definisi tanpa impor melingkar ke data.tsx. */
+export function syncStateIs(state: string | null | undefined, expected: string): boolean {
+  return (state ?? "").trim().toLowerCase() === expected.trim().toLowerCase();
+}
+
+export const isSyncActiveState = (state: string | null | undefined) =>
+  syncStateIs(state, "pending") || syncStateIs(state, "running");
+
+export const isSyncActive = (s: OltSyncStatus) => isSyncActiveState(s.state);
 
 /** Waktu selesai tahap terakhir run ini (ISO), atau null bila belum ada
  *  tahap yang selesai. */
@@ -59,10 +75,11 @@ export function syncElapsedMs(s: OltSyncStatus, nowMs: number): number {
  *  `started` false pada run aktif berarti rantai masih menunggu queue
  *  (belum ada tahap yang mulai): persen dan waktu berjalan belum bermakna. */
 export function syncSummary(s: OltSyncStatus) {
-  const done = s.stages.filter((st) => SETTLED.has(st.status)).length;
-  const running = s.stages.find((st) => st.status === "running");
-  const failed = s.stages.filter((st) => st.status === "failed");
-  const onu = s.stages.find((st) => st.key === ONU_COUNT_KEY && st.count !== null)?.count ?? null;
+  const done = s.stages.filter((st) => syncStateIs(st.status, "success")
+    || syncStateIs(st.status, "failed") || syncStateIs(st.status, "skipped")).length;
+  const running = s.stages.find((st) => syncStateIs(st.status, "running"));
+  const failed = s.stages.filter((st) => syncStateIs(st.status, "failed"));
+  const onu = s.stages.find((st) => syncStateIs(st.key, ONU_COUNT_KEY) && st.count !== null)?.count ?? null;
   return {
     done,
     total: s.stages.length,

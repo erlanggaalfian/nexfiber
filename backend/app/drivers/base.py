@@ -72,7 +72,8 @@ class OltDriver(ABC):
     async def modify(self, req: ModifyRequest) -> DriverResult: ...
 
     @abstractmethod
-    async def delete(self, slot: int, port: int, onu_id: int) -> DriverResult: ...
+    async def delete(self, slot: int, port: int, onu_id: int,
+                     expected_serial: str | None = None) -> DriverResult: ...
 
     @abstractmethod
     async def set_state(self, slot: int, port: int, onu_id: int, enabled: bool) -> DriverResult: ...
@@ -176,17 +177,21 @@ class OltDriver(ABC):
 
     async def ensure_snmp_communities(
             self, snmp_port: int = 161,
-            snmp_version: str = "2c") -> tuple[str | None, str | None, bool, bool, bool | None]:
+            snmp_version: str = "2c",
+            allow_create: bool = True) -> tuple[str | None, str | None, bool, bool, bool | None]:
         """Community SNMP device: (baca, tulis, dibuat, terverifikasi,
         tulis_terverifikasi).
 
         Driver tanpa kemampuan ini menjawab (None, None, False,
         False, None) dan pemanggil meminta operator mengisi manual.
+        allow_create=False (beku tulis, putaran 300): driver hanya
+        membaca community yang sudah ada dan tidak mengirim
+        perintah konfigurasi apa pun.
         """
         return None, None, False, False, None
 
-    async def fetch_pon_oper_states(self) -> dict[tuple[int, int], str]:
-        """ifOperStatus per PON {(slot, port): "up"|"down"}.
+    async def fetch_pon_oper_states(self) -> dict[tuple[int, int], str | None]:
+        """ifOperStatus per PON {(slot, port): "up"|"down"|None tidak terbaca}.
 
         Non-abstrak (default {}) supaya FakeDriver di tes lama tidak wajib mengisi;
         implementasi ZTE ada di zte_c320. sync_service tetap memanggil lewat getattr

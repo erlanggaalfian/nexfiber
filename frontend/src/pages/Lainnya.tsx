@@ -63,16 +63,19 @@ export function Lainnya() {
           </Link>
         </li>
         <li className={`${row} py-2`}>
-          <Palette size={20} />
+          <Palette size={20} className="shrink-0" />
           {/* Label terikat ke select lewat htmlFor/id, bukan aria-label
-              saja; lebar select tetap w-40 supaya tidak membentang
-              selebar daftar di desktop. */}
-          <label htmlFor="lainnya-tema" className="flex-1">Theme</label>
+              saja; lebar select dibatasi max-w-40, bukan w-40: token
+              input membawa w-full yang mengalahkan w-40 di urutan CSS
+              Tailwind, sehingga select membentang selebar baris,
+              meluber melewati tepi kartu, dan menghimpit ikon Palette
+              sampai hilang (tangkapan putaran 430). */}
+          <label htmlFor="lainnya-tema" className="min-w-0 flex-1">Theme</label>
           <select
             id="lainnya-tema"
             value={theme}
             onChange={(e) => setTheme(e.target.value as Theme)}
-            className={`${input} w-40 shrink-0`}
+            className={`${input} max-w-40 shrink-0`}
           >
             {THEMES.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
           </select>

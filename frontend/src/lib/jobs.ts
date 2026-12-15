@@ -1,9 +1,18 @@
-import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
-import { api, getToken, type Job } from "./api";
-import { jobToastTracker } from "./jobToast";
+import { api, ApiError, getToken, type Job } from "./api";
+import { jobIsDone, jobStatusIs, jobToastTracker } from "./jobToast";
 
-export const DONE = new Set(["success", "failed", "cancelled"]);
+export { jobIsDone, jobStatusIs };
+
+/** Job masih berjalan untuk penontonan UI (putaran 287):
+ *  satu definisi menggantikan pola jobId + isError + jobIsDone
+ *  yang disalin di drawer dan tab OLT. Galat baca status
+ *  melepas sibuk supaya permukaan tidak terkunci selamanya. */
+export const isJobActive = (
+  jobId: number | null,
+  job: { isError: boolean; data?: { status: string } },
+) => jobId !== null && !job.isError && !(job.data && jobIsDone(job.data.status));
 
 /** Label Indonesia status job (satu sumber untuk JobTrace dan popup
  *  diagnostik; nilai mentah backend tidak tampil ke operator). */
@@ -16,8 +25,15 @@ const JOB_STATUS_LABEL: Record<string, string> = {
 };
 
 export function jobStatusLabel(status: string | null | undefined): string {
-  if (!status) return "waiting";
-  return JOB_STATUS_LABEL[status] ?? status;
+  /* Nilai dinilai hasil trim tanpa peka huruf (putaran 658):
+     status kosong/spasi-saja lama tampil kosong polos sesudah
+     "Job #id:" di JobLoading/JobTrace dan sebagai segmen
+     kosong di kepala popup diagnostik, dan status bertepi
+     spasi atau berhuruf besar lolos mentah melewati peta
+     labelnya. Kosong sama dengan belum ada status: waiting. */
+  const clean = (status ?? "").trim();
+  if (!clean) return "waiting";
+  return JOB_STATUS_LABEL[clean.toLowerCase()] ?? clean;
 }
 
 /** Job yang mengubah interface/VLAN OLT (enum backend app/models/job.py):
@@ -27,39 +43,71 @@ export function jobStatusLabel(status: string | null | undefined): string {
  *  boleh memicu baca CLI interfaces. */
 const INTERFACE_JOBS = new Set(["create_vlan", "delete_vlan", "set_vlan_ports", "set_port_config"]);
 
-function invalidateFor(qc: QueryClient, job: Job) {
-  qc.setQueryData(["jobs", job.id], job);
-  if (!DONE.has(job.status)) return;
-  qc.invalidateQueries({ queryKey: ["jobs"], exact: true });
-  qc.invalidateQueries({ queryKey: ["dashboard"] });
-  // Halaman Logs memakai queryKey ["logs", ...], jadi invalidate di sini supaya
-  // log job yang selesai tidak menunggu refetch manual.
-  qc.invalidateQueries({ queryKey: ["logs"] });
-  if (job.onu_id !== null || job.job_type.includes("onu") || job.job_type === "sync_unconfigured"
-      || job.job_type === "sync_olt_metrics") {
-    qc.invalidateQueries({ queryKey: ["onus"] });
-    qc.invalidateQueries({ queryKey: ["onu"] });
-    qc.invalidateQueries({ queryKey: ["pending"] });
-  }
-  if (job.job_type.includes("vlan")) qc.invalidateQueries({ queryKey: ["vlans"] });
-  if (job.job_type.includes("speed_profile")) qc.invalidateQueries({ queryKey: ["speed-profiles"] });
-  if (job.olt_id !== null) {
-    // Semua query ["olts", ...] (daftar, detail, vlans, sync-status)
-    // diinvalidasi seperti dulu, kecuali interfaces: kunci itu hanya
-    // untuk job pengubah interface/VLAN OLT ini (INTERFACE_JOBS),
-    // karena membacanya membuka sesi CLI live ke device.
-    qc.invalidateQueries({
-      predicate: (q) => {
-        const k = q.queryKey;
-        if (k[0] !== "olts") return false;
-        if (k[2] === "interfaces") {
-          return k[1] === job.olt_id && INTERFACE_JOBS.has(job.job_type);
-        }
-        return true;
-      },
-    });
-    qc.invalidateQueries({ queryKey: ["pon-ports", job.olt_id] });
-  }
+/** Invalidasi digabung per jendela 700 ms (putaran 411): stream SSE
+ *  me-replay ratusan job lama tiap koneksi dibuka, dan invalidasi per
+ *  event membuat ratusan refetch dashboard/pending dalam hitungan
+ *  detik sampai ERR_INSUFFICIENT_RESOURCES. Event selesai dikumpulkan,
+ *  lalu kunci yang sama diinvalidasi sekali per jendela; data job per
+ *  id tetap ditulis seketika supaya penonton job tidak tertunda. */
+function createInvalidator(qc: QueryClient) {
+  let pending: Job[] = [];
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  const flush = () => {
+    timer = null;
+    const jobs = pending;
+    pending = [];
+    if (jobs.length === 0) return;
+    qc.invalidateQueries({ queryKey: ["jobs"], exact: true });
+    qc.invalidateQueries({ queryKey: ["dashboard"] });
+    // Halaman Logs memakai queryKey ["logs", ...], jadi invalidate di sini supaya
+    // log job yang selesai tidak menunggu refetch manual.
+    qc.invalidateQueries({ queryKey: ["logs"] });
+    if (jobs.some((job) => job.onu_id !== null || job.job_type.includes("onu")
+        || job.job_type === "sync_unconfigured" || job.job_type === "sync_olt_metrics")) {
+      qc.invalidateQueries({ queryKey: ["onus"] });
+      qc.invalidateQueries({ queryKey: ["onu"] });
+      qc.invalidateQueries({ queryKey: ["pending"] });
+    }
+    if (jobs.some((job) => job.job_type.includes("vlan"))) {
+      qc.invalidateQueries({ queryKey: ["vlans"] });
+    }
+    if (jobs.some((job) => job.job_type.includes("speed_profile"))) {
+      qc.invalidateQueries({ queryKey: ["speed-profiles"] });
+    }
+    const oltIds = new Set(jobs.map((job) => job.olt_id).filter((id) => id !== null));
+    if (oltIds.size > 0) {
+      const interfaceOltIds = new Set(
+        jobs.filter((job) => INTERFACE_JOBS.has(job.job_type)).map((job) => job.olt_id));
+      // Semua query ["olts", ...] (daftar, detail, vlans, sync-status)
+      // diinvalidasi seperti dulu, kecuali interfaces: kunci itu hanya
+      // untuk job pengubah interface/VLAN OLT ini (INTERFACE_JOBS),
+      // karena membacanya membuka sesi CLI live ke device.
+      qc.invalidateQueries({
+        predicate: (q) => {
+          const k = q.queryKey;
+          if (k[0] !== "olts") return false;
+          if (k[2] === "interfaces") return interfaceOltIds.has(k[1] as number);
+          return true;
+        },
+      });
+      for (const oltId of oltIds) {
+        qc.invalidateQueries({ queryKey: ["pon-ports", oltId] });
+      }
+    }
+  };
+  return {
+    push(job: Job) {
+      qc.setQueryData(["jobs", job.id], job);
+      if (!jobIsDone(job.status)) return;
+      pending.push(job);
+      if (timer === null) timer = setTimeout(flush, 700);
+    },
+    dispose() {
+      if (timer !== null) clearTimeout(timer);
+      timer = null;
+      pending = [];
+    },
+  };
 }
 
 /** One SSE connection for the whole app; finished jobs invalidate only related query keys.
@@ -82,6 +130,7 @@ export function useJobStream(onJobDone?: (job: Job) => void) {
     let stopped = false;
     let es: EventSource | null = null;
     let timer: ReturnType<typeof setTimeout> | null = null;
+    const invalidator = createInvalidator(qc);
     const connect = async () => {
       if (stopped || !getToken()) return;
       let sse: string;
@@ -96,11 +145,11 @@ export function useJobStream(onJobDone?: (job: Job) => void) {
       es = new EventSource(`/api/stream/jobs?token=${encodeURIComponent(sse)}`);
       es.addEventListener("job", (e) => {
         const job = JSON.parse((e as MessageEvent).data) as Job;
-        invalidateFor(qc, job);
+        invalidator.push(job);
         // Toast hasil job diputuskan pemanggil (Layout, di dalam
         // ToastProvider) lewat pelacak jobToast: hanya job yang pernah
         // ditonton dan penontonnya sudah pergi yang jadi toast.
-        if (DONE.has(job.status)) onJobDoneRef.current?.(job);
+        if (jobIsDone(job.status)) onJobDoneRef.current?.(job);
       });
       es.onopen = () => setDisconnected(false);
       es.onerror = () => {
@@ -115,6 +164,7 @@ export function useJobStream(onJobDone?: (job: Job) => void) {
     return () => {
       stopped = true;
       if (timer) clearTimeout(timer);
+      invalidator.dispose();
       es?.close();
     };
   }, [qc]);
@@ -139,14 +189,51 @@ export function useJob(id: number | null) {
     enabled: id !== null,
     retry: false,
     refetchInterval: (q) =>
-      q.state.error || (q.state.data && DONE.has(q.state.data.status)) ? false : 3000,
+      q.state.error || (q.state.data && jobIsDone(q.state.data.status)) ? false : 3000,
   });
   // Selesai yang diketahui lewat polling selagi penonton terpasang
   // ditandai selesai di pelacak, supaya laporan stream yang tiba
   // sesudah penonton pergi tidak mengulanginya sebagai toast.
   const status = q.data?.status;
   useEffect(() => {
-    if (q.data && status && DONE.has(status)) jobToastTracker.onJob(q.data);
+    if (q.data && status && jobIsDone(status)) jobToastTracker.onJob(q.data);
   }, [q.data, status]);
   return q;
+}
+
+/** Job "Save configuration" OLT ditonton sampai selesai
+ *  (putaran 283): tombol pemicu tetap sibuk selama job
+ *  perangkat berjalan, dan 409 ber-active_job_id mengadopsi
+ *  job aktif itu alih-alih mengaku gagal. Satu hook untuk
+ *  kepala Detail OLT dan tab Advanced. */
+export function useSaveOltConfig(oltId: number, onQueued?: () => void) {
+  /* Job ditandai OLT pemiliknya: halaman Detail OLT tidak
+     dipasang ulang saat id rute berubah, jadi jobId polos lama
+     membuat tombol OLT berikutnya sibuk dan banner gagal job
+     OLT sebelumnya tampil di OLT yang salah (putaran 285).
+     Mutasi membawa oltId sebagai variabel supaya hasil yang
+     mendarat sesudah pindah OLT tidak menempel ke OLT baru. */
+  const [watched, setWatched] = useState<{ oltId: number; jobId: number } | null>(null);
+  const m = useMutation({
+    mutationFn: (id: number) => api<{ job_id: number }>(`/api/olts/${id}/save-config`, { method: "POST" }),
+    onSuccess: (r, id) => { setWatched({ oltId: id, jobId: r.job_id }); onQueued?.(); },
+    onError: (e, id) => {
+      if (e instanceof ApiError && e.activeJobId !== undefined) setWatched({ oltId: id, jobId: e.activeJobId });
+    },
+  });
+  const jobId = watched?.oltId === oltId ? watched.jobId : null;
+  const job = useJob(jobId);
+  const jobActive = isJobActive(jobId, job);
+  const mine = m.variables === oltId;
+  const adopted = mine && m.isError && m.error instanceof ApiError && m.error.activeJobId !== undefined;
+  const errorText = jobStatusIs(job.data?.status, "failed")
+    ? (job.data!.error_message ?? "the save job failed")
+    : mine && m.isError && !adopted ? m.error.message
+      : job.isError ? job.error.message : null;
+  return {
+    start: () => m.mutate(oltId),
+    busy: (mine && m.isPending) || jobActive,
+    errorText,
+    reset: () => { setWatched(null); m.reset(); },
+  };
 }

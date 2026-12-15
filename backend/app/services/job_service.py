@@ -10,13 +10,15 @@ import logging
 import threading
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
 
-from sqlalchemy import literal, select, text, true, union_all, update
+from sqlalchemy import exists, literal, select, text, true, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import SessionLocal
 from app.core.exceptions import (
+    db_safe_text,
     short_repr,
     ConflictError,
     ForbiddenError,
@@ -28,7 +30,11 @@ from app.core.pagination import require_limit_offset
 from app.core.payload_int import payload_id
 from app.core.rbac import MANAGERS, Scope, scope_olt_ids, scoped
 from app.core.security import decode_sse_token, password_token_claim, token_user_id
-from app.drivers.errors import redact_secrets
+from app.drivers.errors import (
+    is_secret_key_name,
+    pair_name_is_secret,
+    redact_secrets,
+)
 from app.models.job import Job, JobType
 from app.models.olt import Olt
 from app.models.user import User
@@ -72,94 +78,11 @@ PAYLOAD_SINGLE_ACTIVE = {
 # melihat status job dan field lain, tapi bukan isi sensitifnya.
 _SENSITIVE_JOB_TYPES = {"refresh_onu_detail", "read_onu_running_config"}
 
-_SECRET_KEY_PARTS = ("password", "passwd", "keypassphrase",
-                     "presharedkey", "preshared", "passphrase", "psk",
-                     "secret", "wepkey", "authkey", "auth_key",
-                     "wpa_key", "community", "token",
-                     # Bentuk menempel huruf kecil (putaran 188 D3):
-                     # segmen berakhiran "Key" CamelCase di bawah
-                     # tidak menangkap "apikey"/"privatekey" huruf
-                     # kecil, jadi nama panjangnya eksplisit di sini
-                     # sama seperti redaksi teks.
-                     "apikey", "accesskey", "privatekey",
-                     "encryptionkey", "signingkey", "masterkey",
-                     "sessionkey", "passcode", "pincode", "pin_code",
-                     "pin-code", "credential",
-                     # Bentuk header yang dikenali redaksi teks
-                     # (putaran 149/188) wajib dikenali sensor
-                     # terstruktur juga (putaran 191 D2): nilai
-                     # berkunci authorization/bearer/cookie adalah
-                     # materi rahasia yang sama, dan tanpa ini ia
-                     # lolos ke JobOut non-manager lewat payload.
-                     "authorization", "bearer", "cookie")
-
-
-def _segment_secret_suffix(segment: str) -> bool:
-    """Segmen berakhiran Key/PIN/Pass pada batas kata sungguhan.
-
-    Batasnya pemisah [-_] ("api-key", "x-api-key") atau batas
-    CamelCase tak peka huruf: huruf kecil/digit ke huruf besar
-    ("FooKEY", "DevicePIN") atau run huruf besar ke kata
-    berawalan besar ("WEPKey"). Akhiran huruf kecil menempel
-    tanpa batas ("monkey", "devicepin") bukan batas kata dan
-    tidak ikut tersensor, sama seperti redaksi teks
-    _SECRET_GLUED_RE. Bentuk ber-pemisah sebelumnya lolos
-    sensor terstruktur walau redaksi teks menangkapnya lewat
-    \\b sesudah tanda hubung (putaran 254 D5).
-    """
-    lower = segment.lower()
-    for suffix in ("key", "pin", "pass"):
-        if not lower.endswith(suffix) or len(segment) <= len(suffix):
-            continue
-        boundary = len(segment) - len(suffix)
-        before = segment[boundary - 1]
-        first = segment[boundary]
-        if before in "-_":
-            return True
-        if first.isupper() and (before.islower() or before.isdigit()):
-            return True
-        if first.isupper() and before.isupper()\
-                and len(segment) > boundary + 1\
-                and segment[boundary + 1].islower():
-            return True
-    return False
-
-
-def _is_secret_name(name: object) -> bool:
-    text = str(name or "").lower()
-    if any(part in text for part in _SECRET_KEY_PARTS):
-        return True
-    # Segmen path TR-069 berakhiran Key adalah materi kunci
-    # (EncryptionKey, PrivateKey, WEPKey): daftar substring di atas
-    # tidak menangkapnya karena "key" polos terlalu umum untuk
-    # substring. Batas CamelCase/underscore menjaga nama sah
-    # berujung "key" tanpa batas kata (mis. "monkey") tidak ikut
-    # tersensor; tidak ada field resmi non-rahasia berakhiran Key
-    # di peta field ACS (putaran 44 D-P8).
-    for segment in str(name or "").split("."):
-        # Segmen berakhiran Key/PIN/Pass pada batas kata
-        # (CamelCase, pemisah [-_], atau segmen utuh Key/PIN/Pass)
-        # adalah materi rahasia; batas itu menjaga "monkey",
-        # "ping", "mapping", "passage", dan "compass" tidak ikut
-        # tersensor (putaran 110/137, diperluas pemisah tanda
-        # hubung dan CamelCase tak peka huruf putaran 254 D5).
-        # Segmen utuh dinilai tak peka huruf (induk putaran 254):
-        # field bernama persis key/pin/pass dalam kapitalisasi
-        # apa pun adalah materi rahasia; bentuk lama hanya
-        # mengenal Key/PIN/Pass persis.
-        if segment.lower() in ("key", "pin", "pass")\
-                or _segment_secret_suffix(segment):
-            return True
-        # Segmen pwd/otp (putaran 188 D3): nama pendek ini dinilai
-        # per segmen utuh atau berawalan/berakhiran garis bawah,
-        # bukan substring, supaya "hotspot" tidak ikut tersensor
-        # hanya karena memuat "otp".
-        seg_lower = segment.lower()
-        if seg_lower in ("pwd", "otp")\
-                or seg_lower.startswith(("pwd_", "otp_"))\
-                or seg_lower.endswith(("_pwd", "_otp")):
-            return True
-    return False
+# Predikat nama kunci rahasia satu definisi di drivers.errors
+# (putaran 275 D2): sensor payload jalur baca di sini dan redaksi
+# result jalur tulis job_repo memakai definisi yang sama persis,
+# bukan dua daftar yang bisa menyimpang.
+_is_secret_name = is_secret_key_name
 
 
 # Batas kedalaman sensor payload: payload sah bersarang hanya
@@ -187,15 +110,60 @@ def _scrub_value(value: object, _depth: int = 0) -> object:
         return None
     if isinstance(value, dict):
         path_secret = _is_secret_name(value.get("path"))
+        # Kunci nama selain "path" (name/parameter/field/
+        # label/key) dinilai definisi bersama yang sama
+        # (342 C342-1).
+        path_secret = path_secret or pair_name_is_secret(value)
         out = {}
         for key, item in value.items():
+            # Kunci disanitasi di lintasan yang sama (putaran
+            # 465 E, pola _redact_result_value): redact_job
+            # tidak lagi membayar lintasan _json_safe_value
+            # terpisah atas seluruh payload sebelum sensor ini.
+            # Penilaian rahasia tetap atas kunci aslinya.
+            # Kunci ikut diredaksi sebagai teks (putaran 509
+            # D1, cermin detail fault TR-069 putaran 265):
+            # kunci berbentuk teks perintah perangkat
+            # ("pppoe password=<nilai>") sebelumnya lolos utuh
+            # ke JobOut dan scrub permanen walau nilainya
+            # sudah disensor sensor nama kunci di bawah.
+            out_key = redact_secrets(job_repo._json_safe_key(key))
             if _is_secret_name(key) or (path_secret and key == "value"):
-                out[key] = None
+                out[out_key] = None
             else:
-                out[key] = _scrub_value(item, _depth + 1)
+                out[out_key] = _scrub_value(item, _depth + 1)
         return out
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple, set, frozenset)):
+        # Tuple/set/frozenset ikut direkursi (putaran 506 D1,
+        # cermin _redact_result_value): sanitasi _json_safe_value
+        # mendukungnya sebagai list, jadi bentuk itu yang jatuh
+        # ke sanitasi di bawah berubah menjadi list string utuh
+        # tanpa redact_secrets dan rahasianya lolos ke JobOut.
+        # Tripel parameterValues GenieACS [path, value, type]
+        # berpath rahasia: elemen nilainya disensor, cermin
+        # _redact_result_value (289 D5). Bentuk lama hanya
+        # menyensor pasangan dict {path, value}, jadi tripel
+        # di payload lolos ke JobOut dan scrub permanen
+        # menandainya sensitive_scrubbed padahal rahasianya
+        # bertahan (putaran 307 D4). Set tidak berurutan, jadi
+        # penilaian tripel hanya untuk list/tuple.
+        if isinstance(value, (list, tuple)) and len(value) >= 2 \
+                and isinstance(value[0], str) \
+                and _is_secret_name(value[0]):
+            return [_scrub_value(value[0], _depth + 1), None] + [
+                _scrub_value(item, _depth + 1) for item in value[2:]]
         return [_scrub_value(item, _depth + 1) for item in value]
+    if isinstance(value, str):
+        # Rahasia tertanam di string di bawah kunci bukan
+        # rahasia (steps[].command "pppoe 1 ... password X",
+        # note "password=X") melewati redact_secrets, cermin
+        # redaksi result (275 D2/278 D1): sensor kunci saja
+        # membiarkannya keluar ke semua pembaca JobOut dan
+        # scrub permanen housekeeping menandainya sudah
+        # ter-scrub padahal nilainya bertahan 180 hari
+        # (putaran 307 D4). db_safe_text tetap berlaku
+        # (287 C1): redaksi di atas salinan aman.
+        return redact_secrets(db_safe_text(value))
     # Skalar di luar batas serialisasi JSON (int raksasa dari
     # baris JSONB suntingan manual) menjadi None lewat definisi
     # bersama job_repo: mengembalikannya apa adanya meledakkan
@@ -208,8 +176,9 @@ def scrub_payload_secrets(payload: dict | None) -> dict | None:
     """Salinan payload tanpa nilai rahasia (password PPPoE/WiFi TR-069).
 
     Payload tr069_set_params membawa fields.password dan items generik
-    berpath password; tanpa sensor ini pengguna non-manager membaca
-    kredensial pelanggan dari JobOut. Nilai diganti None, struktur
+    berpath password; tanpa sensor ini setiap pembaca JobOut
+    (termasuk manager lain dalam scope) membaca kredensial
+    pelanggan dari payload. Nilai diganti None, struktur
     dipertahankan supaya UI tetap tahu field apa yang dikirim.
     Dipakai redact_job (baca) dan housekeeping (scrub permanen).
     """
@@ -238,15 +207,29 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
     if data.get("result") is not None\
             and not isinstance(data.get("result"), dict):
         data["result"] = {"sensitive_scrubbed": True}
-    # Sanitasi skalar universal untuk semua peran (putaran 157):
-    # _scrub_value hanya menyentuh payload non-manager dan result
-    # tidak pernah disanitasi skalar, jadi int raksasa/float
-    # non-finite di baris JSONB korup meledakkan serialisasi
-    # JobOut manager dan result semua peran. Redaksi rahasia
-    # tetap per peran di bawah; ini hanya menormalkan skalar.
-    data["payload"] = job_repo._json_safe_value(data["payload"])
-    if data.get("result") is not None:
-        data["result"] = job_repo._json_safe_value(data["result"])
+    # Satu lintasan sanitasi+redaksi untuk semua peran sebelum
+    # validasi (putaran 465 E): bentuk lama melintasi payload
+    # dan result tiga kali per baca job (detail/frame SSE) --
+    # _json_safe_value menyalin dan mengenkode semua string,
+    # JobOut memvalidasi salinan itu, lalu scrub/redaksi
+    # melintasi lagi dan membandingkan hasilnya secara
+    # mendalam. Kini scrub payload dan redaksi result sendiri
+    # yang menormalkan kunci/skalar korup (int raksasa, float
+    # non-finite, kunci bukan-teks; putaran 157) di lintasan
+    # yang sama dengan sensor rahasianya: payload disensor
+    # untuk SEMUA pembaca termasuk manager (291 D1, payload
+    # tr069_set_params membawa kata sandi write-only), result
+    # diredaksi rekursif untuk semua pembaca (278 D1, definisi
+    # yang sama dengan titik tulis mark_success dan scrub
+    # permanen supaya ketiga lapis tidak menyimpang). Kunci
+    # output/running_config job sensitif dipertahankan utuh
+    # oleh definisi itu (config utuh keputusan pemilik untuk
+    # manager; non-manager disensor terpisah di bawah).
+    if data["payload"]:
+        data["payload"] = scrub_payload_secrets(data["payload"])
+    if data.get("result"):
+        data["result"] = job_repo._redact_result_value(
+            data["result"], job.job_type)
     out = JobOut.model_validate(data)
     # error_message disensor untuk SEMUA pembaca (putaran 140 D4):
     # titik tulis worker kini meredaksinya, tetapi baris lama dari
@@ -256,73 +239,6 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
         redacted = redact_secrets(out.error_message)
         if redacted != out.error_message:
             out = out.model_copy(update={"error_message": redacted})
-    # raw_command pada result disensor untuk SEMUA pembaca, termasuk
-    # manager: perintah tulis bisa memuat nilai rahasia (password PPPoE
-    # pada `pppoe 1 nat enable ... password ...`) dan kredensial tidak
-    # pernah dikembalikan ke frontend (AGENTS.md). Driver sudah
-    # meredaksi di titik pembuatan, ini pertahanan berlapis di jalur
-    # baca untuk hasil lama/jalur yang lolos. Output running-config
-    # manager sengaja tidak disentuh: view=running memang menampilkan
-    # config utuh untuk manager (keputusan pemilik).
-    if out.result and isinstance(out.result.get("raw_command"), str):
-        redacted = redact_secrets(out.result["raw_command"])
-        if redacted != out.result["raw_command"]:
-            out = out.model_copy(update={
-                "result": {**out.result, "raw_command": redacted}})
-    # raw_output (hasil test_connection) adalah teks perangkat yang
-    # sama kelasnya dengan raw_command: redaksi jalur baca yang sama
-    # wajib menutupnya untuk semua pembaca. Jalur log aktivitas
-    # sudah meredaksi keduanya (_bounded_raw); tanpa ini baris lama
-    # atau jalur driver yang lolos redaksi sumber mengembalikan
-    # nilai rahasia lewat JobOut walau raw_command-nya bersih.
-    # Kunci `output`/`running_config` diagnostik tidak disentuh di
-    # sini: itu tampilan config utuh khusus manager (disensor
-    # terpisah untuk non-manager di bawah).
-    if out.result and isinstance(out.result.get("raw_output"), str):
-        redacted = redact_secrets(out.result["raw_output"])
-        if redacted != out.result["raw_output"]:
-            out = out.model_copy(update={
-                "result": {**out.result, "raw_output": redacted}})
-    # Hasil job onu_mode/mgmt_ip membawa daftar `commands` turunan
-    # raw_command: pertahanan jalur baca yang sama wajib menutupnya,
-    # bukan hanya raw_command, supaya baris lama/jalur yang lolos
-    # redaksi sumber tidak mengembalikan rahasia lewat daftar itu.
-    if out.result and isinstance(out.result.get("commands"), list):
-        commands = [redact_secrets(c) if isinstance(c, str) else c
-                    for c in out.result["commands"]]
-        if commands != out.result["commands"]:
-            out = out.model_copy(update={
-                "result": {**out.result, "commands": commands}})
-    # debug_log (jejak CLI job push VLAN/port) adalah teks CLI
-    # kelas yang sama: debug_log() meredaksi saat pembuatan,
-    # tetapi pertahanan jalur baca yang sama wajib menutupnya
-    # untuk semua pembaca, supaya baris lama/jalur yang lolos
-    # redaksi sumber tidak mengembalikan rahasia lewat kunci
-    # bersarang ini (putaran 131 D2).
-    if out.result and isinstance(out.result.get("debug_log"), dict):
-        debug = out.result["debug_log"]
-        redacted_debug = {
-            key: (redact_secrets(value) if isinstance(value, str) else value)
-            if key in ("command", "output") else value
-            for key, value in debug.items()}
-        if redacted_debug != debug:
-            out = out.model_copy(update={
-                "result": {**out.result, "debug_log": redacted_debug}})
-    # Kunci teks bebas result lain (cli_message/snmp_message
-    # test_connection, message/detail handler) kelasnya sama:
-    # produsen hari ini hanya menulis pesan statis/nama tipe
-    # galat, tetapi pertahanan jalur baca yang sama menutup
-    # produsen masa depan yang menyisipkan teks perangkat
-    # (putaran 269 C3).
-    if out.result:
-        text_updates = {
-            key: redact_secrets(out.result[key])
-            for key in ("cli_message", "snmp_message", "message", "detail")
-            if isinstance(out.result.get(key), str)
-            and redact_secrets(out.result[key]) != out.result[key]}
-        if text_updates:
-            out = out.model_copy(update={
-                "result": {**out.result, **text_updates}})
     if viewer is not None and viewer.role in MANAGERS:
         return out
     updates: dict = {}
@@ -332,15 +248,6 @@ def redact_job(job: Job, viewer: User | None) -> JobOut:
         if job.job_type == "read_onu_running_config":
             result["output"] = None
         updates["result"] = result
-    # Sensor payload berlaku semua tipe job untuk non-manager, bukan
-    # hanya dua tipe yang hari ini membawa rahasia: payload tipe lain
-    # tidak memuat kunci rahasia sehingga sensornya no-op, sedangkan
-    # tipe masa depan yang membawa rahasia tidak bocor hanya karena
-    # belum ditambahkan ke daftar di sini.
-    if out.payload:
-        scrubbed = scrub_payload_secrets(out.payload)
-        if scrubbed != out.payload:
-            updates["payload"] = scrubbed
     if updates:
         out = out.model_copy(update=updates)
     return out
@@ -362,17 +269,68 @@ async def _bounded_xact_lock(db: AsyncSession, key: str,
     terbatas sesudah kunci didapat supaya pernyataan berikutnya
     dalam transaksi yang sama tidak ikut terbatasi.
     """
+    await _bounded_xact_locks(db, [key], timeout_ms=timeout_ms)
+
+
+async def _bounded_xact_locks(db: AsyncSession, keys: list[str],
+                              timeout_ms: int = XACT_LOCK_TIMEOUT_MS) -> None:
+    """Bentuk batch _bounded_xact_lock: banyak kunci, satu putaran.
+
+    Kunci per device pada batch cleanup (301 C2) sebelumnya
+    memanggil _bounded_xact_lock per device: SET LOCAL +
+    savepoint + SELECT kunci + lepas savepoint + SET LOCAL
+    pengembali = 5 statement per device, menghidupkan lagi
+    biaya per-ONU yang putaran 238 hapus dari jalur hapus
+    OLT (terukur: 30 ONU tambahan = 150 statement). Bentuk
+    ini mengambil semua kunci dalam satu SELECT: unnest
+    berurutan array (pemanggil mengurutkan kunci) dengan
+    LATERAL pg_advisory_xact_lock per baris, di bawah satu
+    lock_timeout dan satu savepoint yang sama. Urutan
+    pengambilan mengikuti urutan array, jadi dua batch yang
+    tumpang tindih tetap mengambil kunci searah; sisa risiko
+    deadlock antartransaksi campuran berubah menjadi
+    ConflictError jujur oleh batas waktu yang sama. Satu
+    kunci memakai bentuk SELECT satuan lama persis.
+    """
     from sqlalchemy.exc import DBAPIError
 
+    keys = list(dict.fromkeys(keys))
+    if not keys:
+        return
     await db.execute(text(f"SET LOCAL lock_timeout = '{int(timeout_ms)}ms'"))
+    # Percobaan kunci di dalam savepoint (putaran 304 B2):
+    # 55P03 mengabort transaksi Postgres, dan pemanggil yang
+    # menangkap ConflictError lalu query lagi pada sesi yang
+    # sama (trigger job OLT, push VLAN, onboarding) meledak
+    # PendingRollbackError menjadi 500. Rollback savepoint
+    # memulihkan transaksi pemanggil; lock_timeout
+    # dikembalikan sebelum ConflictError dilempar. Pola
+    # begin_nested bila sesi mendukungnya sama dengan
+    # _enqueue_cleanup_with_retry (303 D7).
+    if len(keys) == 1:
+        stmt = text("SELECT pg_advisory_xact_lock(hashtext(:key))")
+        params = {"key": keys[0]}
+    else:
+        from sqlalchemy import String, bindparam
+        from sqlalchemy.dialects.postgresql import ARRAY
+
+        stmt = text(
+            "SELECT 1 FROM unnest(:keys) WITH ORDINALITY AS t(k, ord) "
+            "CROSS JOIN LATERAL pg_advisory_xact_lock(hashtext(t.k)) AS l "
+            "ORDER BY t.ord"
+        ).bindparams(bindparam("keys", type_=ARRAY(String)))
+        params = {"keys": keys}
+    begin_nested = getattr(db, "begin_nested", None)
     try:
-        await db.execute(
-            text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
-            {"key": key},
-        )
+        if callable(begin_nested):
+            async with begin_nested():
+                await db.execute(stmt, params)
+        else:
+            await db.execute(stmt, params)
     except DBAPIError as exc:
         if getattr(exc.orig, "sqlstate", None) != "55P03":
             raise
+        await db.execute(text("SET LOCAL lock_timeout = '0'"))
         raise ConflictError(
             "Another request for the same target is still being "
             "processed; try again shortly") from exc
@@ -394,8 +352,60 @@ async def _single_active_xact_lock(db: AsyncSession, olt_id: int, job_type: str,
         return
     key = f"nexfiber:job-single-active:{olt_id}:{job_type}"
     if discriminator is not None:
-        key = f"{key}:{discriminator}"
+        # Bentuk kanonis (putaran 458): 100, "0100", dan
+        # 100.0 target yang sama wajib berbagi kunci yang
+        # sama, kalau tidak dua transaksi bersamaan lolos
+        # cek anti-tumpuk berdua.
+        key = f"{key}:{job_repo.payload_discriminator_text(discriminator)}"
     await _bounded_xact_lock(db, key)
+
+
+async def _acs_cleanup_xact_lock(db: AsyncSession, device_id: str) -> None:
+    """Serialkan dedup cleanup ACS per device lintas OLT (301 C2).
+
+    Dedup cleanup (299 C8) dinilai sesudah kunci baris OLT,
+    jadi panggilan bersamaan se-OLT terserialisasi, tetapi
+    device yang sama bisa diantre dari dua OLT berbeda
+    (binding device berpindah/terduplikasi lintas OLT):
+    kedua transaksi memegang kunci baris OLT masing-masing,
+    sama-sama melihat tidak ada cleanup aktif, dan sama-sama
+    INSERT — dua cleanup device yang sama berjalan berdua
+    (DELETE NBI ganda dan log ganda; handler idempoten
+    sehingga dampaknya terbatas, tetapi dedup yang dijanjikan
+    299 C8 tidak berlaku lintas OLT). Kunci advisory
+    transaksi per device membuat cek-lalu-INSERT atomik
+    lintas OLT; kunci lepas pada commit/rollback pemanggil.
+    Batch mengambil kunci dalam urutan device terurut supaya
+    dua batch tidak saling menunggu berlawanan arah; sisa
+    risiko deadlock antartransaksi campuran berubah menjadi
+    ConflictError jujur oleh batas _bounded_xact_lock.
+    Sesi non-Postgres (fake tes) melewatinya seperti
+    _single_active_xact_lock."""
+    bind = getattr(db, "bind", None)
+    dialect = getattr(bind, "dialect", None)
+    if getattr(dialect, "name", None) != "postgresql":
+        return
+    await _bounded_xact_lock(db, f"nexfiber:acs-cleanup:{device_id}")
+
+
+async def _acs_cleanup_xact_locks(db: AsyncSession,
+                                  device_ids: list[str]) -> None:
+    """Bentuk batch _acs_cleanup_xact_lock (315 E1).
+
+    Kunci semua device batch dalam satu putaran
+    _bounded_xact_locks: urutan device terurut yang sama
+    seperti loop per device sebelumnya, tanpa 5 statement
+    per device. Semantik dedup lintas OLT (301 C2) tidak
+    berubah: semua kunci terpegang sebelum cek cleanup
+    aktif dibaca, dan lepas pada commit/rollback pemanggil.
+    """
+    bind = getattr(db, "bind", None)
+    dialect = getattr(bind, "dialect", None)
+    if getattr(dialect, "name", None) != "postgresql":
+        return
+    await _bounded_xact_locks(
+        db, [f"nexfiber:acs-cleanup:{device_id}"
+             for device_id in sorted(set(device_ids))])
 
 
 async def diagnostic_xact_lock(db: AsyncSession, onu_id: int) -> None:
@@ -433,6 +443,17 @@ def _validate_enqueue(job_type: str, olt_id: int | None, priority: int,
         # worker sebagai NotFound permanen sesudah operator mengira job
         # antre. Tolak di pintu masuk.
         raise ValidationAppError("Job must specify a target OLT")
+    # Tipe dinilai sebelum pemaksaan sekali-percobaan di bawah
+    # (putaran 330 C2): pemaksaan menimpa max_attempts apa pun
+    # menjadi 1, jadi max_attempts bool/teks/float untuk job
+    # reboot/reset sebelumnya lolos gerbang tipe ini diam-diam
+    # padahal kontrak gerbang pusat menolaknya 422 untuk tipe
+    # lain. Pemaksaan hanya mengganti NILAI int sah pemanggil
+    # (bawaan 3), bukan menyembunyikan tipe rusak.
+    if isinstance(priority, bool) or not isinstance(priority, int):
+        raise ValidationAppError(f"Job priority must be an integer: {short_repr(priority)}")
+    if isinstance(max_attempts, bool) or not isinstance(max_attempts, int):
+        raise ValidationAppError(f"Job max_attempts must be an integer: {short_repr(max_attempts)}")
     if job_type in job_repo.SINGLE_ATTEMPT_JOB_TYPES:
         # Retry reboot bisa me-reboot ONU dua kali (R5): satu
         # percobaan, kegagalan dilaporkan apa adanya. Reboot/reset
@@ -459,11 +480,9 @@ def _validate_enqueue(job_type: str, olt_id: int | None, priority: int,
     # perbandingan rentang di bawah lalu meledak di flush kolom
     # SmallInteger/Integer sebagai galat DB, bukan 422 pintu masuk
     # (putaran 83). String angka pun ditolak: pemanggil enqueue
-    # selalu membawa int dari skema/konstanta.
-    if isinstance(priority, bool) or not isinstance(priority, int):
-        raise ValidationAppError(f"Job priority must be an integer: {short_repr(priority)}")
-    if isinstance(max_attempts, bool) or not isinstance(max_attempts, int):
-        raise ValidationAppError(f"Job max_attempts must be an integer: {short_repr(max_attempts)}")
+    # selalu membawa int dari skema/konstanta. Penilaian tipe
+    # priority/max_attempts berjalan di atas, sebelum pemaksaan
+    # sekali-percobaan (putaran 330 C2).
     if not 0 <= priority <= 32767:
         raise ValidationAppError(f"Job priority out of range: {priority}")
     if not 1 <= max_attempts <= 10:
@@ -514,9 +533,22 @@ def _validate_enqueue(job_type: str, olt_id: int | None, priority: int,
                 if any(not isinstance(k, str) for k in node):
                     raise ValidationAppError(
                         "Job payload keys must be text")
+                # Teks ber-NUL/surogat tunggal lolos json.dumps
+                # di bawah tetapi ditolak JSONB Postgres di
+                # flush (putaran 287 C2, kelas NaN 137 C1):
+                # tolak di gerbang ini sebagai 422 yang sama,
+                # bukan galat DB 500 sesudah operator menerima
+                # 202. db_safe_text mengembalikan objek yang
+                # sama untuk teks bersih.
+                if any(db_safe_text(k) is not k for k in node):
+                    raise ValidationAppError(
+                        "Job payload cannot be stored as JSON")
                 stack.extend(node.values())
             elif isinstance(node, (list, tuple)):
                 stack.extend(node)
+            elif isinstance(node, str) and db_safe_text(node) is not node:
+                raise ValidationAppError(
+                    "Job payload cannot be stored as JSON")
         try:
             # allow_nan=False: json.dumps bawaan menulis float
             # NaN/Infinity sebagai token NaN/Infinity yang bukan
@@ -600,6 +632,27 @@ async def enqueue(
                 or getattr(olt, "deleted_at", None) is not None
                 or not getattr(olt, "is_active", True)):
             raise ConflictError(f"OLT {olt_id} is inactive; enable it before queueing a job")
+    if is_acs_cleanup and isinstance(db, AsyncSession):
+        # Idempotensi cleanup antar-panggilan (299 C8): cleanup
+        # aktif untuk device yang sama sudah mengerjakan
+        # penghapusan itu; panggilan kedua (sapuan pemulihan,
+        # jalur hapus berurutan) mengembalikan job aktif yang
+        # sama alih-alih menggandakan DELETE NBI dan log-nya.
+        # Dinilai sesudah kunci baris OLT di atas supaya
+        # panggilan bersamaan se-OLT terserialisasi, dan
+        # sesudah kunci advisory per device (301 C2) supaya
+        # panggilan bersamaan lintas OLT untuk device yang
+        # sama ikut terserialisasi.
+        await _acs_cleanup_xact_lock(db, payload["cleanup_device_id"])
+        existing_cleanup = await db.scalar(
+            select(Job).where(
+                Job.job_type == "tr069_delete_device",
+                Job.status.in_(("pending", "running")),
+                Job.payload["cleanup_device_id"].astext
+                == payload["cleanup_device_id"],
+            ).order_by(Job.id).limit(1))
+        if existing_cleanup is not None:
+            return existing_cleanup
     if onu_id is not None:
         # Pasangan (onu_id, olt_id) wajib konsisten di titik pusat:
         # worker membangun driver dari job.olt_id tetapi handler
@@ -972,6 +1025,31 @@ async def enqueue_acs_cleanups(
         if owner_olt_id != olt_id:
             raise ValidationAppError(
                 f"ONU {onu_id} belongs to OLT {owner_olt_id}, not OLT {olt_id}")
+    # Idempotensi antar-panggilan (299 C8): device yang cleanup
+    # aktifnya sudah pending/running tidak diantre ulang;
+    # sapuan pemulihan mengandalkan ini supaya tidak
+    # menggandakan cleanup yang sedang berjalan. Dinilai di
+    # bawah kunci baris OLT yang sama dengan enqueue satuan,
+    # sesudah kunci advisory per device terurut (301 C2)
+    # supaya batch bersamaan lintas OLT untuk device yang
+    # sama terserialisasi tanpa deadlock berlawanan arah.
+    # Kuncinya diambil batch satu putaran (315 E1): loop per
+    # device membayar 5 statement per device dan membatalkan
+    # kerataan statement hapus OLT putaran 238.
+    await _acs_cleanup_xact_locks(
+        db, [device for _onu_id, device in pairs])
+    active_devices = set((await db.execute(
+        select(Job.payload["cleanup_device_id"].astext).where(
+            Job.job_type == "tr069_delete_device",
+            Job.status.in_(("pending", "running")),
+            Job.payload["cleanup_device_id"].astext.in_(
+                [device_id for _onu_id, device_id in pairs]),
+        ))).scalars())
+    if active_devices:
+        pairs = [(onu_id, device_id) for onu_id, device_id in pairs
+                 if device_id not in active_devices]
+        if not pairs:
+            return []
     now = datetime.now(UTC)
     from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -996,6 +1074,20 @@ async def enqueue_acs_cleanups(
             if device_id in by_device]
 
 
+# Kolom tampilan JobOut: persis field skemanya. Detail/stream
+# memang membawa payload+result, tetapi kolom klaim internal
+# (run_after, locked_*, first_claimed_at, zombie_until) tidak
+# pernah dibaca jalur tampil/batal dan tidak ikut terbaca
+# (putaran 597).
+_JOB_DISPLAY_COLUMNS = (
+    Job.job_type, Job.status, Job.priority, Job.payload,
+    Job.result, Job.olt_id, Job.onu_id, Job.created_by,
+    Job.attempts, Job.max_attempts, Job.created_at,
+    Job.started_at, Job.finished_at, Job.duration_ms,
+    Job.error_message, Job.error_code,
+)
+
+
 async def get_job(db: AsyncSession, job_id: int, scope: Scope,
                   viewer: User | None = None) -> Job:
     # Id ketat seperti filter daftar job (putaran 121): bool True
@@ -1003,7 +1095,16 @@ async def get_job(db: AsyncSession, job_id: int, scope: Scope,
     # parameter bigint bagi pemanggil non-router; router PathId
     # sudah menjaga jalur HTTP. cancel_job lewat sini juga.
     job_id = payload_id(job_id, "job_id")
-    job = await db.scalar(scoped(select(Job).where(Job.id == job_id), Job.olt_id, scope))
+    # load_only kolom JobOut + dua kolom yang dinilai/ditulis
+    # cancel_job lewat sini (bukti sentuh perangkat dan penanda
+    # handler yang dibersihkannya); kolom klaim lain tidak ikut.
+    from sqlalchemy.orm import load_only
+
+    job = await db.scalar(scoped(
+        select(Job).options(load_only(
+            *_JOB_DISPLAY_COLUMNS, Job.device_may_be_touched,
+            Job.handler_started_at)).where(Job.id == job_id),
+        Job.olt_id, scope))
     if job is None:
         raise NotFoundError("Job not found")
     return job
@@ -1011,16 +1112,25 @@ async def get_job(db: AsyncSession, job_id: int, scope: Scope,
 JOB_STATUSES = ("pending", "running", "success", "failed", "cancelled")
 
 
-def _jobs_stmt(scope: Scope, *, status: str | None, olt_id: int | None,
-               onu_id: int | None, count: bool = False, id_only: bool = False):
-    """Filter daftar job, dipakai bersama baris dan hitungan total (DRY)
-    supaya total selalu memakai filter yang sama dengan barisnya."""
+def _require_job_status(status: str | None) -> None:
     if status is not None and status not in JOB_STATUSES:
         # Gema nilai dibatasi short_repr: status raksasa dari
         # pemanggil non-router sebelumnya terkirim utuh ke badan
         # 422 (putaran 142). Keanggotaan tuple aman dari TypeError.
         raise ValidationAppError(
             f"Unknown job status: {short_repr(status)}. Options: {', '.join(JOB_STATUSES)}")
+
+
+def _jobs_stmt(scope: Scope, *, status: str | None, olt_id: int | None,
+               onu_id: int | None, count: bool = False, id_only: bool = False,
+               validate_status: bool = True):
+    """Filter daftar job, dipakai bersama baris dan hitungan total (DRY)
+    supaya total selalu memakai filter yang sama dengan barisnya.
+    validate_status=False hanya untuk jalur berfilter yang gerbang
+    keberadaannya dinilai sesudah statement halaman (putaran 543):
+    urutan galat lama menaruh 404 filter sebelum 422 status."""
+    if validate_status:
+        _require_job_status(status)
     from sqlalchemy import func
 
     # count() bukan count(id): PK non-null, hasil sama, index-only
@@ -1044,41 +1154,46 @@ def _jobs_stmt(scope: Scope, *, status: str | None, olt_id: int | None,
     return stmt
 
 
-async def _validate_job_filters(db: AsyncSession, scope: Scope, *,
-                                olt_id: int | None,
-                                onu_id: int | None) -> tuple[int | None, int | None]:
-    """Filter olt_id/onu_id eksplisit wajib nyata dalam scope.
+def _job_filter_gates(scope: Scope, *, olt_id: int | None,
+                      onu_id: int | None):
+    """Gerbang keberadaan filter olt_id/onu_id sebagai ekspresi
+    EXISTS ter-scope yang ikut statement halaman (putaran 543 E).
 
-    Mengembalikan pasangan id kanonis (hasil payload_id): pemanggil
-    wajib memakai nilai kembalian ini untuk statement-nya, bukan
-    nilai aslinya. Bentuk lama membuang hasil kanonisasi sehingga
-    string digit pemanggil non-router ("5") lolos probe lalu tiba
-    mentah di perbandingan kolom bigint _jobs_stmt (galat encoding
-    parameter), pola yang sudah ditutup putaran 121/151 di daftar
-    lain (putaran 154).
-
-    Tanpa ini `GET /api/jobs?olt_id=<hantu>` menjawab daftar kosong
-    seolah OLT itu tidak pernah punya job, padahal id-nya yang salah
+    Filter eksplisit wajib nyata dalam scope: tanpa gerbang ini
+    `GET /api/jobs?olt_id=<hantu>` menjawab daftar kosong seolah
+    OLT itu tidak pernah punya job, padahal id-nya yang salah
     atau milik tenant lain (di luar cakupan = 404, pola yang sama
     dengan daftar VLAN/speed profile). ONU ter-soft-delete tetap
-    lolos: history job-nya memang masih ada dan terfilter per onu_id
-    dari Detail ONU arsip.
+    lolos: history job-nya memang masih ada dan terfilter per
+    onu_id dari Detail ONU arsip.
 
-    Kedua probe dinilai dalam satu statement UNION ALL berlabel
-    (putaran 117 E, pola _validate_filter_existence putaran 108):
-    bentuk lama membayar dua round trip berurutan pada tiap muat
-    daftar job berfilter ganda. Urutan galat tidak berubah: bentuk
-    olt_id dinilai dulu (422), lalu keberadaan OLT (404), lalu
-    bentuk onu_id (422), lalu keberadaan ONU (404) — galat bentuk
-    onu_id ditunda sampai keberadaan OLT dinilai, persis rangkaian
-    lama."""
-    checks: list[tuple[str, object]] = []
+    Bentuk lama menilai kedua probe dalam statement UNION ALL
+    berlabel terpisah (putaran 117 E) sebelum statement CTE
+    halaman+total: daftar job berfilter yang dipolling Detail
+    ONU/OLT membayar dua round trip baca per muat dari snapshot
+    berbeda, dan OLT/ONU yang dicabut aksesnya di antara probe
+    dan halaman tetap menyajikan halamannya. Kini gerbangnya dua
+    kolom EXISTS di ekor baris pembawa total statement yang sama
+    (CTE total selalu menghasilkan minimal satu baris, jadi ekor
+    paginasi kosong pun membawa putusannya); filter yang tidak
+    dipasang gerbangnya literal True supaya bentuk baris seragam.
+
+    Mengembalikan (olt_id, onu_id, galat_bentuk_onu, ekspresi
+    gerbang): id kanonis hasil payload_id wajib dipakai statement
+    halaman, bukan nilai aslinya (string digit pemanggil
+    non-router "5" sebelumnya tiba mentah di perbandingan kolom
+    bigint, putaran 154). Galat bentuk onu_id ditunda sampai
+    keberadaan OLT dinilai, persis urutan galat lama: bentuk
+    olt_id (422), keberadaan OLT (404), bentuk onu_id (422),
+    keberadaan ONU (404); onu_id yang bentuknya rusak tidak ikut
+    filter maupun gerbang statement halaman."""
     onu_shape_error: Exception | None = None
     if olt_id is not None:
         olt_id = payload_id(olt_id, "olt_id")
-        checks.append(("OLT", scoped(
-            select(literal("OLT").label("label"), Olt.id.label("id"))
-            .where(Olt.id == olt_id), Olt.id, scope)))
+        olt_gate = exists(scoped(
+            select(Olt.id).where(Olt.id == olt_id), Olt.id, scope))
+    else:
+        olt_gate = literal(True)
     if onu_id is not None:
         from app.models.onu import Onu
 
@@ -1087,66 +1202,33 @@ async def _validate_job_filters(db: AsyncSession, scope: Scope, *,
         # parameter bigint (putaran 115).
         try:
             onu_id = payload_id(onu_id, "onu_id")
-        except Exception as exc:  # diteruskan sesudah probe OLT
+        except Exception as exc:  # diteruskan sesudah gerbang OLT
             onu_shape_error = exc
+            onu_id = None
+            onu_gate = literal(True)
         else:
-            checks.append(("ONU", scoped(
-                select(literal("ONU").label("label"), Onu.id.label("id"))
-                .where(Onu.id == onu_id), Onu.olt_id, scope)))
-    found: set[str] = set()
-    if checks:
-        for label, _found_id in await db.execute(
-                union_all(*[branch for _label, branch in checks])):
-            found.add(str(label))
-    if olt_id is not None and "OLT" not in found:
+            onu_gate = exists(scoped(
+                select(Onu.id).where(Onu.id == onu_id), Onu.olt_id, scope))
+    else:
+        onu_gate = literal(True)
+    return (olt_id, onu_id, onu_shape_error,
+            (olt_gate.label("olt_filter_ok"),
+             onu_gate.label("onu_filter_ok")))
+
+
+def _check_job_filter_gates(gate_row, *, olt_id: int | None,
+                            onu_id: int | None, onu_shape_error,
+                            status: str | None) -> None:
+    """Putusan gerbang _job_filter_gates atas baris pembawa total,
+    urutan galat lama persis, status asing dinilai terakhir."""
+    olt_ok, onu_ok = gate_row
+    if olt_id is not None and not olt_ok:
         raise NotFoundError("OLT not found")
     if onu_shape_error is not None:
         raise onu_shape_error
-    if onu_id is not None and "ONU" not in found:
+    if onu_id is not None and not onu_ok:
         raise NotFoundError("ONU not found")
-    return olt_id, onu_id
-
-
-async def list_jobs(
-    db: AsyncSession,
-    scope: Scope,
-    *,
-    status: str | None = None,
-    olt_id: int | None = None,
-    onu_id: int | None = None,
-    limit: int = 50,
-    offset: int = 0,
-) -> list[Job]:
-    # Cermin router GET /api/jobs (limit 1..200, offset 0..1_000_000)
-    # sebelum filter apa pun menyentuh DB.
-    limit, offset = require_limit_offset(limit, offset, limit_max=200)
-    # Status tak dikenal sebelumnya lolos sebagai filter kesetaraan dan
-    # menjawab daftar kosong: salah ketik terbaca "tidak ada job". Tolak
-    # dengan 422 seperti filter status ONU yang sudah Literal.
-    olt_id, onu_id = await _validate_job_filters(
-        db, scope, olt_id=olt_id, onu_id=onu_id)
-    stmt = _jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id)\
-        .order_by(Job.id.desc()).limit(limit).offset(offset)
-    return list((await db.execute(stmt)).scalars().all())
-
-
-async def count_jobs(db: AsyncSession, scope: Scope, *, status: str | None = None,
-                     olt_id: int | None = None, onu_id: int | None = None) -> int:
-    olt_id, onu_id = await _validate_job_filters(
-        db, scope, olt_id=olt_id, onu_id=onu_id)
-    # Count eksak atas ~147 ribu baris jobs adalah pemindaian
-    # index-only penuh (terukur produksi 2026-12-07: 61,6 ms
-    # tanpa filter menjadi 26,0 ms, status=failed 25,9 ms
-    # menjadi 17,6 ms dengan penalaan paralel lokal transaksi):
-    # penalaan bersama core.db, filter sempit per ONU tetap
-    # serial karena biaya gather-nya masih di atas probe
-    # indeksnya (putaran 144).
-    from app.core.db import set_parallel_scan_tuning
-
-    await set_parallel_scan_tuning(db)
-    stmt = _jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id,
-                      count=True)
-    return int(await db.scalar(stmt) or 0)
+    _require_job_status(status)
 
 
 async def list_jobs_with_total(
@@ -1177,17 +1259,24 @@ async def list_jobs_with_total(
     baris halaman lewat join PK ke CTE halaman. Ekor paginasi
     (halaman kosong pada offset > 0) tetap membawa total: LEFT
     JOIN dari CTE total menghasilkan satu baris berjob NULL,
-    jadi tidak ada hitungan cadangan terpisah dan filter tidak
-    divalidasi kedua kalinya (putaran 117 E)."""
-    page, total_cte = await _jobs_page_ctes(
+    jadi tidak ada hitungan cadangan terpisah. Gerbang
+    keberadaan filter ikut statement ini sebagai dua kolom
+    EXISTS di ekor baris (putaran 543 E), bukan probe terpisah
+    sebelumnya."""
+    page, total_cte, gates, gate_args = await _jobs_page_ctes(
         db, scope, status=status, olt_id=olt_id, onu_id=onu_id,
         limit=limit, offset=offset)
-    stmt = (select(Job, total_cte.c.n)
+    stmt = (select(Job, total_cte.c.n, *gates)
             .select_from(total_cte)
             .outerjoin(page, true())
             .outerjoin(Job, Job.id == page.c.id)
             .order_by(Job.id.desc()))
     rows = list(await db.execute(stmt))
+    # CTE total selalu menghasilkan minimal satu baris pembawa
+    # total+gerbang; baris kosong hanya dari fake tes.
+    _check_job_filter_gates(
+        rows[0][-2:] if rows else (True, True),
+        status=status, **gate_args)
     if not rows:
         return [], 0
     total = int(rows[0][1] or 0)
@@ -1198,14 +1287,26 @@ async def _jobs_page_ctes(db: AsyncSession, scope: Scope, *,
                           status: str | None, olt_id: int | None,
                           onu_id: int | None, limit: int, offset: int):
     """CTE halaman + total daftar job (satu definisi untuk daftar
-    penuh dan daftar ringkas): gerbang paginasi, validasi filter,
+    penuh dan daftar ringkas): gerbang paginasi, gerbang filter,
     penalaan paralel CTE total, dan kedua CTE-nya hidup di sini
-    supaya kedua bentuk daftar tidak pernah menyimpang filternya."""
+    supaya kedua bentuk daftar tidak pernah menyimpang filternya.
+    Mengembalikan (page, total, ekspresi gerbang, argumen putusan
+    gerbang): ekspresi gerbang ditempel pemanggil di ekor select
+    halamannya dan putusannya dinilai _check_job_filter_gates
+    atas baris pembawa total (putaran 543 E)."""
     # Cermin router GET /api/jobs (limit 1..200, offset 0..1_000_000)
     # sebelum filter apa pun menyentuh DB.
     limit, offset = require_limit_offset(limit, offset, limit_max=200)
-    olt_id, onu_id = await _validate_job_filters(
-        db, scope, olt_id=olt_id, onu_id=onu_id)
+    olt_id, onu_id, onu_shape_error, gates = _job_filter_gates(
+        scope, olt_id=olt_id, onu_id=onu_id)
+    if olt_id is None and onu_id is None:
+        # Tanpa filter tidak ada gerbang yang menunggu statement:
+        # galat bentuk onu_id dan status asing dinilai sebelum
+        # penalaan menyentuh DB (putaran 328 F328-4), persis
+        # urutan lama untuk pemanggil non-router.
+        if onu_shape_error is not None:
+            raise onu_shape_error
+        _require_job_status(status)
     # CTE total adalah count eksak yang sama dengan count_jobs:
     # penalaan paralel lokal transaksi yang sama (putaran 144)
     # membuat CTE total memakai Partial Aggregate paralel,
@@ -1215,13 +1316,19 @@ async def _jobs_page_ctes(db: AsyncSession, scope: Scope, *,
     from app.core.db import set_parallel_scan_tuning
 
     await set_parallel_scan_tuning(db)
+    # Berfilter: status dinilai _check_job_filter_gates sesudah
+    # gerbang keberadaan, urutan galat lama (404 filter sebelum
+    # 422 status); statement halaman menyaring status apa adanya.
     page = (_jobs_stmt(scope, status=status, olt_id=olt_id, onu_id=onu_id,
-                       id_only=True)
+                       id_only=True, validate_status=False)
             .order_by(Job.id.desc()).limit(limit).offset(offset)
             .cte("page"))
     total_cte = _jobs_stmt(scope, status=status, olt_id=olt_id,
-                           onu_id=onu_id, count=True).cte("total")
-    return page, total_cte
+                           onu_id=onu_id, count=True,
+                           validate_status=False).cte("total")
+    gate_args = {"olt_id": olt_id, "onu_id": onu_id,
+                 "onu_shape_error": onu_shape_error}
+    return page, total_cte, gates, gate_args
 
 
 # Kolom daftar ringkas: persis field JobSummaryOut, tanpa payload
@@ -1260,25 +1367,29 @@ async def list_job_summaries_with_total(
     dan halaman tetap ramping bila result masa depan membesar.
     error_message tetap disensor seperti redact_job: kolom itu
     tampil ke semua peran dalam cakupan."""
-    page, total_cte = await _jobs_page_ctes(
+    page, total_cte, gates, gate_args = await _jobs_page_ctes(
         db, scope, status=status, olt_id=olt_id, onu_id=onu_id,
         limit=limit, offset=offset)
-    stmt = (select(*_SUMMARY_COLUMNS, total_cte.c.n)
+    stmt = (select(*_SUMMARY_COLUMNS, total_cte.c.n, *gates)
             .select_from(total_cte)
             .outerjoin(page, true())
             .outerjoin(Job, Job.id == page.c.id)
             .order_by(Job.id.desc()))
     rows = list(await db.execute(stmt))
+    _check_job_filter_gates(
+        rows[0][-2:] if rows else (True, True),
+        status=status, **gate_args)
     if not rows:
         return [], 0
-    total = int(rows[0][-1] or 0)
+    total = int(rows[0][len(_SUMMARY_COLUMNS)] or 0)
     summaries = []
     for row in rows:
         if row[0] is None:
             continue
         summary = JobSummaryOut.model_validate(
             {column.key: value for column, value
-             in zip(_SUMMARY_COLUMNS, row[:-1], strict=True)})
+             in zip(_SUMMARY_COLUMNS, row[:len(_SUMMARY_COLUMNS)],
+                    strict=True)})
         if summary.error_message:
             redacted = redact_secrets(summary.error_message)
             if redacted != summary.error_message:
@@ -1316,9 +1427,23 @@ async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
     # ter-muat tetap sah untuk fail_configuring_onu di bawah;
     # kolom yang berubah ditulis ulang ke instance secara
     # eksplisit sesudah UPDATE, sama seperti sebelumnya.
-    preserved_error_code = ("JobTimeoutError"
-                            if job.error_code == "JobTimeoutError"
-                            else None)
+    preserved_error_code = job_repo.preserved_zombie_error_code(
+        job.error_code)
+    # Percobaan sebelumnya yang bisa sudah menyentuh perangkat
+    # (bukti persisten device_may_be_touched, putaran 299 C2)
+    # bisa sudah menerapkan sebagian perintah ke perangkat;
+    # pembatalan retry-nya adalah penutupan terminal ketiga di
+    # samping mark_failed dan stale-release, dan penanda
+    # divergensinya wajib sama (putaran 295). attempts bukan
+    # bukti itu: kegagalan validasi pra-device terhitung
+    # attempts tetapi tidak menyentuh perangkat, dan shutdown
+    # di tengah handler mengembalikan attempts padahal
+    # perintah bisa sudah terkirim. Bukti itu dinilai dari
+    # baris RETURNING UPDATE di bawah, bukan bacaan get_job
+    # ini (putaran 305 C5): transisi pending->running->pending
+    # di antara bacaan dan UPDATE membuat bukti bacaan basi
+    # dan penanda divergensi hilang.
+    device_touched = job_repo.prior_attempt_may_have_touched_device(job)
     result = await db.execute(
         update(Job)
         .where(Job.id == job.id, Job.status == "pending")
@@ -1326,10 +1451,10 @@ async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
         # sebabnya, sama seperti pembatalan sistem (cancel_pending_for_olt).
         # error_code percobaan sebelumnya dibersihkan: baris terminal
         # batal tidak boleh tampil membawa kode galat retry-nya.
-        # Pengecualian JobTimeoutError (putaran 230 C1): kode itu
-        # bukti thread transport eksekusi timeout masih mungkin
-        # hidup, dan membatalkannya tidak boleh menghapus
-        # jendela zombie bagi job tulis berikutnya.
+        # Pengecualian bukti zombie (putaran 230 C1, 281 C1):
+        # kode itu bukti thread transport eksekusi sebelumnya
+        # masih mungkin hidup, dan membatalkannya tidak boleh
+        # menghapus jendela zombie bagi job tulis berikutnya.
         # Penanda klaim dibersihkan (putaran 224 C2): job
         # pending yang dibatalkan operator tidak menjalankan
         # klaim terakhirnya, dan penanda warisan percobaan
@@ -1340,11 +1465,49 @@ async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
                 error_code=job_repo.cancel_preserved_error_code(),
                 finished_at=now,
                 started_at=None, handler_started_at=None)
+        # RETURNING menilai bukti sentuh perangkat dan
+        # error_code dari baris yang benar-benar dibatalkan
+        # UPDATE ini (putaran 305 C5), pola yang sama dengan
+        # cancel_pending_for_olt: device_may_be_touched tidak
+        # diubah UPDATE ini jadi nilai kembalian adalah bukti
+        # terkini, dan error_code kembalian adalah hasil
+        # cancel_preserved_error_code atas baris terkini.
+        .returning(Job.device_may_be_touched, Job.attempts,
+                   Job.error_code)
         .execution_options(synchronize_session=False)
     )
-    if not result.rowcount:
+    cancelled_row = result.first() \
+        if hasattr(result, "first") else None
+    # Baris RETURNING nyata adalah bukti UPDATE mengenai
+    # baris; hasil tanpa baris nyata (fake tes lama) jatuh
+    # ke rowcount seperti sebelumnya.
+    from sqlalchemy.engine import Row
+
+    if isinstance(cancelled_row, Row):
+        update_hit = True
+    elif isinstance(result.rowcount, int) and result.rowcount >= 0:
+        update_hit = result.rowcount > 0
+    else:
+        update_hit = cancelled_row is not None
+    if not update_hit:
         await db.rollback()
         raise ConflictError("Job status just changed; cancellation rejected")
+    if cancelled_row is not None:
+        # Nilai bertipe sah dari DB menang atas bacaan basi;
+        # fake tes lama tanpa kolom nyata jatuh ke penilaian
+        # bacaan seperti sebelumnya.
+        touched_val = getattr(cancelled_row, "device_may_be_touched", None)
+        attempts_val = getattr(cancelled_row, "attempts", None)
+        if isinstance(touched_val, bool) \
+                or (touched_val is None
+                    and isinstance(attempts_val, int)
+                    and not isinstance(attempts_val, bool)):
+            device_touched = job_repo.prior_attempt_may_have_touched_device(
+                SimpleNamespace(device_may_be_touched=touched_val,
+                                attempts=attempts_val))
+        code_val = getattr(cancelled_row, "error_code", None)
+        if code_val is None or isinstance(code_val, str):
+            preserved_error_code = code_val
     job.status = "cancelled"
     job.error_message = job_repo.OPERATOR_CANCEL_MESSAGE
     job.error_code = preserved_error_code
@@ -1354,6 +1517,14 @@ async def cancel_job(db: AsyncSession, job_id: int, scope: Scope,
     # Authorize yang dibatalkan menutup baris configuring menjadi
     # failed supaya resync/hapus tetap punya jalan (K1).
     await job_repo.fail_configuring_onu(db, job)
+    if device_touched:
+        await job_repo._mark_exhausted_onu_effects(
+            db, [job],
+            write_action="onu.write.cancelled_after_attempt",
+            write_reason=(
+                "operator cancelled a write job after an earlier "
+                "attempt may have partially applied; the device "
+                "state may not match the DB"))
     await db.commit()
     return job
 
@@ -1423,7 +1594,125 @@ STREAM_TICK_TIMEOUT_S = 10.0
 _STREAM_BATCH = 500
 
 
+def _seed_yields_terminal(job, seed_before: datetime) -> bool:
+    """Baris terminal kandidat seed yang tetap harus di-yield.
+
+    Semua kandidat terminal di-yield (putaran 304 A1, menutup
+    sisa C303-2). Klien tidak menginvalidasi query saat SSE
+    tersambung ulang (onopen hanya menandai terhubung), jadi
+    job yang selesai selama koneksi putus lebih lama dari
+    grace 120 detik tidak pernah sampai ke klien bila seed
+    menandainya terkirim diam-diam: tampilan basi dan toast
+    hasil job hilang. Kandidat seed sudah terbatas jendela
+    overlap (STREAM_OVERLAP) lewat _changed_keys, dan yield
+    ekstra hanya invalidasi duplikat yang tidak berbahaya
+    karena klien menilai ulang daftarnya. Job non-terminal
+    tetap ditandai: transisi berikutnya mengubah updated_at
+    dan ter-stream normal. seed_before dipertahankan pada
+    tanda tangan untuk pemanggil; penentu kandidat tetap di
+    pemanggil."""
+    return job.status in _STREAM_TERMINAL
+
+
+# Cache tick bersama stream SSE (putaran 324 E): tiap stream
+# sebelumnya memindai jendela overlap yang sama sendiri tiap
+# detik, jadi C stream berscope sama membayar C pemindaian
+# indeks identik per detik untuk data yang sama. Satu
+# pemindaian per scope per interval tick dibagikan: entri
+# menyimpan awal jendela pindainya, dan permintaan yang
+# jendelanya tercakup (since >= awal jendela entri) dilayani
+# dari entri segar yang sama; permintaan ber-since lebih
+# awal melebarkan pindaian berikutnya ke since-nya. Kunci
+# yang commit sesudah pindaian bersama tertangkap pindaian
+# interval berikutnya, sama seperti tick stream sendiri
+# berikutnya (cadens 1 detik tidak berubah).
+_changed_cache: dict[str, tuple[float, datetime,
+                                list[tuple[int, datetime]]]] = {}
+_changed_cache_lock = asyncio.Lock()
+
+
+# Kunci scope hasil kompilasi di-cache per identitas objek
+# statement (putaran 352 E): _changed_keys dipanggil tiap tick
+# 1 detik per stream dan bentuk lama mengompilasi ulang
+# statement scope yang sama dengan literal_binds tiap tick
+# (terukur sekitar 605 us per kompilasi scope admin biasa),
+# padahal objek scope stream yang sama hidup sampai validasi
+# ulang 60 detik menggantinya. Statement SQLAlchemy diperlakukan
+# tidak berubah sesudah dibuat (where() mengembalikan statement
+# baru), jadi identitas objek adalah kunci yang sah. Entri
+# menyimpan rujukan statement-nya sendiri supaya id() tidak bisa
+# dipakai ulang objek lain selagi entri hidup, dan plafon keras
+# membersihkan seluruh cache bila penuh (pola cache rute
+# middleware putaran 340) supaya scope stream yang sudah mati
+# tidak menumpuk. Kegagalan kompilasi ikut ter-cache sebagai
+# None: kegagalannya deterministik untuk statement yang sama,
+# dan _changed_keys tetap memindai langsung seperti sebelumnya.
+_scope_key_cache: dict[int, tuple[object, str | None]] = {}
+_SCOPE_KEY_CACHE_MAX = 64
+
+
+def _scope_cache_key(scope: Scope) -> str | None:
+    if scope is None:
+        return "all"
+    cached = _scope_key_cache.get(id(scope))
+    if cached is not None and cached[0] is scope:
+        return cached[1]
+    try:
+        key: str | None = str(scope.compile(
+            compile_kwargs={"literal_binds": True}))
+    except Exception:
+        key = None
+    if len(_scope_key_cache) >= _SCOPE_KEY_CACHE_MAX:
+        _scope_key_cache.clear()
+    _scope_key_cache[id(scope)] = (scope, key)
+    return key
+
+
 async def _changed_keys(since: datetime, scope: Scope) -> list[tuple[int, datetime]]:
+    key = _scope_cache_key(scope)
+    if key is None:
+        return await _changed_keys_scan(since, scope)
+    now_mono = asyncio.get_running_loop().time()
+    entry = _changed_cache.get(key)
+    if entry is not None and now_mono - entry[0] < STREAM_INTERVAL_S\
+            and entry[1] <= since:
+        return [(job_id, updated_at) for job_id, updated_at in entry[2]
+                if updated_at > since]
+    async with _changed_cache_lock:
+        now_mono = asyncio.get_running_loop().time()
+        entry = _changed_cache.get(key)
+        if entry is not None and now_mono - entry[0] < STREAM_INTERVAL_S\
+                and entry[1] <= since:
+            return [(job_id, updated_at)
+                    for job_id, updated_at in entry[2]
+                    if updated_at > since]
+        # Jendela pindai selalu `since` pemanggil ini (putaran
+        # 333 C3): bentuk lama min(since, entry[1]) membuat
+        # awal jendela menetap pada pindaian pertama scope itu
+        # selamanya — tiap pindai menyimpan ulang jendela lama
+        # dengan cap segar, jadi tick SSE per detik memindai
+        # semua job berubah sejak proses mulai, bukan jendela
+        # overlap 35 menit, dan daftar kunci cache tumbuh
+        # tanpa batas. Pemanggil ber-since lebih awal tetap
+        # memindai jendelanya sendiri: entri tersimpan yang
+        # jendelanya lebih sempit tidak memenuhi syarat
+        # entry[1] <= since di atas.
+        window = since
+        # Entri scope yang sudah lama kedaluwarsa dibuang:
+        # TTL cache hanya STREAM_INTERVAL_S, jadi entri
+        # berumur menit adalah scope yang tidak lagi
+        # terhubung dan daftar kuncinya hanya menahan memori.
+        for stale_key in [k for k, v in _changed_cache.items()
+                          if now_mono - v[0] > 300]:
+            del _changed_cache[stale_key]
+        keys = await _changed_keys_scan(window, scope)
+        _changed_cache[key] = (
+            asyncio.get_running_loop().time(), window, keys)
+        return [(job_id, updated_at) for job_id, updated_at in keys
+                if updated_at > since]
+
+
+async def _changed_keys_scan(since: datetime, scope: Scope) -> list[tuple[int, datetime]]:
     # Fresh short session per tick: a stream must not hold one transaction open for hours.
     # Fase 1 hanya membaca (id, updated_at): indeks ix_jobs_updated_id
     # melayani pemindaian jendela overlap ini secara index-only,
@@ -1463,11 +1752,19 @@ async def _fetch_jobs(ids: list[int], scope: Scope) -> list[Job]:
     kunci (id, updated_at) itu sebagai terkirim, jadi perubahan
     berikutnya tetap tertangkap tick sesudahnya. Urutan (updated_at, id)
     sama dengan urutan fase 1."""
+    from sqlalchemy.orm import load_only
+
     out: list[Job] = []
     async with SessionLocal() as db:
         for start in range(0, len(ids), _STREAM_BATCH):
             chunk = ids[start:start + _STREAM_BATCH]
-            stmt = scoped(select(Job).where(Job.id.in_(chunk)), Job.olt_id, scope)
+            # Frame SSE adalah JobOut utuh + updated_at penanda
+            # terkirim/urutan; kolom klaim internal tidak ikut
+            # terbaca per frame (putaran 597).
+            stmt = scoped(
+                select(Job).options(load_only(
+                    *_JOB_DISPLAY_COLUMNS, Job.updated_at))
+                .where(Job.id.in_(chunk)), Job.olt_id, scope)
             out.extend((await db.execute(stmt)).scalars().all())
     out.sort(key=lambda job: (job.updated_at, job.id))
     return out
@@ -1516,8 +1813,19 @@ async def _stream_viewer(user_id: int) -> User | None:
     tidak bisa mengirim header Authorization, dan butuh token SSE khusus
     berumur pendek untuk benar-benar menutupnya.
     """
+    # Kolom yang benar-benar dinilai validasi ulang + scope +
+    # redaksi frame (role, admin_id, is_active, deleted_at,
+    # must_change_password sejak putaran 600): entitas penuh
+    # ikut menarik password_hash dan email tiap 60 detik per
+    # stream fallback (putaran 276 E).
+    from sqlalchemy.orm import load_only
+
     async with SessionLocal() as db:
-        return await db.get(User, user_id)
+        return await db.scalar(
+            select(User).options(load_only(
+                User.role, User.admin_id, User.is_active,
+                User.deleted_at, User.must_change_password)).where(
+                    User.id == user_id))
 
 
 async def _revalidate_stream_token(token: str) -> tuple[User | None, Scope]:
@@ -1533,9 +1841,11 @@ async def _revalidate_stream_token(token: str) -> tuple[User | None, Scope]:
     keduanya diperiksa di sini, stream yang sedang berjalan akan berhenti
     sendiri (exp: tiap 120 detik; terpakai: seketika). Yang menghentikan
     stream dari sini adalah user nonaktif/dihapus, password diubah
-    (klaim ph tidak cocok), atau logout sesudah token diterbitkan (epoch
-    pencabutan T5). Token akses biasa ditolak di sini
-    (decode_sse_token memeriksa typ).
+    (klaim ph tidak cocok), logout sesudah token diterbitkan (epoch
+    pencabutan T5), atau must_change_password menyala (putaran 600:
+    flag bisa menyala tanpa ganti password, jadi klaim ph saja tidak
+    menghentikan stream sesi berpassword sementara). Token akses
+    biasa ditolak di sini (decode_sse_token memeriksa typ).
     """
     try:
         payload = decode_sse_token(token, verify_exp=False)
@@ -1544,15 +1854,23 @@ async def _revalidate_stream_token(token: str) -> tuple[User | None, Scope]:
             raise ValueError("Invalid token sub claim")
     except Exception:
         return None, None
+    # Baris User + epoch pencabutan dalam satu statement
+    # (user_and_revocation_state, pola jalur autentikasi):
+    # bentuk lama membayar db.get(User) lalu db.get(Setting)
+    # berurutan tiap 60 detik per stream. Bagian jti tidak
+    # dinilai di sini (token sudah ditandai terpakai saat
+    # koneksi dibuka), jadi jti diteruskan None. Epoch
+    # pencabutan logout (T5): stream yang sedang berjalan
+    # berhenti pada validasi ulang berikutnya sesudah logout,
+    # bukan hidup tanpa batas waktu (putaran 276 E).
+    from app.services import auth_service
+
     async with SessionLocal() as db:
-        user = await db.get(User, user_id)
-        if user is None or not user.is_active or user.deleted_at is not None:
+        user, _jti_revoked, epoch = \
+            await auth_service.user_and_revocation_state(db, user_id, None)
+        if user is None or not user.is_active or user.deleted_at is not None\
+                or user.must_change_password:
             return None, None
-        # Epoch pencabutan logout (T5): stream yang sedang berjalan
-        # berhenti pada validasi ulang berikutnya sesudah logout,
-        # bukan hidup tanpa batas waktu.
-        from app.services import auth_service
-        epoch = await auth_service.revocation_epoch(db, user.id)
     ph = payload.get("ph")
     if ph is not None and ph != password_token_claim(user.password_hash):
         return None, None
@@ -1588,7 +1906,9 @@ async def stream_job_events(scope: Scope, viewer: User | None = None,
                 else:
                     fresh = await asyncio.wait_for(
                         _stream_viewer(viewer.id), STREAM_TICK_TIMEOUT_S)
-                    if fresh is None or not fresh.is_active or fresh.deleted_at is not None:
+                    if fresh is None or not fresh.is_active\
+                            or fresh.deleted_at is not None\
+                            or fresh.must_change_password:
                         return
                     # Scope dihitung ulang dari user segar, sama seperti jalur
                     # token: tanpa ini, perubahan kepemilikan/akses OLT di
@@ -1613,8 +1933,15 @@ async def stream_job_events(scope: Scope, viewer: User | None = None,
                 candidates = [job_id for job_id, updated_at in keys
                               if updated_at <= seed_before]
                 if candidates:
+                    # Himpunan kandidat dibangun sekali (putaran
+                    # 352 E): bentuk lama set(candidates) di dalam
+                    # syarat comprehension membangun ulang himpunan
+                    # yang sama per kunci, kuadratik terhadap
+                    # kandidat seed (382 job produksi terukur
+                    # sekitar 5 ms per sambungan).
+                    candidate_set = set(candidates)
                     phase1 = {job_id: updated_at for job_id, updated_at in keys
-                              if job_id in set(candidates)}
+                              if job_id in candidate_set}
                     seeded_ids: set[int] = set()
                     for job in await asyncio.wait_for(
                             _fetch_seed_rows(candidates, scope),
@@ -1630,18 +1957,17 @@ async def stream_job_events(scope: Scope, viewer: User | None = None,
                             # pun; unseen fase 1 mengambil keadaan
                             # terbarunya di bawah.
                             continue
-                        finished = getattr(job, "finished_at", None)
-                        if (job.status in _STREAM_TERMINAL
-                                and finished is not None
-                                and finished > seed_before):
-                            # Baru selesai sesudah daftar klien diambil:
-                            # updated_at-nya tua (cap awal transaksi
-                            # handler) tetapi hasil akhirnya belum
-                            # terlihat klien — jangan ditandai, biar
-                            # ter-yield di bawah.
+                        if _seed_yields_terminal(job, seed_before):
+                            # Kandidat terminal selalu di-yield
+                            # (304 A1): klien yang tersambung
+                            # ulang sesudah putus lama tidak
+                            # menginvalidasi query saat onopen,
+                            # jadi hasil akhir ini satu-satunya
+                            # jalan kabar selesainya sampai.
+                            # Jangan ditandai, biar ter-yield
+                            # di bawah.
                             continue
                         sent[(job.id, job.updated_at)] = job.updated_at
-                    candidate_set = set(candidates)
                     for job_id, updated_at in keys:
                         if job_id in candidate_set and job_id not in seeded_ids:
                             # Baris tidak kembali dari fase 2 (scope

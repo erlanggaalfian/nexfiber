@@ -1,10 +1,10 @@
-from fastapi import APIRouter, Depends, Request, Response
+from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.security import OAuth2PasswordBearer
 from pydantic import Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
-from app.core.deps import get_current_user
+from app.core.deps import get_current_user, get_logout_user
 from app.core.exceptions import NotFoundError
 from app.core.security import decode_access_token
 from app.models.user import User
@@ -39,10 +39,17 @@ async def login(
     return TokenResponse(access_token=token)
 
 @router.get("/setup", response_model=SetupStatus)
-async def setup_status(db: AsyncSession = Depends(get_db)) -> SetupStatus:
+async def setup_status(response: Response,
+                       db: AsyncSession = Depends(get_db)) -> SetupStatus:
+    # Status setup menentukan halaman pertama: no-store pola
+    # respons auth lain supaya cache tidak menyajikan
+    # "perlu setup" basi sesudah superadmin pertama dibuat
+    # (putaran 294).
+    response.headers["Cache-Control"] = "no-store"
     return SetupStatus(needed=await auth_service.needs_setup(db))
 
-@router.post("/setup", response_model=TokenResponse)
+@router.post("/setup", response_model=TokenResponse,
+             status_code=status.HTTP_201_CREATED)
 async def setup(body: SetupRequest, response: Response,
                 db: AsyncSession = Depends(get_db)) -> TokenResponse:
     if not await auth_service.needs_setup(db):
@@ -53,19 +60,24 @@ async def setup(body: SetupRequest, response: Response,
 
 @router.post("/logout", status_code=204)
 async def logout(db: AsyncSession = Depends(get_db),
-                 user: User = Depends(get_current_user),
+                 user: User = Depends(get_logout_user),
                  token: str = Depends(oauth2_scheme)) -> None:
     """Logout server-side: jti token ini dicatat di daftar revoked (tabel
     settings) sehingga deps menolaknya pada request berikutnya, meski belum
-    kedaluwarsa. Idempotent: token yang sudah tidak valid tetap dijawab 204
-    bila user-nya masih lolos get_current_user; token tanpa jti (diterbitkan
-    sebelum perubahan ini) tidak punya apa-apa untuk dicatat — ia hanya bisa
-    dicabut lewat ganti password, dan kedaluwarsa sendiri maksimal 8 jam.
-    Frontend tetap harus membuang token dari localStorage-nya sendiri."""
+    kedaluwarsa. Idempotent (putaran 328 F328-1): get_logout_user menerima
+    token bertanda tangan sah yang sudah tercabut oleh logout sebelumnya,
+    jadi klik ganda dan retry menjawab 204, bukan 401; token tanpa jti
+    (diterbitkan sebelum perubahan ini) tidak punya jti untuk dicatat
+    tetapi epoch pencabutan tetap dicatat. Frontend tetap harus membuang
+    token dari localStorage-nya sendiri."""
+    # get_logout_user sudah mendekode token yang sama dengan
+    # sukses, jadi decode ulang ini tidak gagal dalam praktik;
+    # bila gagal, epoch di bawah tetap dicatat (pengguna sudah
+    # teridentifikasi) alih-alih kembali diam tanpa pencabutan.
     try:
         payload = decode_access_token(token)
     except Exception:
-        return
+        payload = {}
     jti, exp = payload.get("jti"), payload.get("exp")
     if isinstance(jti, str) and isinstance(exp, (int, float)):
         await auth_service.record_token_jti(db, auth_service.REVOKED_TOKENS_KEY, jti, exp)

@@ -16,7 +16,7 @@ import re
 from datetime import UTC, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
-from sqlalchemy import ColumnElement, case, func, literal_column
+from sqlalchemy import ColumnElement, case, func, literal_column, or_
 
 from app.core.payload_int import safe_float
 
@@ -24,6 +24,20 @@ from app.core.payload_int import safe_float
 # menolak di bawah -40 sebagai sentinel "belum terukur" (ada ONU
 # working nyata di -30,46 dBm, jadi lantai -30 terlalu tinggi).
 RX_MIN_DBM = -40.0
+# Domain Tx semua penulis (parser _tx_dbm driver, sinkron optik,
+# refresh detail): batas longgar menolak sentinel tanpa menolak
+# laser sah. Jalur baca memakai batas yang sama (putaran 374).
+TX_MIN_DBM = -10.0
+TX_MAX_DBM = 15.0
+# Domain kolom optik pendamping semua penulisnya (sinkron optik,
+# refresh detail, kesehatan OLT): suhu -40..125 C, tegangan gabungan
+# 0..30 V (sinkron 0..10, refresh detail/parser 0..30), arus bias
+# 0..200 mA. Jalur baca memakai batas yang sama (putaran 388,
+# saudara Tx putaran 374).
+TEMPERATURE_MIN_C = -40.0
+TEMPERATURE_MAX_C = 125.0
+VOLTAGE_MAX_V = 30.0
+BIAS_CURRENT_MAX_MA = 200.0
 STRONG_DBM = -8.0
 FAIR_DBM = -25.0
 WEAK_DBM = -27.0
@@ -199,13 +213,38 @@ SEEN_STAMP_MAX_AGE = timedelta(minutes=29)
 
 
 def sync_stamp_stale(stamp, now, max_age) -> bool:
-    """Cap kesegaran perlu ditulis ulang: belum ada, atau lebih tua
-    dari max_age. Cap naive (objek uji) dibaca sebagai UTC."""
+    """Cap kesegaran perlu ditulis ulang: belum ada, lebih tua
+    dari max_age, atau lebih dari max_age di masa depan. Cap
+    naive (objek uji) dibaca sebagai UTC.
+
+    Arah masa depan dinilai juga (putaran 603): cap jauh di
+    depan (jam melompat mundur sesudah cap ditulis, suntingan
+    manual) tidak pernah memenuhi syarat menua sampai masa
+    depannya ditambah max_age lewat, jadi cap mengklaim sinkron
+    yang belum terjadi selama jauhnya cap, melanggar janji cap
+    tidak berbohong lebih dari ambang di atas. Toleransi satu
+    max_age menjaga selisih jam kecil tidak memicu penulisan
+    ulang tiap siklus, pola jendela dua sisi scrub (427) dan
+    sapuan cleanup ACS (307)."""
     if stamp is None:
         return True
     if stamp.tzinfo is None:
         stamp = stamp.replace(tzinfo=UTC)
-    return stamp < now - max_age
+    return stamp < now - max_age or stamp > now + max_age
+
+
+def stamp_stale_clause(col: ColumnElement, now, max_age) -> ColumnElement:
+    """Bayangan SQL sync_stamp_stale untuk UPDATE massal cap.
+
+    Satu definisi untuk kelima situs sync_service (PonPort,
+    still-online, dua cap massal adopsi, pending
+    Unconfigured): salinan or_(is_(None), col < now - ambang)
+    per situs sebelumnya hanya menilai arah belakang dan
+    menyimpang dari helper Python-nya (putaran 603). Kolom
+    NOT NULL (pending Unconfigured) tetap sah dinilai
+    is_(None): predikatnya tidak pernah cocok di sana."""
+    return or_(col.is_(None), col < now - max_age,
+               col > now + max_age)
 
 
 def valid_rx_dbm(dbm: float | None) -> float | None:
@@ -215,7 +254,7 @@ def valid_rx_dbm(dbm: float | None) -> float | None:
     Nilai di luar rentang adalah artefak "belum terukur", bukan
     pengukuran, jadi diperlakukan sebagai tanpa bacaan di histori,
     agregat, dan bucket — satu definisi untuk semua lapisan."""
-    if dbm is None:
+    if dbm is None or isinstance(dbm, bool):
         return None
     # Kolom Numeric mengembalikan Decimal: perbandingan urutan
     # Decimal NaN melempar InvalidOperation (bukan False seperti
@@ -225,7 +264,87 @@ def valid_rx_dbm(dbm: float | None) -> float | None:
     # yang sudah jatuh ke None lewat perbandingan rentang.
     if isinstance(dbm, Decimal) and not dbm.is_finite():
         return None
-    return dbm if RX_MIN_DBM <= dbm < 0 else None
+    if isinstance(dbm, (int, float, Decimal)):
+        return dbm if RX_MIN_DBM <= dbm < 0 else None
+    # Tipe asing (teks rusak, daftar, objek dari baris/pemanggil
+    # korup) sebelumnya meledak TypeError pada perbandingan di
+    # atas dan mengubah daftar/detail/histori ONU menjadi 500,
+    # padahal validator optik lain (valid_tx_dbm dan kawan)
+    # menilai lewat safe_float (putaran 632, pola AttentionRow
+    # putaran 624 yang tertinggal di OnuRow/SignalPoint). Teks
+    # desimal kanonis tetap terbaca seperti jalur astext JSONB;
+    # sisanya tanpa bacaan. Tipe angka asli di atas dikembalikan
+    # apa adanya supaya Decimal kolom Numeric tidak berubah
+    # menjadi float.
+    number = safe_float(dbm)
+    return number if number is not None and RX_MIN_DBM <= number < 0 \
+        else None
+
+
+def valid_tx_dbm(dbm) -> float | None:
+    """Tx sah hanya -10..15 dBm, domain semua penulisnya.
+
+    Kolom optik sengaja tanpa check constraint rentang (artefak
+    warisan ditoleransi jalur baca, putaran 184) dan Rx sudah
+    disanitasi valid_rx_dbm di semua permukaan, tetapi Tx hanya
+    disaring finite: artefak 999,99 dBm tampil sebagai pengukuran
+    dan meracuni rata-rata bucket histori (putaran 374). Nilai di
+    luar domain adalah tanpa bacaan, satu definisi untuk skema
+    respons dan agregat Python; bayangan SQL-nya valid_tx_case.
+    safe_float menolak bool dan non-finite (termasuk Decimal
+    NaN/Infinity warisan) tanpa meledak."""
+    number = safe_float(dbm)
+    return number if number is not None and TX_MIN_DBM <= number <= TX_MAX_DBM else None
+
+
+def valid_temperature_c(value) -> float | None:
+    """Suhu sah hanya -40..125 C dan bukan tepat 0, domain penulisnya.
+
+    Tepat 0 C adalah sentinel belum terukur keluarga DDM: produsen
+    SNMP suhu OLT melewatinya dan kedua penulis suhu ONU
+    mengubahnya menjadi None, jadi baris warisan 0.00 bukan
+    pengukuran. Artefak di luar domain (999 C) sama: tanpa bacaan,
+    bukan fakta (putaran 388). safe_float menolak bool dan
+    non-finite tanpa meledak, pola valid_tx_dbm."""
+    number = safe_float(value)
+    return number if number is not None and number != 0 \
+        and TEMPERATURE_MIN_C <= number <= TEMPERATURE_MAX_C else None
+
+
+def valid_voltage_v(value) -> float | None:
+    """Tegangan sah hanya (0, 30] V, gabungan domain penulisnya.
+
+    Tepat 0 V sentinel belum terukur yang kedua penulis ubah
+    menjadi None; batas atas gabungan sinkron (10 V) dan refresh
+    detail/parser (30 V) supaya bacaan sah penulis mana pun tidak
+    dibuang jalur baca (putaran 388)."""
+    number = safe_float(value)
+    return number if number is not None and 0 < number <= VOLTAGE_MAX_V \
+        else None
+
+
+def valid_bias_current_ma(value) -> float | None:
+    """Arus bias sah hanya 0..200 mA, domain kedua penulisnya.
+
+    Berbeda dari suhu/tegangan, 0 mA ditulis apa adanya kedua
+    penulis (tanpa sentinel), jadi jalur baca mempertahankannya
+    (putaran 388)."""
+    number = safe_float(value)
+    return number if number is not None \
+        and 0 <= number <= BIAS_CURRENT_MAX_MA else None
+
+
+def valid_tx_case(col: ColumnElement, extra=None) -> ColumnElement:
+    """CASE SQL: nilai kolom Tx bila dalam domain penulis, selain
+    itu NULL. Bayangan SQL valid_tx_dbm untuk rata-rata bucket:
+    NaN Postgres lebih besar dari semua angka sehingga gagal batas
+    atas, kedua Infinity gagal salah satu batas (putaran 374).
+    extra adalah predikat tambahan pemanggil (mis. bukan salinan
+    status_change pada rata-rata bucket, putaran 576)."""
+    cond = (col >= TX_MIN_DBM) & (col <= TX_MAX_DBM)
+    if extra is not None:
+        cond = cond & extra
+    return case((cond, col))
 
 
 def finite_case(col: ColumnElement) -> ColumnElement:
@@ -240,6 +359,19 @@ def finite_case(col: ColumnElement) -> ColumnElement:
     (termasuk Infinity), jadi abs(col) < Infinity menyaring NaN
     dan kedua Infinity sekaligus."""
     return case((func.abs(col) < literal_column("'Infinity'::numeric"), col))
+
+
+def valid_rx_case(col: ColumnElement) -> ColumnElement:
+    """CASE SQL: nilai kolom Rx bila sah, selain itu NULL.
+
+    Bayangan SQL valid_rx_dbm untuk kunci sortir: artefak di luar
+    domain sah (>= 0, < -40, NaN/Infinity warisan) tampil sebagai
+    tanpa bacaan, jadi kunci sortirnya wajib NULL supaya
+    nulls_last menaruhnya di ujung. Kolom mentah menaruh artefak
+    >= 0 dan NaN (di Postgres lebih besar dari semua angka) di
+    baris teratas sortir menurun dan artefak < -40 di baris
+    teratas sortir menaik (putaran 356)."""
+    return case(((col >= RX_MIN_DBM) & (col < 0), col))
 
 
 def rx_bucket(dbm: float | None) -> str:

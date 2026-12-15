@@ -12,10 +12,11 @@ import {
   Cube, Gauge, IdentificationCard, MapPin, Network, PhoneCall,
   PhoneDisconnect, PlugsConnected, Power, Prohibit, Swap, Tag, Television, Trash, WifiHigh,
 } from "@phosphor-icons/react";
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { ApiError, type OnuDetail } from "../../../lib/api";
 import { actionTitle } from "../../../lib/actionTitles";
 import { JobTrace, inkText, mutedText } from "../../crud";
+import { kindIs } from "../../data";
 import {
   useOnuAction, type ActionKind, type ActionResult, type LocationBody,
 } from "../../../lib/onuActions";
@@ -93,8 +94,8 @@ export type ModalOnu = {
   onu_mode: string | null;
   wan_mode: string | null;
   /** Asal nilai mode: `default` = bawaan backend, belum terbaca CLI. */
-  onu_mode_source?: "cli" | "default";
-  wan_mode_source?: "cli" | "default";
+  onu_mode_source?: "cli" | "default" | "tr069";
+  wan_mode_source?: "cli" | "default" | "tr069";
   /** VLAN WAN nyata device (kolom `wan_vlan`), bukan diambil dari daftar VLAN terpasang. */
   wan_vlan?: number | null;
   pppoe_username?: string | null;
@@ -102,6 +103,17 @@ export type ModalOnu = {
   pppoe_password?: string | null;
   config_method?: string | null;
   wan_ip_address?: string | null;
+  /** OLT nonaktif (putaran 282): aksi perangkat ditolak backend
+   *  409, jadi modalnya terhalang beralasan di muka. */
+  olt_is_active?: boolean;
+  /** Trio statis tersimpan (putaran 282) untuk prefill modal
+   *  Mode ONU dan Mgmt IP; null = belum terbukti. */
+  wan_subnet_mask?: string | null;
+  wan_gateway?: string | null;
+  wan_dns?: string | null;
+  wan_dns_secondary?: string | null;
+  mgmt_subnet_mask?: string | null;
+  mgmt_gateway?: string | null;
   mgmt_ip_mode: string | null;
   mgmt_vlan?: number | null;
   wan_remote_access?: boolean;
@@ -115,14 +127,30 @@ export type ModalOnu = {
   splitter_port: number | null;
   name: string | null;
   customer_name: string | null;
+  /* Customer ID tersimpan (putaran 379): diteruskan ke
+     LocationModal sebagai nilai awal field Customer ID. */
+  customer_id: string | null;
   address: string | null;
   contact: string | null;
   latitude: number | null;
   longitude: number | null;
   attached_vlans: number[];
+  /** Nomor VLAN primer ONU (`vlan_number` detail): gerbang egress
+   *  eth/wifi backend menghitung pemakaian ONU ini sendiri sebagai
+   *  bukti, jadi VLAN primer/terpasang tetap boleh dipilih walau
+   *  `has_egress` penambahan false (putaran 280). */
+  primary_vlan?: number | null;
+  /** Indeks service-port tercatat (`index_recorded` Detail ONU):
+   *  false menahan pengurangan Attached VLANs (putaran 280). */
+  service_index_recorded?: boolean;
   /** Konfigurasi port terakhir ditulis Nexfiber (lihat OnuDetail.port_configs);
    *  diteruskan apa adanya ke modal Eth/WiFi sebagai `current`. */
   port_configs?: OnuDetail["port_configs"];
+  /** Hasil parse description device (putaran 285): petunjuk
+   *  fallback LocationModal untuk Address/Zone/Splitter,
+   *  sejajar kartu identitas yang menampilkannya saat
+   *  master kosong. */
+  device_metadata?: { zone?: string | null; address?: string | null; splitter?: string | null } | null;
 };
 
 export function OnuActionModals(
@@ -135,7 +163,17 @@ export function OnuActionModals(
     onDone?: (kind: string, r: ActionResult | null) => void;
   },
 ) {
-  const { actions, options, run, location, support } = useOnuAction(onu.id);
+  const { actions, options, run, location, support } = useOnuAction(onu.id, state !== null);
+  /* Callback mutasi milik instance ONU lama tidak boleh
+     mengisi job/galat atau memanggil onDone di halaman ONU
+     baru sesudah navigasi: instance ini di-key per onu.id
+     di halaman, dan penjaga mounted membungkam callback
+     yang tiba sesudah unmount (putaran 285). */
+  const mountedRef = useRef(true);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => { mountedRef.current = false; };
+  }, []);
   const [err, setErr] = useState<string | null>(null);
   /** Job yang baru dibuat dari kind job — modal tidak ditutup sampai pengguna
    *  menutup dialog status job ini, supaya sukses/gagal job benar-benar terlihat
@@ -151,6 +189,7 @@ export function OnuActionModals(
     setErr(null);
     run.mutate({ kind, body }, {
       onSuccess: (r) => {
+        if (!mountedRef.current) return;
         // ok:false = HTTP 200 dengan hasil gagal (OLT menolak perintah): modal
         // TETAP terbuka dengan error menonjol, bukan ditutup sebagai sukses.
         if (!r.ok) { setErr(r.detail ?? "The OLT rejected the command"); return; }
@@ -160,14 +199,14 @@ export function OnuActionModals(
         if (r.job_id != null) { setJob({ kind, r }); return; }
         onDone?.(kind, r); close();
       },
-      onError: fail,
+      onError: (e) => { if (mountedRef.current) fail(e); },
     });
   };
   const saveLocation = (body: LocationBody) => {
     setErr(null);
     location.mutate(body, {
-      onSuccess: () => { onDone?.("location", null); close(); },
-      onError: fail,
+      onSuccess: () => { if (!mountedRef.current) return; onDone?.("location", null); close(); },
+      onError: (e) => { if (mountedRef.current) fail(e); },
     });
   };
 
@@ -181,6 +220,12 @@ export function OnuActionModals(
   // Keadaan query pilihan diteruskan ke modal pemakainya: selama
   // pending, daftar kosong berarti memuat, bukan kosong atau
   // stale (pola OptionsState putaran 124, putaran 125).
+  /* VLAN yang sudah terpasang/primer di ONU ini: gerbang egress
+     eth/wifi backend menghitung pemakaian ONU ini sendiri,
+     jadi nomor ini tetap boleh dipilih di modal port walau
+     has_egress penambahan false (putaran 280). */
+  const installedVlans = [...onu.attached_vlans,
+    ...(onu.primary_vlan != null ? [onu.primary_vlan] : [])];
   const optionsState = {
     isPending: options.isPending,
     error: options.error?.message ?? null,
@@ -210,19 +255,28 @@ export function OnuActionModals(
      galat penuh hanya untuk kegagalan muat pertama tanpa data. */
   const supportErr = failedSupport && failedSupport.data !== undefined ? {
     supportError: `Failed to load action data: ${failedSupport.error?.message ?? "unknown error"}`,
-    onRetrySupport: () => { actions.refetch(); options.refetch(); },
+    onRetrySupport: () => Promise.all([actions.refetch(), options.refetch()]),
     supportRetryBusy: actions.isFetching || options.isFetching,
   } : undefined;
+  /* OLT nonaktif menolak semua aksi perangkat 409 di backend
+     (job maupun langsung, putaran 282): modalnya terhalang
+     beralasan di muka. External ID murni database (jalur
+     update_info sebelum gerbang OLT) dan lokasi tidak memakai
+     common(), jadi keduanya tetap jalan. */
+  const oltBlocked = onu.olt_is_active === false
+    ? `OLT ${onu.olt_name} is inactive. Enable the OLT before running device actions.`
+    : null;
   const common = (kind: ActionKind) => ({
     supported: sup(kind), note: note(kind), busy: run.isPending, error: err, onClose: close,
     icon: ACTION_ICON[kind], ...supportErr,
+    blockedReason: kind === "external-id" ? null : oltBlocked,
   });
   if (failedSupport && !supportErr) {
     return (
       <ModalShell title={actionTitle(state.kind)} icon={ACTION_ICON[state.kind]}
                   onClose={close} closeLabel="Close"
                   supportError={`Failed to load action data: ${failedSupport.error?.message ?? "unknown error"}`}
-                  onRetrySupport={() => { actions.refetch(); options.refetch(); }} supportRetryBusy={actions.isFetching || options.isFetching}>
+                  onRetrySupport={() => Promise.all([actions.refetch(), options.refetch()])} supportRetryBusy={actions.isFetching || options.isFetching}>
         <p className={mutedText}>
           Action support and form options could not be confirmed yet, so this action cannot be run yet.
         </p>
@@ -249,7 +303,7 @@ export function OnuActionModals(
     case "attached-vlans":
       return (
         <AttachedVlansModal {...common("attached-vlans")} options={options.data} optionsState={optionsState}
-          current={onu.attached_vlans}
+          current={onu.attached_vlans} indexRecorded={onu.service_index_recorded}
           onSubmit={(vlans) => act("attached-vlans", { vlans })} />
       );
     case "onu-mode":
@@ -269,22 +323,28 @@ export function OnuActionModals(
             wan_mode_source: onu.wan_mode_source,
             pppoe_username: onu.pppoe_username,
             pppoe_password: onu.pppoe_password,
-            config_method: onu.config_method === "tr069" ? "tr069" : "omci",
+            config_method: kindIs(onu.config_method, "tr069") ? "tr069" : "omci",
             wan_ip: onu.wan_ip_address ?? null,
+            wan_subnet_mask: onu.wan_subnet_mask ?? null,
+            wan_gateway: onu.wan_gateway ?? null,
+            wan_dns: onu.wan_dns ?? null,
+            wan_dns_secondary: onu.wan_dns_secondary ?? null,
             wan_remote_access: onu.wan_remote_access ? "any" : "disabled",
           }}
           onSubmit={(body) => act("onu-mode", { ...body })} />
       );
     case "location":
       return (
-        <LocationModal options={options.data} optionsState={optionsState} busy={location.isPending} error={err} onClose={close} {...supportErr}
+        <LocationModal options={options.data} optionsState={optionsState} busy={location.isPending} error={err} onClose={close} deviceName={onu.name} descriptionMeta={onu.device_metadata} {...supportErr}
           supported={options.isPending ? null : true}
           icon={ACTION_ICON["location"]}
           current={{
             zone_id: onu.zone_id, splitter_id: onu.splitter_id, splitter_port: onu.splitter_port,
-            // Nama tampil di info adalah customer_name ?? name (nama dari
-            // OLT); formulir harus menunjukkan nama yang sama, bukan kosong.
-            customer_name: onu.customer_name ?? onu.name,
+            /* Formulir mulai dari customer_name saja
+               (putaran 283): nama OLT sebagai petunjuk,
+               bukan ikut tersimpan sebagai nama master
+               saat field lain diubah. */
+            customer_name: onu.customer_name, customer_id: onu.customer_id,
             address: onu.address, contact: onu.contact,
             latitude: onu.latitude, longitude: onu.longitude,
           }}
@@ -293,15 +353,16 @@ export function OnuActionModals(
     case "eth-port":
       return (
         <EthPortModal {...common("eth-port")} options={options.data} optionsState={optionsState}
+          installedVlans={installedVlans}
           port={state.port} link={state.link}
           current={onu.port_configs?.eth?.[String(state.port)] ?? undefined}
           onSubmit={(body) => act("eth-port", { ...body })} />
       );
     case "wifi-port":
       return (
-        <WifiPortModal {...common("wifi-port")} options={options.data} optionsState={optionsState} port={state.port}
+        <WifiPortModal {...common("wifi-port")} options={options.data} optionsState={optionsState} installedVlans={installedVlans} port={state.port}
           current={onu.port_configs?.wifi?.[String(state.port)] ?? undefined}
-          clearSupported={sup("wifi-clear")}
+          clearSupported={oltBlocked ? false : sup("wifi-clear")}
           onClear={(port) => act("wifi-clear", { port })}
           onSubmit={(body) => act("wifi-port", { ...body })} />
       );
@@ -331,6 +392,8 @@ export function OnuActionModals(
       return (
         <MgmtIpModal {...common("mgmt-ip")} oltId={onu.olt_id}
           current={{ mode: onu.mgmt_ip_mode, ip: onu.ip_address,
+                     subnet: onu.mgmt_subnet_mask ?? null,
+                     gateway: onu.mgmt_gateway ?? null,
                      mgmtVlan: onu.mgmt_vlan ?? null,
                      wanRemote: onu.wan_remote_access ?? false }}
           onSubmit={(body) => act("mgmt-ip", { ...body })} />

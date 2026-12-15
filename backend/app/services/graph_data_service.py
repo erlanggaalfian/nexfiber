@@ -11,6 +11,7 @@ puluhan juta baris menahan lock tabel dan membuat sampler ikut gagal.
 """
 
 import asyncio
+import contextvars
 import logging
 import time
 import uuid
@@ -33,17 +34,19 @@ from sqlalchemy import (
     select,
     text,
     true,
+    tuple_,
     union_all,
     update,
 )
-from sqlalchemy.dialects.postgresql import ARRAY, array, insert
+from sqlalchemy.dialects.postgresql import ARRAY, REGCLASS, array, insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.async_utils import gather_cancel_on_error
 from app.core.exceptions import NotFoundError, ValidationAppError, short_repr
 from app.core.payload_int import payload_id, payload_int, safe_float
 from app.core.rbac import require_manager, require_superadmin, scope_olt_ids
 from app.core.serial import normalize_serial, require_serial
-from app.core.signal import RX_MIN_DBM
+from app.core.signal import RX_MIN_DBM, valid_rx_dbm
 from app.models.olt import Olt, PonPort
 from app.models.onu import (
     Onu,
@@ -74,6 +77,23 @@ SETTING_KEY = "graph_retention"
 # ulang jendela itu. Tanpa penanda, rollup basi untuk jendela lama
 # permanen karena refresh biasa hanya bergerak maju dari jam terakhir.
 DIRTY_PREFIX = "graph_rollup_dirty:"
+# Epoch graph lintas proses (putaran 328 E328-4): satu baris
+# settings yang dinaikkan dalam transaksi yang sama dengan
+# penanda kotor, recompute rollup, dan pembersihan penanda.
+# Generasi cache in-process tidak terlihat proses lain, jadi
+# epoch DB inilah yang membatalkan cache seri/stats proses
+# API sesudah purge/refresh worker commit.
+GRAPH_EPOCH_KEY = "graph_rollup_epoch"
+# Epoch mutasi armada ONU lintas proses (putaran 329 B329-1):
+# trigger DB (migrasi 069) menaikkannya pada INSERT/DELETE/
+# UPDATE created_at/deleted_at tabel onus, dalam transaksi
+# mutasi yang sama. Cache _fleet_arrays memvalidasi epoch
+# ini, jadi ONU yang dibuat/dihapus proses lain (authorize
+# API, delete worker, auto-delete sync, hapus OLT) langsung
+# membatalkan penyebut armada basi tanpa menunggu TTL 30
+# detik. Epoch graph di atas tidak mewakili mutasi tabel
+# ONU, jadi epoch armada berdiri sendiri.
+FLEET_EPOCH_KEY = "onu_fleet_epoch"
 # Pilihan yang boleh dipakai; 0 = retensi otomatis nonaktif (simpan selamanya).
 ALLOWED_DAYS = (0, 7, 14, 30, 60, 90, 180)
 # Trafik 30 hari = nilai yang dulu hardcode di sampler. Sinyal 90 hari: barisnya jauh
@@ -106,6 +126,10 @@ def _require_kinds(kinds) -> None:
         raise ValidationAppError("Graph data type is required")
     for kind in kinds:
         _require_kind(kind)
+    # Duplikat ditolak, bukan didedupe diam-diam (putaran 294,
+    # cermin validator skema GraphDeleteRequest).
+    if len(set(kinds)) != len(kinds):
+        raise ValidationAppError("Graph data types must not contain duplicates")
 
 
 def _require_range(range_key: str) -> None:
@@ -206,6 +230,7 @@ async def set_retention(db: AsyncSession, body: GraphRetention, user: User) -> G
 # yang memakai cache; sesi fake tes selalu menghitung langsung.
 _STATS_COUNT_TTL_S = 300.0
 _stats_count_cache: dict[tuple, tuple[float, int]] = {}
+_stats_count_epoch: dict[tuple, int] = {}
 # Batas entri indeks (sampled_at, onu_id) yang boleh disapu dari
 # satu ujung histori saat mencari ujung ter-scope (putaran 135):
 # ujung ter-scope yang berada di dalam batas ini ditemukan dari
@@ -261,6 +286,7 @@ _STATS_EDGE_SCAN_CAP_NEWEST = 65_536
 # TTL sama dengan cache hitungan; generasi menjaga penyegar latar
 # tidak menyimpan ujung basi sesudah invalidasi penghapusan.
 _stats_oldest_cache: dict[tuple, tuple[float, int, object]] = {}
+_stats_oldest_epoch: dict[tuple, int] = {}
 # Penyegar latar stats (putaran 162 E): TTL cache 300 detik berarti
 # kunjungan Graph Data yang berjarak >5 menit dari kunjungan
 # sebelumnya selalu membayar count dingin (~325-450 ms terukur
@@ -272,11 +298,49 @@ _stats_oldest_cache: dict[tuple, tuple[float, int, object]] = {}
 # dingin. Biaya: satu count gabungan per cakupan per 120 detik.
 _STATS_REFRESH_INTERVAL_S = 120.0
 _stats_refresher_task = None
+# Gerbang permintaan tugas latar Graph Data (putaran 324 E):
+# penyegar stats dan penghangat seri sebelumnya bekerja
+# terus-menerus (8 agregasi seri tiap ~30-60 detik + dua
+# pemindaian histori tiap 120 detik, terukur ±10% satu core
+# dari angka produksi di komentar penghangat) termasuk
+# berhari-hari tanpa ada yang membuka Graph Data dan untuk
+# kombinasi rentang yang tidak pernah dibuka. Permintaan
+# nyata mencatat cap monotonnya di sini; tugas latar hanya
+# memelihara kombinasi yang diminta dalam jendela ini.
+# Kunjungan pertama sesudah idle membayar hitung sinkron
+# sekali (perilaku sebelum ada penghangat), bukan pemanasan
+# semua kombinasi. Seri ter-scope tidak dicatat: penghangat
+# hanya memanaskan cakupan armada.
+_DEMAND_WINDOW_S = 600.0
+_series_demand: dict[tuple[str, str], float] = {}
+_stats_demand_at: float | None = None
+
+
+def _note_series_demand(kind: str, range_key: str) -> None:
+    _series_demand[(kind, range_key)] = time.monotonic()
+
+
+def _note_stats_demand() -> None:
+    global _stats_demand_at
+    _stats_demand_at = time.monotonic()
+
+
+def _series_demanded(kind: str, range_key: str) -> bool:
+    noted = _series_demand.get((kind, range_key))
+    return noted is not None\
+        and time.monotonic() - noted < _DEMAND_WINDOW_S
+
+
+def _stats_demanded() -> bool:
+    return _stats_demand_at is not None\
+        and time.monotonic() - _stats_demand_at < _DEMAND_WINDOW_S
 
 
 def _invalidate_stats_counts() -> None:
     _stats_count_cache.clear()
+    _stats_count_epoch.clear()
     _stats_oldest_cache.clear()
+    _stats_oldest_epoch.clear()
     # Penghapusan baris histori (delete_range/purge) mengubah seri
     # sama seperti hitungan: titik tersimpan tidak boleh menyajikan
     # sampel yang sudah dihapus (putaran 156); generasi naik supaya
@@ -326,7 +390,23 @@ def _bounded_cache_store(cache: dict, key, entry, ttl_s: float) -> None:
         del cache[oldest]
 
 
-def _store_stats_count(key, rows: int, generation: int) -> None:
+def _prune_epoch_sidecar(cache: dict, epochs: dict) -> None:
+    """Pangkas dict epoch samping ke kunci yang masih di cache.
+
+    Cache-nya berplafon keras (putaran 192), tetapi dict epoch
+    samping (putaran 328) sebelumnya tidak pernah dieviksi:
+    kunci seri memuat tuple id ONU cakupan plus tepi bucket
+    30 menit, jadi tiap bucket baru menahan tuple ribuan id
+    selamanya selama proses API hidup (putaran 331 E331-1).
+    Epoch tanpa entri cache tidak pernah dibaca — hit dinilai
+    dari cache dulu — jadi membuangnya tidak mengubah
+    penilaian kesegaran entri yang masih hidup."""
+    for stale in [k for k in epochs if k not in cache]:
+        del epochs[stale]
+
+
+def _store_stats_count(key, rows: int, generation: int,
+                       epoch: int | None = None) -> None:
     # Penjaga generasi yang sama dengan _store_stats_oldest
     # (putaran 210 E): hitungan dingin membayar pemindaian penuh
     # ~300 ms, dan penghapusan histori yang commit di tengah
@@ -346,9 +426,13 @@ def _store_stats_count(key, rows: int, generation: int) -> None:
     _bounded_cache_store(
         _stats_count_cache, key, (time.monotonic(), rows),
         _STATS_COUNT_TTL_S)
+    if epoch is not None:
+        _stats_count_epoch[key] = epoch
+    _prune_epoch_sidecar(_stats_count_cache, _stats_count_epoch)
 
 
-async def _stats_counts(db: AsyncSession, scope_ids) -> dict[str, int]:
+async def _stats_counts(db: AsyncSession, scope_ids,
+                        epoch: int | None = None) -> dict[str, int]:
     """Hitungan baris kedua jenis histori dalam SATU pernyataan.
 
     Bentuk lama menembak satu scalar count per jenis pada tiap muat
@@ -360,12 +444,28 @@ async def _stats_counts(db: AsyncSession, scope_ids) -> dict[str, int]:
     Sesi non-Postgres (fake tes) tidak memakai cache, pola yang
     sama dengan bentuk lama."""
     use_cache = _is_postgres(db)
+    # Epoch DB dibaca sebelum hit dinilai (putaran 328 E328-4):
+    # purge worker menaikkan epoch dalam transaksi penandanya,
+    # jadi hitungan pra-purge tidak disajikan lagi sesudah
+    # penanda dibersihkan hanya karena generasi proses API
+    # tidak berubah. Entri tanpa epoch (disimpan pemanggil
+    # lama/tes langsung ke cache) diterima apa adanya.
+    # Epoch dari stats() dipakai apa adanya (putaran 346 E):
+    # satu bacaan melayani penilaian hit ujung tertua dan
+    # hitungan dalam respons yang sama, jadi keduanya selalu
+    # dinilai terhadap epoch yang sama. Bacaan epoch sesudah
+    # hitung di bawah tetap ada sebagai penjaga purge di
+    # tengah pemindaian.
+    if epoch is None:
+        epoch = await _graph_epoch(db) if use_cache else 0
     out: dict[str, int] = {}
     missing: list[str] = []
     for kind in MODELS:
         if use_cache:
-            hit = _stats_count_cache.get((kind, scope_ids))
-            if hit is not None and time.monotonic() - hit[0] < _STATS_COUNT_TTL_S:
+            key = (kind, scope_ids)
+            hit = _stats_count_cache.get(key)
+            if hit is not None and time.monotonic() - hit[0] < _STATS_COUNT_TTL_S\
+                    and _stats_count_epoch.get(key, epoch) == epoch:
                 out[kind] = hit[1]
                 continue
         missing.append(kind)
@@ -374,12 +474,17 @@ async def _stats_counts(db: AsyncSession, scope_ids) -> dict[str, int]:
         # _stats_edges_scoped): invalidasi penghapusan di tengah
         # pemindaian membuang hasil simpan di bawah, permintaan
         # berikutnya menghitung ulang angka sesudah hapus.
+        # Epoch sesudah hitung wajib sama: purge yang commit di
+        # tengah pemindaian membuat hasil ini potret pra-purge,
+        # dikembalikan ke pemanggil tetapi tidak disimpan.
         generation = _cache_generation
         computed = await _compute_stats_counts(db, scope_ids, missing)
+        epoch_after = await _graph_epoch(db) if use_cache else epoch
         for kind, rows in computed.items():
             out[kind] = rows
-            if use_cache:
-                _store_stats_count((kind, scope_ids), rows, generation)
+            if use_cache and epoch_after == epoch:
+                _store_stats_count((kind, scope_ids), rows, generation,
+                                   epoch)
     return out
 
 
@@ -421,7 +526,8 @@ def _edge_probe(model, *, newest: bool):
             .correlate(Onu).scalar_subquery())
 
 
-async def _stats_edges_all(db: AsyncSession, scope_ids) -> dict[str, tuple]:
+async def _stats_edges_all(db: AsyncSession, scope_ids,
+                           with_sizes: bool = False):
     """Ujung (tertua, terbaru) kedua jenis histori dalam SATU pernyataan.
 
     min()+max() dalam satu agregat memaksa pemindaian seluruh tabel
@@ -466,9 +572,22 @@ async def _stats_edges_all(db: AsyncSession, scope_ids) -> dict[str, tuple]:
     ujung tertua ter-scope di-cache terpisah di _stats_edges_scoped
     (putaran 162 E)."""
     wanted = [(kind, newest) for kind in MODELS for newest in (False, True)]
+    # Ukuran tabel global menumpang statement ujung yang sama
+    # (putaran 565 E): stats() Superadmin sebelumnya membayar
+    # statement pg_total_relation_size tersendiri di samping
+    # statement ujung ini dan statement hitungan, padahal kedua
+    # ukuran adalah nilai skalar tanpa ketergantungan. Hanya
+    # jalur tanpa cakupan yang boleh memintanya (ukuran global
+    # membocorkan volume tenant lain ke pemanggil ter-scope),
+    # dan pemanggil lama tanpa with_sizes menerima bentuk lama.
+    if with_sizes:
+        wanted += [("size", kind) for kind in MODELS]
     computed = await _stats_edges_compute(db, scope_ids, wanted)
-    return {kind: (computed[(kind, False)], computed[(kind, True)])
-            for kind in MODELS}
+    edges = {kind: (computed[(kind, False)], computed[(kind, True)])
+             for kind in MODELS}
+    if not with_sizes:
+        return edges
+    return edges, {kind: computed[("size", kind)] for kind in MODELS}
 
 
 async def _stats_edges_compute(db: AsyncSession, scope_ids,
@@ -485,6 +604,12 @@ async def _stats_edges_compute(db: AsyncSession, scope_ids,
         # Hasilnya identik, termasuk None saat tabel kosong.
         probes = []
         for kind, newest in wanted:
+            if kind == "size":
+                # Ukuran tabel global (putaran 565 E): nama tabel
+                # dari MODELS sendiri, bukan masukan pemanggil.
+                probes.append(func.pg_total_relation_size(cast(
+                    literal(MODELS[newest].__tablename__), REGCLASS)))
+                continue
             model = MODELS[kind]
             order = model.sampled_at.desc() if newest else model.sampled_at.asc()
             probes.append(select(model.sampled_at)
@@ -535,15 +660,20 @@ async def _stats_edges_compute(db: AsyncSession, scope_ids,
     return dict(zip(wanted, row, strict=True))
 
 
-def _store_stats_oldest(key, value, generation: int) -> None:
+def _store_stats_oldest(key, value, generation: int,
+                        epoch: int | None = None) -> None:
     if generation != _cache_generation:
         return
     _bounded_cache_store(
         _stats_oldest_cache, key, (time.monotonic(), generation, value),
         _STATS_COUNT_TTL_S)
+    if epoch is not None:
+        _stats_oldest_epoch[key] = epoch
+    _prune_epoch_sidecar(_stats_oldest_cache, _stats_oldest_epoch)
 
 
-async def _stats_edges_scoped(db: AsyncSession, scope_ids) -> dict[str, tuple]:
+async def _stats_edges_scoped(db: AsyncSession, scope_ids,
+                              epoch: int | None = None) -> dict[str, tuple]:
     """Ujung ter-scope untuk stats(): terbaru selalu dibaca hidup,
     tertua dari cache bila segar (putaran 162 E).
 
@@ -556,12 +686,23 @@ async def _stats_edges_scoped(db: AsyncSession, scope_ids) -> dict[str, tuple]:
     pola cache hitungan."""
     use_cache = _is_postgres(db)
     generation = _cache_generation
+    # Epoch yang sama dengan hitungan stats (putaran 328
+    # E328-4): ujung tertua hanya bergerak saat purge/hapus,
+    # dan purge worker menaikkan epoch DB, jadi ujung
+    # pra-purge tidak berpasangan dengan hitungan pasca-purge.
+    # stats() meneruskan satu bacaan epoch untuk kedua
+    # penilaian hit itu (putaran 346 E); pemanggil langsung
+    # tanpa epoch membaca sendiri seperti sebelumnya.
+    if epoch is None:
+        epoch = await _graph_epoch(db) if use_cache else 0
     oldest: dict[str, object] = {}
     missing_oldest: list[str] = []
     for kind in MODELS:
-        hit = _stats_oldest_cache.get((kind, scope_ids)) if use_cache else None
+        key = (kind, scope_ids)
+        hit = _stats_oldest_cache.get(key) if use_cache else None
         if hit is not None and hit[1] == generation\
-                and time.monotonic() - hit[0] < _STATS_COUNT_TTL_S:
+                and time.monotonic() - hit[0] < _STATS_COUNT_TTL_S\
+                and _stats_oldest_epoch.get(key, epoch) == epoch:
             oldest[kind] = hit[2]
         else:
             missing_oldest.append(kind)
@@ -577,7 +718,8 @@ async def _stats_edges_scoped(db: AsyncSession, scope_ids) -> dict[str, tuple]:
             value = computed[(kind, False)]
             oldest[kind] = value
             if use_cache:
-                _store_stats_oldest((kind, scope_ids), value, generation)
+                _store_stats_oldest((kind, scope_ids), value, generation,
+                                    epoch)
         out[kind] = (oldest[kind], computed[(kind, True)])
     return out
 
@@ -692,29 +834,70 @@ async def _refresh_stats_once(session_factory=None) -> None:
     jadi ujung tertua selalu ikut terhitung; penyimpanannya
     tetap hanya untuk cakupan ter-scope karena cakupan None
     tidak pernah menyimpan ujung tertua."""
+    # Gerbang permintaan (putaran 324 E): tanpa permintaan
+    # stats dalam jendela, pemindaian histori latar hanya
+    # membakar CPU untuk halaman yang tidak dibuka; cache
+    # basi dihitung sinkron pada kunjungan berikutnya.
+    if not _stats_demanded():
+        return
     scopes = {None}
     for _kind, scope_ids in list(_stats_count_cache) + list(_stats_oldest_cache):
         scopes.add(scope_ids)
+    # Tick segar dilewati tanpa sesi (putaran 450 E, pola
+    # penghangat seri 447): bentuk lama memindai kedua tabel
+    # histori penuh tiap tick 120 detik selama permintaan
+    # stats masih dalam jendela, walau jalur sinkron stats()
+    # baru saja menyimpan semua entri dan umurnya jauh dari
+    # TTL 300 detik. Pemindaian hanya wajib bila ada entri
+    # cakupan yang hilang, generasi ujung tertuanya basi, atau
+    # umurnya mencapai TTL - interval tick, titik terakhir
+    # yang masih menjamin entri tidak kedaluwarsa sebelum tick
+    # berikutnya sempat menyegarkannya. Entri yang epoch
+    # DB-nya tertinggal purge worker tetap tidak pernah
+    # disajikan basi: jalur baca stats() menilai epoch dan
+    # menghitung sinkron, tick yang dilewati hanya menunda
+    # pemanasan latarnya sampai ambang umur itu.
+    refresh_age = _STATS_COUNT_TTL_S - _STATS_REFRESH_INTERVAL_S
+    now_mono = time.monotonic()
+    fresh = True
+    for scope_ids in scopes:
+        for kind in MODELS:
+            hit = _stats_count_cache.get((kind, scope_ids))
+            if hit is None or now_mono - hit[0] >= refresh_age:
+                fresh = False
+                break
+            if scope_ids is not None:
+                oldest = _stats_oldest_cache.get((kind, scope_ids))
+                if oldest is None or oldest[1] != _cache_generation \
+                        or now_mono - oldest[0] >= refresh_age:
+                    fresh = False
+                    break
+        if not fresh:
+            break
+    if fresh:
+        return
     generation = _cache_generation
     if session_factory is None:
         from app.core.db import SessionLocal
 
         session_factory = SessionLocal
     async with session_factory() as db:
+        epoch = await _graph_epoch(db)
         counts_by_olt, oldest_by_olt = await _compute_stats_by_olt(db)
-    if generation != _cache_generation:
+        epoch_after = await _graph_epoch(db)
+    if generation != _cache_generation or epoch_after != epoch:
         return
     for scope_ids in scopes:
         for kind in MODELS:
             _store_stats_count(
                 (kind, scope_ids),
                 _scope_count_from_by_olt(counts_by_olt[kind], scope_ids),
-                generation)
+                generation, epoch)
             if scope_ids is not None:
                 _store_stats_oldest(
                     (kind, scope_ids),
                     _scope_oldest_from_by_olt(oldest_by_olt[kind], scope_ids),
-                    generation)
+                    generation, epoch)
 
 
 async def _stats_refresher_loop() -> None:
@@ -769,6 +952,9 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
     """
     # Gerbang peran service cermin router manager (putaran 121).
     require_manager(user)
+    # Permintaan nyata membuka gerbang penyegar latar
+    # (putaran 324 E).
+    _note_stats_demand()
     scope = scope_olt_ids(user)
     # Scope dimaterialisasi sekali: jadi kunci cache hitungan yang
     # persis dan menggantikan subquery IN yang sama di tiga query.
@@ -777,33 +963,38 @@ async def stats(db: AsyncSession, user: User) -> list[GraphStat]:
     # Ukuran tabel global hanya untuk Superadmin: untuk scope terbatas
     # angka itu membocorkan volume tenant lain dan berpasangan
     # menyesatkan dengan hitungan baris ter-scope di sampingnya.
-    # Kedua ukuran dibaca dalam satu pernyataan (putaran 57):
-    # bentuk lama membayar satu round trip per jenis histori.
+    # Kedua ukuran menumpang statement ujung di bawah (putaran
+    # 565 E, menggantikan statement ukuran tersendiri putaran 57).
     sizes: dict[str, int | None] = {}
-    if scope is None:
-        size_stmt = text(
-            "SELECT pg_total_relation_size(CAST(:t0 AS regclass)), "
-            "pg_total_relation_size(CAST(:t1 AS regclass))"
-        ).bindparams(t0=MODELS["traffic"].__tablename__,
-                     t1=MODELS["signal"].__tablename__)
-        traffic_size, signal_size = (await db.execute(size_stmt)).one()
-        sizes = {"traffic": traffic_size, "signal": signal_size}
     # Ujung kedua jenis dalam satu pernyataan (sweep probe gabungan):
     # bentuk lama membayar satu sweep armada per jenis pada tiap muat
     # halaman Graph Data ter-scope. Jalur ter-scope kini membaca
     # ujung terbaru hidup dan ujung tertua dari cache (putaran 162
     # E); tanpa cakupan probe ujung indeksnya sudah <2 ms sehingga
     # bentuk gabungan lama dipertahankan apa adanya.
+    # Satu bacaan epoch untuk penilaian hit ujung tertua dan
+    # hitungan ter-scope (putaran 346 E): bentuk lama membaca
+    # baris settings epoch yang sama dua kali per muat stats,
+    # sekali di _stats_edges_scoped dan sekali di
+    # _stats_counts. Jalur tanpa cakupan tidak menilai hit
+    # ujung tertua, jadi epochnya tetap dibaca _stats_counts
+    # sendiri; sesi non-Postgres tidak memakai cache dan
+    # tidak membaca epoch sama sekali.
+    epoch = None
     if scope_ids == ():
         edges = {}
     elif scope_ids is None:
-        edges = await _stats_edges_all(db, scope_ids)
+        edges, sizes = await _stats_edges_all(
+            db, scope_ids, with_sizes=True)
     else:
-        edges = await _stats_edges_scoped(db, scope_ids)
+        if _is_postgres(db):
+            epoch = await _graph_epoch(db)
+        edges = await _stats_edges_scoped(db, scope_ids, epoch=epoch)
     # Kedua hitungan dalam satu pernyataan (jenis segar dari cache
     # tidak dihitung ulang): bentuk lama membayar satu round trip
     # count per jenis pada tiap muat dingin Graph Data.
-    counts = {} if scope_ids == () else await _stats_counts(db, scope_ids)
+    counts = {} if scope_ids == () else await _stats_counts(
+        db, scope_ids, epoch=epoch)
     out: list[GraphStat] = []
     for kind, model in MODELS.items():
         if scope_ids == ():
@@ -919,25 +1110,47 @@ async def _onu_ids(db: AsyncSession, user: User, olt_id: int | None,
             raise ValidationAppError(
                 f"Serial {onu_serial} is registered on more than one OLT; "
                 "specify olt_id")
-        return select(Onu.id).where(Onu.id == found[0])
-    """Subquery ONU yang boleh disentuh. `None` = semua ONU (Superadmin tanpa filter OLT).
-
-    OLT di luar cakupan dijawab 404, pola sama dengan endpoint ONU/OLT lain (PRD 3.7).
-    """
+        # Daftar konkret, bukan subquery id == id yang baru
+        # ditemukan (putaran 513 E): semua pemanggil aplikasi
+        # langsung mematerialisasi hasil _onu_ids, jadi bentuk
+        # subquery membayar statement kedua per seri per ONU
+        # (12 per halaman grafik) dan per hapus histori serial
+        # hanya untuk membaca kembali id ini.
+        return found
+    # Cakupan tanpa serial/OLT: subquery ONU yang boleh
+    # disentuh, atau None = semua ONU (Superadmin tanpa
+    # filter). OLT di luar cakupan dijawab 404 di cabang
+    # olt_id di bawah, pola endpoint ONU/OLT lain (PRD 3.7).
     scope = scope_olt_ids(user)
     if olt_id is not None:
         # Superadmin (scope None) boleh menyentuh histori OLT yang sudah dihapus:
         # dulu filter deleted_at membuat hapus manual untuk OLT terhapus selalu 404
         # dan, bila retensi diset 0, historinya yatim permanen. Non-superadmin
         # tetap dibatasi scope + OLT yang belum dihapus.
-        if scope is None:
-            allowed = select(Olt.id).where(Olt.id == olt_id)
-        else:
-            allowed = select(Olt.id).where(Olt.id == olt_id, Olt.deleted_at.is_(None),
-                                           Olt.id.in_(scope))
-        if await db.scalar(allowed) is None:
+        # Gerbang dan daftar id dalam satu statement (putaran
+        # 531 E, pola cabang serial putaran 513): bentuk lama
+        # membaca gerbang sebagai scalar terpisah lalu
+        # mengembalikan subquery id yang langsung dimaterialisasi
+        # semua pemanggil, dua statement per seri per OLT,
+        # pratinjau/hapus histori per OLT, dan seri PON. Outer
+        # join membedakan ketiganya dari baris yang sama: tanpa
+        # baris berarti OLT hilang/di luar cakupan (404), baris
+        # ber-Onu NULL berarti OLT sah tanpa ONU (daftar
+        # kosong), sisanya daftar id konkret. ONU terhapus tetap
+        # ikut seperti subquery lama (tanpa saringan
+        # onus.deleted_at) supaya histori-nya tetap terjangkau.
+        stmt = (select(Onu.id, Olt.id)
+                .select_from(Olt)
+                .outerjoin(Onu, Onu.olt_id == Olt.id)
+                .where(Olt.id == olt_id))
+        if scope is not None:
+            stmt = stmt.where(Olt.deleted_at.is_(None),
+                              Olt.id.in_(scope))
+        rows = list(await db.execute(stmt))
+        if not rows:
             raise NotFoundError(f"OLT {olt_id} not found")
-        return select(Onu.id).where(Onu.olt_id == olt_id)
+        return [int(onu_id) for onu_id, _olt_id in rows
+                if onu_id is not None]
     if scope is None:
         return None
     return select(Onu.id).where(Onu.olt_id.in_(scope))
@@ -958,10 +1171,20 @@ def _onu_id_in(db, column, onu_ids, param_name: str = "onu_ids_any"):
     return id_in(db, column, onu_ids, param_name)
 
 
-def _range_filter(model, start: datetime, end: datetime, onu_ids, db=None):
+def _onu_id_not_in(db, column, onu_ids, param_name: str):
+    """Negasi _onu_id_in untuk pengecualian daftar tak tercakup
+    dari bagian rollup (putaran 328 E328-2); None bila daftar
+    kosong/None supaya bentuk statement tidak berubah."""
+    if not onu_ids:
+        return None
+    return ~_onu_id_in(db, column, list(onu_ids), param_name)
+
+
+def _range_filter(model, start: datetime, end: datetime, onu_ids, db=None,
+                  param_name: str = "range_onu_ids"):
     conds = [model.sampled_at >= start, model.sampled_at < end]
     if onu_ids is not None:
-        conds.append(_onu_id_in(db, model.onu_id, onu_ids, "range_onu_ids"))
+        conds.append(_onu_id_in(db, model.onu_id, onu_ids, param_name))
     return conds
 
 
@@ -987,6 +1210,10 @@ async def _write_dirty_marker(db: AsyncSession, start: datetime, end: datetime,
     db.add(Setting(key=key, value=value,
                    description="Jendela rollup graph menunggu hitung ulang"))
     await db.flush()
+    # Epoch naik dalam transaksi penanda yang sama (putaran
+    # 328 E328-4): proses lain melihat epoch baru persis saat
+    # penanda ini commit, sebelum batch hapus pertama.
+    await _bump_graph_epoch(db)
     return key
 
 
@@ -1032,6 +1259,83 @@ async def _dirty_heartbeat(db: AsyncSession, key: str) -> None:
 
 async def _clear_dirty_marker(db: AsyncSession, key: str) -> None:
     await db.execute(delete(Setting).where(Setting.key == key))
+    # Epoch naik dalam transaksi pembersihan yang sama:
+    # cache pra-purge proses lain tidak hidup lagi sesudah
+    # penanda hilang (putaran 328 E328-4).
+    await _bump_graph_epoch(db)
+
+
+async def _setting_epoch(db: AsyncSession, key: str) -> int:
+    """Epoch settings DB lintas proses; 0 pada sesi
+    non-Postgres atau baris epoch belum ada/rusak.
+
+    Sesi fake tes yang menyamar Postgres lewat dialect semu
+    tidak punya scalar/sync_session sesi nyata: epoch 0
+    konsisten untuknya (cache fake memang tidak lintas
+    proses), bukan AttributeError di tengah jalur cache."""
+    if not _is_postgres(db) or not callable(getattr(db, "scalar", None))\
+            or getattr(db, "sync_session", None) is None:
+        return 0
+    value = await db.scalar(
+        select(Setting.value).where(Setting.key == key))
+    return _epoch_from_value(value)
+
+
+def _epoch_from_value(value: object) -> int:
+    """Nilai baris settings epoch -> epoch sah, 0 bila rusak.
+    Satu definisi untuk bacaan epoch satuan dan bacaan gabungan
+    penanda kotor + epoch (putaran 343)."""
+    if isinstance(value, dict):
+        epoch = value.get("epoch")
+        if isinstance(epoch, int) and not isinstance(epoch, bool)\
+                and epoch >= 0:
+            return epoch
+    return 0
+
+
+async def _graph_epoch(db: AsyncSession) -> int:
+    """Epoch graph DB lintas proses (putaran 328 E328-4)."""
+    return await _setting_epoch(db, GRAPH_EPOCH_KEY)
+
+
+async def _fleet_epoch(db: AsyncSession) -> int:
+    """Epoch mutasi armada ONU lintas proses (putaran 329
+    B329-1), dinaikkan trigger DB migrasi 069."""
+    return await _setting_epoch(db, FLEET_EPOCH_KEY)
+
+
+async def _bump_graph_epoch(db: AsyncSession) -> None:
+    """Naikkan epoch graph DB atomik dalam transaksi pemanggil.
+
+    Upsert satu statement: dua penulis bersamaan terserialisasi
+    pada baris epoch yang sama, dan kenaikan hanya terlihat
+    proses lain sesudah transaksi pemanggil commit bersama
+    perubahan yang diwakilinya (penanda/recompute/pembersihan).
+    Sesi non-Postgres melewatinya (cache lintas proses hanya
+    hidup di Postgres nyata)."""
+    if not _is_postgres(db) or getattr(db, "sync_session", None) is None:
+        return
+    # Epoch rusak (teks/float/bool/negatif/raksasa dari edit
+    # manual atau rollback) dinilai 0 seperti pembaca
+    # _setting_epoch (B335-1): cast ::bigint polos meledak di
+    # transaksi pemanggil, sehingga baris turunan cache bisa
+    # memblokir penanda/recompute/pembersihan. Hanya bilangan
+    # bulat non-negatif <=18 digit yang diteruskan ke cast;
+    # sisanya ditulis ulang mulai 1, yang tetap membatalkan
+    # cache lama (pembaca melihat 0 -> 1). Ekspresi yang sama
+    # dipakai trigger epoch armada migrasi 070.
+    await db.execute(text(
+        "INSERT INTO settings (key, value, description, updated_at) "
+        "VALUES (:key, jsonb_build_object('epoch', 1), "
+        ":description, now()) "
+        "ON CONFLICT (key) DO UPDATE SET "
+        "value = jsonb_build_object('epoch', "
+        "(CASE WHEN jsonb_typeof(settings.value->'epoch') = 'number' "
+        "AND settings.value->>'epoch' ~ '^[0-9]{1,18}$' "
+        "THEN (settings.value->>'epoch')::bigint ELSE 0 END) + 1), "
+        "updated_at = now()"),
+        {"key": GRAPH_EPOCH_KEY,
+         "description": "Epoch cache graph lintas proses"})
 
 
 def _parse_dirty_marker(value: object) -> dict | None:
@@ -1042,7 +1346,24 @@ def _parse_dirty_marker(value: object) -> dict | None:
     if not isinstance(value, dict):
         return None
     try:
-        kinds = [k for k in value["kinds"] if k in MODELS]
+        # kinds wajib daftar JSONB seperti onu_ids: dict
+        # {"traffic": 1} sebelumnya terbaca ["traffic"] lewat
+        # iterasi kunci. Duplikat didupe urutan kemunculan
+        # pertama (putaran 477 E): refresh_rollup mengulang
+        # recompute per entri kinds, jadi penanda suntingan
+        # manual berkinds ["traffic"] * 1000 menghitung ulang
+        # jendela yang sama seribu kali per siklus; penulis
+        # sah tidak pernah menulis duplikat. Sapuan berhenti
+        # begitu semua jenis dikenal terkumpul.
+        raw_kinds = value["kinds"]
+        if not isinstance(raw_kinds, list):
+            return None
+        kinds = []
+        for k in raw_kinds:
+            if k in MODELS and k not in kinds:
+                kinds.append(k)
+                if len(kinds) == len(MODELS):
+                    break
         if not kinds:
             return None
         onu_ids = value.get("onu_ids")
@@ -1102,7 +1423,12 @@ def _parse_dirty_marker(value: object) -> dict | None:
             "start": start,
             "end": end,
             "kinds": kinds,
-            "onu_ids": list(onu_ids) if onu_ids is not None else None,
+            # Duplikat onu_ids didupe urutan kemunculan pertama
+            # (putaran 477 E, pola kinds di atas): salinan yang
+            # sama hanya menggembungkan ANY(array) recompute
+            # dan set _marker_blocks per penilaian seri.
+            "onu_ids": (list(dict.fromkeys(onu_ids))
+                        if onu_ids is not None else None),
             "purge_before": purge_before,
             # Penanda lama tanpa fase dianggap ready (perilaku lama).
             "phase": value.get("phase") if value.get("phase") in ("deleting", "ready") else "ready",
@@ -1139,6 +1465,36 @@ async def _dirty_markers(db: AsyncSession) -> list[tuple[str, dict | None]]:
     return [(key, _parse_dirty_marker(value)) for key, value in rows]
 
 
+async def _dirty_markers_and_epoch(
+        db: AsyncSession) -> tuple[list[tuple[str, dict | None]], int]:
+    """(penanda kotor, epoch graph DB) dalam SATU statement.
+
+    Keduanya baris settings yang selalu dinilai bersama pada
+    jalur seri (kurung konsistensi _series_bracket dan penilaian
+    hit cache series): bentuk lama membayar dua round trip
+    berurutan per kurung, dan kurung dibaca dua kali per
+    hitungan segar (putaran 343 E). Satu statement juga membaca
+    keduanya dari potret yang sama, lebih ketat dari dua bacaan
+    berurutan. Sesi fake/non-Postgres mempertahankan bentuk lama
+    persis (_dirty_markers yang bisa dipalsukan tes, epoch 0
+    dari _graph_epoch)."""
+    if not _is_postgres(db) or not callable(getattr(db, "execute", None))\
+            or getattr(db, "sync_session", None) is None:
+        return await _dirty_markers(db), await _graph_epoch(db)
+    rows = (await db.execute(
+        select(Setting.key, Setting.value).where(or_(
+            Setting.key == GRAPH_EPOCH_KEY,
+            Setting.key.startswith(DIRTY_PREFIX, autoescape=True))))).all()
+    markers = []
+    epoch = 0
+    for key, value in rows:
+        if key == GRAPH_EPOCH_KEY:
+            epoch = _epoch_from_value(value)
+        else:
+            markers.append((key, _parse_dirty_marker(value)))
+    return markers, epoch
+
+
 async def _materialize_onu_ids(db: AsyncSession, onu_ids) -> list[int] | None:
     """Subquery cakupan -> daftar id konkret (None tetap None = semua ONU).
 
@@ -1150,9 +1506,13 @@ async def _materialize_onu_ids(db: AsyncSession, onu_ids) -> list[int] | None:
     rollup, agregasi baris, dan kunci fleet (yang mematerialisasinya
     sendiri), jadi satu request bisa membaca potret cakupan yang
     berbeda antar tahap. Daftar kosong sah: tidak ada ONU dalam
-    cakupan, tidak ada yang dihapus/ditampilkan."""
+    cakupan, tidak ada yang dihapus/ditampilkan. Daftar id yang
+    sudah konkret (cabang serial _onu_ids, putaran 513 E)
+    diteruskan apa adanya tanpa menyentuh DB."""
     if onu_ids is None:
         return None
+    if isinstance(onu_ids, (list, tuple)):
+        return [int(i) for i in onu_ids]
     return [int(i) for i in (await db.execute(onu_ids)).scalars().all()]
 
 
@@ -1206,11 +1566,23 @@ async def preview_delete(db: AsyncSession, body, user: User) -> GraphDeleteResul
     # menilai None secara jujur (422 / tanpa filter OLT).
     start, end = _window(getattr(body, "date_from", None),
                          getattr(body, "date_to", None))
+    # Satu snapshot REPEATABLE READ untuk seluruh pratinjau
+    # (putaran 324 E, pola dashboard): _by_olt menembak satu
+    # statement per jenis, dan sampler yang menyisip di antara
+    # keduanya membuat total dua jenis berasal dari dua saat
+    # berbeda. Transaksi sesi sudah dimulai jalur auth, jadi
+    # akhiri dulu (rollback) lalu tetapkan karakteristiknya
+    # sebelum query pertama; viewer disalin sebagai objek
+    # lepas karena rollback meng-expire objek sesi. Hanya
+    # sesi Postgres nyata: fake tes tidak punya transaksi.
+    from app.core.db import begin_read_snapshot
+
+    viewer = await begin_read_snapshot(db, user)
     # Cakupan dimaterialisasi sekali seperti delete_range: _by_olt
     # menembak satu query per jenis, dan subquery cakupan yang sama
     # tidak perlu dievaluasi ulang di tiap jenis.
     onu_ids = await _materialize_onu_ids(
-        db, await _onu_ids(db, user, getattr(body, "olt_id", None),
+        db, await _onu_ids(db, viewer, getattr(body, "olt_id", None),
                            getattr(body, "onu_serial", None),
                            include_deleted=True))
     # Hitungan total diturunkan dari rincian per OLT: FK onu_id
@@ -1235,16 +1607,20 @@ async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     # di-commit sebelum batch hapus pertama, jadi KeyError di tengah
     # loop jenis meninggalkan penanda tanpa penghapusan.
     _require_kinds(getattr(body, "kinds", None))
-    if getattr(body, "confirm", False) is not True:
-        raise ValidationAppError(
-            "Deleting graph data requires explicit confirmation (confirm=true); "
-            "run the preview first, then confirm")
     start, end = _window(getattr(body, "date_from", None),
                          getattr(body, "date_to", None))
     onu_ids = await _materialize_onu_ids(
         db, await _onu_ids(db, user, getattr(body, "olt_id", None),
                            getattr(body, "onu_serial", None),
                            include_deleted=True))
+    # Konfirmasi dinilai sesudah scope cakupan dinilai
+    # (putaran 325 A325-6): olt_id/serial hantu atau di luar
+    # scope menjawab 404, bukan 422 konfirmasi. Tetap
+    # sebelum penanda kotor ditulis di bawah.
+    if getattr(body, "confirm", False) is not True:
+        raise ValidationAppError(
+            "Deleting graph data requires explicit confirmation (confirm=true); "
+            "run the preview first, then confirm")
     kinds = tuple(dict.fromkeys(body.kinds))
     # Penanda kotor di-commit sebelum batch hapus pertama: sesudah titik
     # ini histori mentah bisa hilang sebagian per batch, dan rollup
@@ -1359,6 +1735,35 @@ async def delete_range(db: AsyncSession, body, user: User) -> GraphDeleteResult:
     return GraphDeleteResult(deleted=counts, total=sum(counts.values()), by_olt=by_olt)
 
 
+async def _batch_keys(db: AsyncSession, model, conds: list,
+                      cursor) -> list:
+    """Kunci batch berikutnya: (id, sampled_at, onu_id) terurut
+    (sampled_at, onu_id, id) sesudah kursor, sebanyak BATCH.
+    Perbandingan tupel memakai indeks (sampled_at, onu_id)
+    dengan id sebagai pemutus seri yang unik."""
+    # Rencana kustom dipaksa per batch (putaran 328 E328-5):
+    # rencana generik prepared statement bentuk ber-scope ANY
+    # mengestimasi baris terlalu kecil dan memilih Bitmap
+    # Heap Scan atas seluruh sisa rentang per batch (terukur
+    # EXPLAIN auditor 328: 89 ms dan kerja kuadratik),
+    # sedangkan rencana kustom membaca nilai ANY/kursor
+    # sebenarnya dan memilih Index Scan seek (21 ms). SET
+    # LOCAL hanya transaksi batch ini; parse ulang per batch
+    # jauh di bawah penghematan pemindaian sisa rentang.
+    if _is_postgres(db):
+        await db.execute(text(
+            "SELECT set_config('plan_cache_mode', "
+            "'force_custom_plan', true)"))
+    stmt = select(model.id, model.sampled_at, model.onu_id).where(*conds)
+    if cursor is not None:
+        stmt = stmt.where(
+            tuple_(model.sampled_at, model.onu_id, model.id)
+            > tuple_(*cursor))
+    stmt = stmt.order_by(model.sampled_at, model.onu_id,
+                         model.id).limit(BATCH)
+    return (await db.execute(stmt)).all()
+
+
 async def _delete_batched(db: AsyncSession, model, conds: list,
                           progress: dict | None = None,
                           heartbeat=None) -> int:
@@ -1373,9 +1778,29 @@ async def _delete_batched(db: AsyncSession, model, conds: list,
     sebelum penghapusan selesai.
     """
     total = 0
+    cursor = None
+    swept = False
     while True:
-        ids = select(model.id).where(*conds).limit(BATCH).scalar_subquery()
-        result = await db.execute(delete(model).where(model.id.in_(ids)))
+        # Kursor keyset (sampled_at, onu_id, id) (putaran 325
+        # B325-2): bentuk subquery tanpa kursor memindai ulang
+        # awalan rentang pada tiap batch dan melintasi entri
+        # indeks mati batch sebelumnya sampai autovacuum
+        # membersihkannya, jadi biaya hapus rentang lebar
+        # kuadratik terhadap baris terhapus. Kursor membuat
+        # index scan (sampled_at, onu_id) mulai tepat sesudah
+        # batch terakhir. Sesudah kursor habis, satu sapuan
+        # ulang dari awal menangkap baris yang disisipkan di
+        # belakang kursor selama hapus berjalan.
+        rows = await _batch_keys(db, model, conds, cursor)
+        if not rows:
+            if cursor is not None and not swept:
+                cursor = None
+                swept = True
+                continue
+            return total
+        ids = [r[0] for r in rows]
+        result = await db.execute(
+            delete(model).where(model.id.in_(ids)))
         removed = result.rowcount or 0
         await db.commit()
         total += removed
@@ -1383,7 +1808,12 @@ async def _delete_batched(db: AsyncSession, model, conds: list,
             progress["total"] = total
         if heartbeat is not None:
             await heartbeat()
-        if removed < BATCH:
+        cursor = (rows[-1][1], rows[-1][2], rows[-1][0])
+        if len(rows) < BATCH:
+            if not swept:
+                cursor = None
+                swept = True
+                continue
             return total
 
 
@@ -1404,8 +1834,20 @@ async def _delete_batched_by_olt(db: AsyncSession, model, conds: list,
     """
     total = 0
     per_olt: dict[int, int] = {}
+    cursor = None
+    swept = False
     while True:
-        ids = select(model.id).where(*conds).limit(BATCH).scalar_subquery()
+        # Kursor keyset yang sama dengan _delete_batched
+        # (B325-2): batch berikutnya mulai sesudah kunci
+        # terakhir, bukan memindai ulang awalan mati.
+        rows = await _batch_keys(db, model, conds, cursor)
+        if not rows:
+            if cursor is not None and not swept:
+                cursor = None
+                swept = True
+                continue
+            return total, per_olt
+        ids = [r[0] for r in rows]
         deleted = (delete(model).where(model.id.in_(ids))
                    .returning(model.onu_id).cte("del"))
         stmt = (select(Onu.olt_id, func.count())
@@ -1425,7 +1867,12 @@ async def _delete_batched_by_olt(db: AsyncSession, model, conds: list,
             progress["per_olt"] = dict(per_olt)
         if heartbeat is not None:
             await heartbeat()
-        if removed < BATCH:
+        cursor = (rows[-1][1], rows[-1][2], rows[-1][0])
+        if len(rows) < BATCH:
+            if not swept:
+                cursor = None
+                swept = True
+                continue
             return total, per_olt
 
 
@@ -1600,7 +2047,24 @@ def _value_exprs(kind: str, model):
     histori per-ONU untuk status terburuk bucket.
     """
     if kind == "traffic":
-        return model.in_bps, model.out_bps
+        # Plausibilitas per baris, cermin cabang signal di bawah
+        # (putaran 288): sampler tidak pernah menulis laju di atas
+        # MAX_PLAUSIBLE_BPS, jadi baris di atasnya hanya warisan
+        # lama/suntingan manual. Tanpa saringan per baris, satu
+        # baris 50 Gbps bercampur sebelas sampel sah 10 Mbps
+        # menghasilkan rata-rata bucket sekitar 4 Gbps: sanitasi
+        # sesudah agregasi (_safe_bps) hanya menangkap hasil yang
+        # ikut melewati batas, bukan campuran yang rata-ratanya
+        # lolos. Baris tak plausibel menjadi NULL sebelum
+        # dijumlahkan, jadi bucket berisi sampel sah saja.
+        from app.services.onu_traffic_service import MAX_PLAUSIBLE_BPS
+
+        return (case(((model.in_bps >= 0)
+                       & (model.in_bps <= MAX_PLAUSIBLE_BPS),
+                      model.in_bps)),
+                case(((model.out_bps >= 0)
+                       & (model.out_bps <= MAX_PLAUSIBLE_BPS),
+                      model.out_bps)))
     not_status_change = or_(model.source.is_(None),
                             model.source != "status_change")
     return (case(((model.rx_power_dbm >= RX_MIN_DBM) & (model.rx_power_dbm < 0)
@@ -1681,6 +2145,10 @@ async def recompute_rollup(db: AsyncSession, start: datetime, end: datetime,
     # Vonis cakupan anti-join ikut kosong: baris rollup yang baru
     # ditulis bisa menutup ONU yang vonis tersimpannya "belum tercakup".
     _bump_cache_generation()
+    # Epoch DB naik dalam transaksi recompute yang sama
+    # (putaran 328 E328-4): commit potongan refresh worker
+    # terlihat proses API sebagai epoch baru.
+    await _bump_graph_epoch(db)
     return written
 
 
@@ -1752,6 +2220,10 @@ async def recompute_coarse_rollup(db: AsyncSession, start: datetime,
     # menahan gerbang kasar sampai TTL habis (generasi yang sama
     # dengan probe halus).
     _bump_cache_generation()
+    # Epoch DB naik dalam transaksi recompute yang sama
+    # (putaran 328 E328-4): commit potongan refresh worker
+    # terlihat proses API sebagai epoch baru.
+    await _bump_graph_epoch(db)
     return written
 
 
@@ -1825,6 +2297,46 @@ async def _ensure_rollup_position(db: AsyncSession) -> bool:
     stmt = insert(Setting).values(
         key=ROLLUP_POSITION_KEY, value={"version": 1},
         description="Rollup traffic terpisah per posisi PON sampel")
+    await db.execute(stmt.on_conflict_do_update(
+        index_elements=[Setting.key],
+        set_={"value": {"version": 1},
+              "updated_at": datetime.now(UTC)}))
+    await db.commit()
+    _bump_cache_generation()
+    return True
+
+
+ROLLUP_BPS_CAP_KEY = "graph_rollup_bps_cap_v1"
+
+
+async def _ensure_rollup_bps_cap(db: AsyncSession) -> bool:
+    """Pastikan rollup traffic dibangun dengan saringan plausibilitas
+    per baris (putaran 288).
+
+    Jumlah rollup lama bisa memuat baris warisan di atas
+    MAX_PLAUSIBLE_BPS yang ikut teragregasi sebelum _value_exprs
+    menyaringnya per baris; refresh maju hanya menghitung ulang
+    jendela ekor, jadi bucket lama tetap tercemar tanpa langkah
+    ini. Penanda settings mencatat pembangunan ber-saringan:
+    penanda belum ada berarti baris traffic dibuang dan refresh
+    di bawah membangunnya ulang dari histori mentah (pola
+    _ensure_rollup_position). Selama pembangunan ulang belum
+    menjangkau awal rentang, gerbang rollup menjawab tidak siap
+    dan seri memakai agregasi mentah yang sudah tersaring.
+    Mengembalikan True bila pembangunan ulang dipicu.
+    """
+    row = await db.get(Setting, ROLLUP_BPS_CAP_KEY)
+    value = row.value if row is not None else None
+    version = value.get("version") if isinstance(value, dict) else None
+    if version == 1:
+        return False
+    await db.execute(delete(OnuGraphRollup).where(
+        OnuGraphRollup.kind == "traffic"))
+    await db.execute(delete(OnuGraphRollupCoarse).where(
+        OnuGraphRollupCoarse.kind == "traffic"))
+    stmt = insert(Setting).values(
+        key=ROLLUP_BPS_CAP_KEY, value={"version": 1},
+        description="Rollup traffic tersaring plausibilitas per baris")
     await db.execute(stmt.on_conflict_do_update(
         index_elements=[Setting.key],
         set_={"value": {"version": 1},
@@ -1929,6 +2441,7 @@ async def refresh_rollup(db: AsyncSession, now: datetime | None = None) -> dict[
     coarse_written = 0
     await _ensure_rollup_granularity(db)
     await _ensure_rollup_position(db)
+    await _ensure_rollup_bps_cap(db)
     # Jendela kotor dari hapus manual/purge yang recompute-nya gagal
     # disembuhkan lebih dulu: refresh maju biasa tidak pernah menengok
     # jendela lama, jadi tanpa langkah ini rollup basi permanen.
@@ -2136,6 +2649,7 @@ _coverage_cache: dict[tuple, tuple[float, int, list[int] | None]] = {}
 # menghitung langsung.
 _SERIES_CACHE_TTL_S = 60.0
 _series_cache: dict[tuple, tuple[float, int, list]] = {}
+_series_cache_epoch: dict[tuple, int] = {}
 
 # Penghangat seri armada (putaran 174 E): agregasi seri cakupan
 # penuh membayar pemindaian rollup ~0,5-1,1 detik per (jenis,
@@ -2179,9 +2693,11 @@ def _bump_cache_generation() -> None:
     _rollup_probe_cache.clear()
     _coverage_cache.clear()
     _series_cache.clear()
+    _series_cache_epoch.clear()
 
 
-def _store_series_points(key, points: list, generation: int) -> None:
+def _store_series_points(key, points: list, generation: int,
+                         epoch: int | None = None) -> None:
     if generation != _cache_generation:
         return
     # Kunci per cakupan (termasuk per serial ONU) berplafon keras
@@ -2190,6 +2706,9 @@ def _store_series_points(key, points: list, generation: int) -> None:
     _bounded_cache_store(
         _series_cache, key, (time.monotonic(), generation, points),
         _SERIES_CACHE_TTL_S)
+    if epoch is not None:
+        _series_cache_epoch[key] = epoch
+    _prune_epoch_sidecar(_series_cache, _series_cache_epoch)
 
 
 def _store_coverage(key, result, generation: int) -> None:
@@ -2234,44 +2753,65 @@ async def _warm_series_once(session_factory=None) -> None:
     permintaan berikutnya menghitung sinkron seperti biasa.
     Sesi non-Postgres (fake tes) melewati putaran: cache seri
     memang hanya hidup di sesi Postgres nyata."""
+    end = datetime.now(UTC)
+    edges = _series_warm_edges(end)
+    # Rencana kerja dinilai sebelum sesi dibuka (putaran 447 E):
+    # gerbang permintaan 324 menutup agregasi saat idle dan
+    # entri segar tidak dihitung ulang, tetapi bentuk lama tetap
+    # membuka sesi (checkout pool) tiap tick 30 detik selamanya
+    # tanpa satu pun query, pola yang sudah ditutup penyegar
+    # stats. Sesi hanya dibuka bila ada kombinasi basi yang
+    # benar-benar akan dihitung.
+    plan = []
+    for kind in MODELS:
+        for range_key, (hours, bucket_min) in RANGES.items():
+            # Gerbang permintaan (putaran 324 E): kombinasi
+            # yang tidak diminta dalam jendela tidak
+            # dihangatkan; kunjungan pertamanya menghitung
+            # sinkron seperti sebelum ada penghangat.
+            if not _series_demanded(kind, range_key):
+                continue
+            # Satu hitungan melayani semua kunci tepi yang
+            # basi kombinasi ini (tepi berjalan dan, dekat
+            # pergeseran, tepi berikutnya): jendelanya sama,
+            # hanya kunci tepinya berbeda.
+            stale_keys = []
+            for edge in edges:
+                key = (kind, range_key, None, edge)
+                hit = _series_cache.get(key)
+                if hit is None or hit[1] != _cache_generation\
+                        or time.monotonic() - hit[0]\
+                        >= _SERIES_WARM_REFRESH_AGE_S:
+                    stale_keys.append(key)
+            if stale_keys:
+                plan.append((kind, range_key, hours, bucket_min,
+                             stale_keys))
+    if not plan:
+        return
     if session_factory is None:
         from app.core.db import SessionLocal
 
         session_factory = SessionLocal
-    end = datetime.now(UTC)
-    edges = _series_warm_edges(end)
     async with session_factory() as db:
         if not _is_postgres(db):
             return
-        for kind in MODELS:
-            for range_key, (hours, bucket_min) in RANGES.items():
-                # Satu hitungan melayani semua kunci tepi yang
-                # basi kombinasi ini (tepi berjalan dan, dekat
-                # pergeseran, tepi berikutnya): jendelanya sama,
-                # hanya kunci tepinya berbeda.
-                stale_keys = []
-                for edge in edges:
-                    key = (kind, range_key, None, edge)
-                    hit = _series_cache.get(key)
-                    if hit is None or hit[1] != _cache_generation\
-                            or time.monotonic() - hit[0]\
-                            >= _SERIES_WARM_REFRESH_AGE_S:
-                        stale_keys.append(key)
-                if not stale_keys:
-                    continue
-                generation = _cache_generation
-                try:
-                    points = await _compute_series_points(
-                        db, kind, None, end - timedelta(hours=hours),
-                        end, bucket_min)
-                except Exception:
-                    log.exception(
-                        "penghangatan seri %s %s gagal; permintaan "
-                        "menghitung sinkron seperti biasa",
-                        kind, range_key)
-                    continue
-                for key in stale_keys:
-                    _store_series_points(key, points, generation)
+        for kind, range_key, hours, bucket_min, stale_keys in plan:
+            generation = _cache_generation
+            epoch = await _graph_epoch(db)
+            try:
+                points = await _compute_series_points(
+                    db, kind, None, end - timedelta(hours=hours),
+                    end, bucket_min)
+            except Exception:
+                log.exception(
+                    "penghangatan seri %s %s gagal; permintaan "
+                    "menghitung sinkron seperti biasa",
+                    kind, range_key)
+                continue
+            if await _graph_epoch(db) != epoch:
+                continue
+            for key in stale_keys:
+                _store_series_points(key, points, generation, epoch)
 
 
 async def _series_warmer_loop() -> None:
@@ -2691,8 +3231,18 @@ def _covered_buckets(rows: list, fleet_total: int | None = None,
     4-tuple lama). Seri satu ONU (armada 1, lantai 0,5) tidak pernah
     membuang bucket berukuran 1; bucket tanpa nilai terukur sama sekali
     (rata-rata NULL) selalu gugur. Baris berbentuk (bucket, rata_a,
-    rata_b, jumlah_onu_terukur, jumlah_onu_total); yang dibandingkan
-    adalah terukur (indeks 3)."""
+    rata_b, jumlah_onu_terukur, jumlah_onu_total, terukur_a,
+    terukur_b). Lantai dinilai PER ARAH (putaran 377): terukur
+    gabungan (n_a>0 ATAU n_b>0) meloloskan rata-rata arah yang
+    hanya dari segelintir ONU bila arah lawannya penuh, dan
+    onu_measured gabungan mengklaim cakupan itu untuk kedua arah.
+    Arah di bawah lantai menjadi celah jujur (None) tanpa
+    menjatuhkan arah yang lolos; bucket gugur bila kedua arah
+    gugur. Indeks 3 baris hasil ditulis ulang menjadi cakupan
+    terkecil arah yang tampil, jadi onu_measured tidak pernah
+    melebihkan cakupan arah mana pun yang ditampilkan. Baris
+    lama tanpa cakupan per arah (<= 5 kolom, tes) dinilai dari
+    terukur gabungan seperti sebelumnya."""
     if not rows:
         return rows
     if fleet_total is None:
@@ -2705,24 +3255,40 @@ def _covered_buckets(rows: list, fleet_total: int | None = None,
         if fleet_by_bucket is not None:
             fleet = fleet_by_bucket.get(row[0], fleet_total)
         return fleet / 2
-    return [r for r in rows if r[3] >= floor_of(r) and r[3] > 0]
+    covered = []
+    for r in rows:
+        floor = floor_of(r)
+        if len(r) <= 6:
+            if r[3] >= floor and r[3] > 0:
+                covered.append(r)
+            continue
+        measured_a = int(r[5] or 0)
+        measured_b = int(r[6] or 0)
+        a = r[1] if measured_a >= floor and measured_a > 0 else None
+        b = r[2] if measured_b >= floor and measured_b > 0 else None
+        shown = [m for m, value in ((measured_a, a), (measured_b, b))
+                 if value is not None]
+        if shown:
+            covered.append((r[0], a, b, min(shown), *tuple(r)[4:]))
+    return covered
 
 
 # Larik peristiwa armada (created_at/deleted_at terurut + total
 # aktif) di-cache per cakupan termaterialisasi selama 30 detik, pola
 # yang sama dengan cache probe rollup: halaman Graph Data menembak
 # seri trafik dan sinyal sekaligus, dan tanpa cache tiap panggilan
-# mengulang pemindaian cakupan + sortir yang sama persis. Penyebut
-# basi maksimal 30 detik aman: _points menjaga total tidak pernah di
-# bawah terukur (max(fleet_at, measured)), dan armada hanya berubah
-# saat ONU dibuat/dihapus. Kunci = tuple id cakupan termaterialisasi
-# (None = seluruh armada) sehingga perubahan cakupan tidak pernah
-# menyajikan larik cakupan lain. Penanda kotor rollup sengaja tidak
-# ikut pola ini: ia dibaca segar tiap panggilan _rollup_ready.
-# Hanya sesi Postgres nyata yang memakai cache; sesi fake tes selalu
+# mengulang pemindaian cakupan + sortir yang sama persis. Sejak
+# putaran 329 B329-1 hit cache juga memvalidasi epoch mutasi
+# armada DB (trigger migrasi 069): ONU dibuat/dihapus proses
+# mana pun membatalkan larik basi seketika, TTL 30 detik hanya
+# plafon umur entri yang epoch-nya masih sama. Kunci = tuple id
+# cakupan termaterialisasi (None = seluruh armada) sehingga
+# perubahan cakupan tidak pernah menyajikan larik cakupan lain.
+# Entri berbentuk (cap monoton, epoch armada, larik). Hanya sesi
+# Postgres nyata yang memakai cache; sesi fake tes selalu
 # memindai langsung (pola cache hitungan stats).
 _FLEET_CACHE_TTL_S = 30.0
-_fleet_cache: dict[tuple | None, tuple[float, tuple]] = {}
+_fleet_cache: dict[tuple | None, tuple[float, int, tuple]] = {}
 
 
 async def _fleet_scope_key(db: AsyncSession, onu_ids):
@@ -2744,10 +3310,21 @@ async def _fleet_arrays(db: AsyncSession, onu_ids) -> tuple:
     key = await _fleet_scope_key(db, onu_ids)
     if key == ():
         return 0, [], [], 0
-    if _is_postgres(db):
+    use_cache = _is_postgres(db)
+    # Epoch dibaca sebelum hit dinilai dan sebelum pemindaian:
+    # mutasi armada yang commit di antara baca epoch dan
+    # pemindaian membuat entri tersimpan berlabel epoch lama,
+    # jadi panggilan berikutnya menilai epoch baru dan
+    # memindai ulang (konservatif, tidak pernah menyajikan
+    # larik pra-mutasi sebagai segar). Di dalam snapshot
+    # REPEATABLE READ seri, epoch dan pemindaian membaca
+    # snapshot yang sama persis.
+    epoch = await _fleet_epoch(db) if use_cache else 0
+    if use_cache:
         hit = _fleet_cache.get(key)
-        if hit is not None and time.monotonic() - hit[0] < _FLEET_CACHE_TTL_S:
-            return hit[1]
+        if hit is not None and len(hit) == 3 and hit[1] == epoch\
+                and time.monotonic() - hit[0] < _FLEET_CACHE_TTL_S:
+            return hit[2]
     stmt = select(Onu.created_at, Onu.deleted_at)
     if key is not None:
         stmt = stmt.where(_onu_id_in(db, Onu.id, list(key), "fleet_onu_ids"))
@@ -2767,11 +3344,11 @@ async def _fleet_arrays(db: AsyncSession, onu_ids) -> tuple:
     created_sorted.sort()
     deleted_sorted.sort()
     arrays = (created_none, created_sorted, deleted_sorted, total)
-    if _is_postgres(db):
+    if use_cache:
         # Kunci cache per cakupan (termasuk per serial ONU)
         # berplafon keras (putaran 192).
         _bounded_cache_store(
-            _fleet_cache, key, (time.monotonic(), arrays),
+            _fleet_cache, key, (time.monotonic(), epoch, arrays),
             _FLEET_CACHE_TTL_S)
     return arrays
 
@@ -2872,8 +3449,7 @@ async def _set_series_work_mem(db: AsyncSession) -> None:
     batas tetap tumpah berbatch secara aman. set_config(..., true)
     = SET LOCAL: hanya transaksi permintaan ini, sesi lain tidak
     terpengaruh. Sesi non-Postgres (fake tes) melewatinya."""
-    if _is_postgres(db):
-        await db.execute(text("SELECT set_config('work_mem', '64MB', true)"))
+    await _set_series_tuning(db, None, parallel=False)
 
 
 # Ambang cakupan penalaan paralel seri (putaran 138): di bawah
@@ -2902,16 +3478,42 @@ async def _set_series_parallel(db: AsyncSession, onu_ids,
     ke parallel seq scan atas seluruh rollup. set_config(...,
     true) = SET LOCAL seperti work_mem di atas: hanya transaksi
     permintaan ini. Sesi non-Postgres melewatinya."""
-    if pon is not None or not _is_postgres(db):
+    await _set_series_tuning(db, onu_ids, pon, work_mem=False)
+
+
+async def _set_series_tuning(db: AsyncSession, onu_ids, pon=None, *,
+                             work_mem: bool = True,
+                             parallel: bool = True) -> None:
+    """Penalaan lokal transaksi jalur seri dalam SATU statement.
+
+    Keempat jalur baris seri (mentah, rollup, hibrida, kasar)
+    memasang work_mem dan, untuk cakupan besar non-PON, ketiga
+    kunci paralel di atas. Keduanya set_config(..., true) atas
+    transaksi yang sama dan tidak saling bergantung, jadi bentuk
+    dua statement berurutan membayar satu round trip murni per
+    eksekusi jalur: seri armada teriris menjalankannya pada empat
+    sesi irisan sejajar (delapan statement penalaan untuk empat
+    agregasi) dan penghangat latar membayarnya lagi tiap siklus
+    per kombinasi yang diminta (putaran 507 E). Gerbangnya sama
+    persis dengan dua pembungkus di atas, yang kini mendelegasikan
+    ke definisi ini: sesi non-Postgres tidak memasang apa pun,
+    cakupan kecil dan seri PON hanya work_mem, dan penalaan tetap
+    statement pertama jalur seri."""
+    if not _is_postgres(db):
         return
-    if onu_ids is not None and not (
-            isinstance(onu_ids, (list, tuple, set))
-            and len(onu_ids) >= _SERIES_PARALLEL_MIN_ONUS):
-        return
-    await db.execute(text(
-        "SELECT set_config('max_parallel_workers_per_gather', '4', true), "
-        "set_config('parallel_setup_cost', '100', true), "
-        "set_config('parallel_tuple_cost', '0.01', true)"))
+    configs = []
+    if work_mem:
+        configs.append("set_config('work_mem', '64MB', true)")
+    if parallel and pon is None and (
+            onu_ids is None or (
+                isinstance(onu_ids, (list, tuple, set))
+                and len(onu_ids) >= _SERIES_PARALLEL_MIN_ONUS)):
+        configs.extend((
+            "set_config('max_parallel_workers_per_gather', '4', true)",
+            "set_config('parallel_setup_cost', '100', true)",
+            "set_config('parallel_tuple_cost', '0.01', true)"))
+    if configs:
+        await db.execute(text("SELECT " + ", ".join(configs)))
 
 
 # Cakupan PON untuk seri per PON (P6): (slot, port, id ONU anggota
@@ -2935,7 +3537,8 @@ def _pon_predicate(db: AsyncSession, slot_col, port_col, onu_col,
 
 def _raw_inner_stmt(db: AsyncSession, kind: str, start: datetime,
                     end: datetime, onu_ids, bucket_min: int,
-                    pon: PonScope | None = None):
+                    pon: PonScope | None = None,
+                    param_name: str = "range_onu_ids"):
     """Tingkat dalam agregasi mentah: jumlah+hitungan per (bucket, ONU).
 
     Satu definisi untuk jalur mentah penuh dan bagian mentah jalur
@@ -2944,7 +3547,7 @@ def _raw_inner_stmt(db: AsyncSession, kind: str, start: datetime,
     model = MODELS[kind]
     expr_a, expr_b = _value_exprs(kind, model)
     bucket = func.date_bin(timedelta(minutes=bucket_min), model.sampled_at, EPOCH)
-    where = _range_filter(model, start, end, onu_ids, db)
+    where = _range_filter(model, start, end, onu_ids, db, param_name)
     if pon is not None:
         where.append(_pon_predicate(db, model.slot, model.port,
                                      model.onu_id, pon))
@@ -2968,6 +3571,28 @@ def _raw_inner_stmt(db: AsyncSession, kind: str, start: datetime,
             .group_by(bucket, model.onu_id))
 
 
+def _merge_inner_parts(parts):
+    """Gabungan tingkat dalam dikelompokkan ulang per (bucket, ONU).
+
+    Tingkat luar mengasumsikan tepat satu baris per (bucket, ONU):
+    avg(sum/n) per baris dan measured menghitung baris. Bagian
+    gabungan yang tumpang tindih pada (bucket, ONU) yang sama
+    (ekor mentah dan potong rollup pada bucket di atas 30 menit,
+    tepi kasar pada bucket 720) membuat ONU terhitung dua kali
+    dengan bobot rata-rata parsial yang sama, bukan bobot jumlah
+    sampel (putaran 292; bentuk yang sama dengan pengelompokan
+    ulang _points_via_rollup per ONU). Menjumlahkan sum dan n
+    per (bucket, ONU) mengembalikan satu baris per pasangan
+    tanpa mengubah rata-rata per ONU."""
+    unioned = union_all(*parts).subquery()
+    return (select(unioned.c.bucket, unioned.c.onu_id,
+                   func.sum(unioned.c.sum_a).label("sum_a"),
+                   func.sum(unioned.c.n_a).label("n_a"),
+                   func.sum(unioned.c.sum_b).label("sum_b"),
+                   func.sum(unioned.c.n_b).label("n_b"))
+            .group_by(unioned.c.bucket, unioned.c.onu_id)).subquery()
+
+
 def _outer_series_stmt(inner):
     """Tingkat luar agregasi seri atas baris tingkat dalam (bucket,
     onu_id, sum_a, n_a, sum_b, n_b).
@@ -2981,14 +3606,19 @@ def _outer_series_stmt(inner):
     (_fleet_by_bucket lewat _points), bukan hitungan per bucket ini.
     Rata-rata luar: avg(sum/n) per ONU; cast Float supaya pembagian
     traffic (bigint) tidak terpotong integer per ONU. Baris n=0
-    menghasilkan NULL dan dilewati avg."""
+    menghasilkan NULL dan dilewati avg. Dua kolom terakhir adalah
+    cakupan per arah (terukur_a, terukur_b) untuk lantai per arah
+    _covered_buckets (putaran 377); terukur gabungan dipertahankan
+    di indeks 3 untuk bentuk baris lama."""
     measured = func.count(case((or_(inner.c.n_a > 0, inner.c.n_b > 0), 1)))
+    measured_a = func.count(case((inner.c.n_a > 0, 1)))
+    measured_b = func.count(case((inner.c.n_b > 0, 1)))
     return (select(inner.c.bucket,
                    func.avg(cast(inner.c.sum_a, Float)
                             / func.nullif(inner.c.n_a, 0)),
                    func.avg(cast(inner.c.sum_b, Float)
                             / func.nullif(inner.c.n_b, 0)),
-                   measured, func.count())
+                   measured, func.count(), measured_a, measured_b)
             .group_by(inner.c.bucket).order_by(inner.c.bucket))
 
 
@@ -3008,8 +3638,7 @@ async def _series_rows_raw(db: AsyncSession, kind: str, start: datetime, end: da
     """
     inner = _raw_inner_stmt(db, kind, start, end, onu_ids, bucket_min,
                             pon).subquery()
-    await _set_series_work_mem(db)
-    await _set_series_parallel(db, onu_ids, pon)
+    await _set_series_tuning(db, onu_ids, pon)
     return _clamp_first_bucket(
         list(await db.execute(_outer_series_stmt(inner))), start)
 
@@ -3022,7 +3651,8 @@ def _rollup_onu_filter(db: AsyncSession, onu_ids):
 
 def _rollup_inner_stmt(db: AsyncSession, kind: str, start: datetime,
                        end: datetime, onu_ids, bucket_min: int,
-                       pon: PonScope | None = None):
+                       pon: PonScope | None = None,
+                       exclude_onu_ids=None):
     """Tingkat dalam agregasi rollup: jumlah+hitungan per (bucket, ONU).
 
     Satu definisi untuk jalur rollup dan bagian rollup jalur
@@ -3032,6 +3662,16 @@ def _rollup_inner_stmt(db: AsyncSession, kind: str, start: datetime,
              OnuGraphRollup.hour_start < end]
     if onu_ids is not None:
         where.append(_rollup_onu_filter(db, onu_ids))
+    excluded = _onu_id_not_in(db, OnuGraphRollup.onu_id,
+                              exclude_onu_ids, "rollup_excluded_onu_ids")
+    if excluded is not None:
+        # Kesaling-lepasan hibrida per konstruksi statement
+        # (putaran 328 E328-2): daftar tak tercakup bisa basi
+        # 10 detik sesudah refresh worker menutup celahnya,
+        # jadi bagian rollup mengecualikan id itu di dalam
+        # statement yang sama dan bagian mentah melayaninya
+        # penuh; tanpa ini sampel yang sama terhitung dua kali.
+        where.append(excluded)
     if pon is not None:
         where.append(_pon_predicate(db, OnuGraphRollup.slot,
                                      OnuGraphRollup.port,
@@ -3069,6 +3709,31 @@ def _rollup_inner_stmt(db: AsyncSession, kind: str, start: datetime,
             .group_by(bucket, OnuGraphRollup.onu_id))
 
 
+async def _rollup_tail_bounds(db: AsyncSession, kind: str,
+                              start: datetime,
+                              end: datetime) -> tuple[datetime, datetime | None]:
+    """Batas ekor mentah jalur rollup seri armada (putaran 288).
+
+    Bucket rollup terakhir (hi, max hour_start ber-sampel) bisa
+    parsial: refresh 15 menit menulis bucket berjalan sampai
+    saat refresh, dan sampel sesudahnya pada bucket yang sama
+    belum ter-rollup. Bentuk lama membaca rollup sampai end
+    sehingga titik terakhir seri armada/PON basi sampai refresh
+    berikutnya (dan bisa gugur lantai cakupan menjadi celah
+    palsu), selagi histori per ONU untuk ONU yang sama sudah
+    segar lewat ekor mentah _points_via_rollup. Cermin pola itu:
+    rollup melayani hour_start < hi, ekor mentah mengambil alih
+    [hi, end). Ekor tidak mulai sebelum ceil_bucket(start)
+    supaya semantik tepi kiri jalur rollup (bucket pertama
+    terpotong dilewati) tidak berubah. Mengembalikan
+    (rollup_end, tail_start); tail_start None berarti tidak ada
+    ekor (hi mencapai end atau probe kosong)."""
+    _lo, hi, _raw_min = await _rollup_probe(db, kind)
+    if hi is None or hi >= end:
+        return end, None
+    return hi, max(hi, _ceil_bucket(start))
+
+
 async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end: datetime,
                               onu_ids, bucket_min: int,
                               pon: PonScope | None = None) -> list:
@@ -3093,16 +3758,35 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
     baris yang sama persis tanpa HashAggregate 100 ribu grup —
     planner mengalirkannya sebagai GroupAggregate paralel atas
     indeks (kind, hour_start, onu_id). Traffic tetap dua tingkat
-    karena baris posisinya memang bisa ganda."""
-    if kind == "signal" and bucket_min == ROLLUP_BUCKET_MIN and pon is None:
+    karena baris posisinya memang bisa ganda.
+
+    Ekor mentah (putaran 288, _rollup_tail_bounds): bucket
+    rollup terakhir yang parsial tidak dilayani rollup; sampel
+    [hi, end) diagregasi mentah dan digabung di tingkat dalam,
+    jadi titik terakhir sama segarnya dengan histori per ONU.
+    Jalur cepat signal satu tingkat hanya dipakai tanpa ekor:
+    dengan ekor, gabungan tingkat dalam adalah bentuk yang
+    sama persis untuk bucket-bucket sebelum hi."""
+    # Penalaan sesi dipasang sebelum probe ekor: kontrak lama
+    # menempatkan work_mem sebagai pernyataan pertama jalur
+    # seri, dan probe tidak bergantung padanya.
+    await _set_series_tuning(db, onu_ids, pon)
+    rollup_end, tail_start = await _rollup_tail_bounds(db, kind, start, end)
+    if kind == "signal" and bucket_min == ROLLUP_BUCKET_MIN and pon is None\
+            and tail_start is None:
         measured = func.count(case(
             (or_(OnuGraphRollup.n_a > 0, OnuGraphRollup.n_b > 0), 1)))
+        # Cakupan per arah yang sama dengan _outer_series_stmt
+        # (putaran 377): jalur cepat ini tidak boleh menyajikan
+        # bentuk baris yang lebih miskin dari jalur dua tingkat.
+        measured_a = func.count(case((OnuGraphRollup.n_a > 0, 1)))
+        measured_b = func.count(case((OnuGraphRollup.n_b > 0, 1)))
         stmt = (select(OnuGraphRollup.hour_start.label("bucket"),
                        func.avg(cast(OnuGraphRollup.sum_a, Float)
                                 / func.nullif(OnuGraphRollup.n_a, 0)),
                        func.avg(cast(OnuGraphRollup.sum_b, Float)
                                 / func.nullif(OnuGraphRollup.n_b, 0)),
-                       measured, func.count())
+                       measured, func.count(), measured_a, measured_b)
                 .where(OnuGraphRollup.kind == kind,
                        OnuGraphRollup.hour_start >= _ceil_bucket(start),
                        OnuGraphRollup.hour_start < end)
@@ -3110,11 +3794,24 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
                 .order_by(OnuGraphRollup.hour_start))
         if onu_ids is not None:
             stmt = stmt.where(_rollup_onu_filter(db, onu_ids))
-        await _set_series_work_mem(db)
-        await _set_series_parallel(db, onu_ids, pon)
         return _clamp_first_bucket(list(await db.execute(stmt)), start)
-    inner = _rollup_inner_stmt(db, kind, start, end, onu_ids, bucket_min,
-                               pon).subquery()
+    if tail_start is None:
+        inner = _rollup_inner_stmt(db, kind, start, end, onu_ids, bucket_min,
+                                   pon).subquery()
+    else:
+        parts = [
+            _rollup_inner_stmt(db, kind, start, rollup_end, onu_ids,
+                               bucket_min, pon),
+            _raw_inner_stmt(db, kind, tail_start, end, onu_ids,
+                            bucket_min, pon)]
+        # Bucket di atas granularitas rollup: bucket yang memuat
+        # hi menerima potong rollup sebelum hi dan potong mentah
+        # sesudah hi untuk ONU yang sama (putaran 292), jadi
+        # gabungannya dikelompokkan ulang per (bucket, ONU).
+        # Bucket 30 menit saling lepas pada tepi hi.
+        inner = _merge_inner_parts(parts) \
+            if bucket_min > ROLLUP_BUCKET_MIN \
+            else union_all(*parts).subquery()
     # Total dari baris rollup apa pun di bucket: rollup menyimpan baris
     # n=0 per bucket untuk bucket yang semua nilainya NULL, jadi keberadaan
     # baris tingkat dalam sama artinya dengan jalur mentah. Penyebut UI
@@ -3122,9 +3819,8 @@ async def _series_rows_rollup(db: AsyncSession, kind: str, start: datetime, end:
     # Bucket di atas granularitas rollup menggabungkan beberapa
     # baris per ONU di tingkat dalam: grupnya puluhan ribu dan
     # meluap ke disk pada work_mem bawaan (terukur lokal putaran
-    # 66), jadi work_mem lokal yang sama dengan jalur mentah.
-    await _set_series_work_mem(db)
-    await _set_series_parallel(db, onu_ids, pon)
+    # 66), jadi work_mem lokal yang sama dengan jalur mentah
+    # (dipasang di awal fungsi, sebelum probe ekor).
     return _clamp_first_bucket(
         list(await db.execute(_outer_series_stmt(inner))), start)
 
@@ -3152,20 +3848,40 @@ async def _series_rows_hybrid(db: AsyncSession, kind: str, start: datetime,
     sama), jadi hasil hibrida setara agregasi mentah penuh untuk
     ONU tercakup dan mentah untuk sisanya; bucket tanpa sampel
     tetap tidak menghasilkan titik."""
-    rollup_inner = _rollup_inner_stmt(db, kind, start, end, onu_ids,
-                                      bucket_min, pon)
-    raw_inner = _raw_inner_stmt(db, kind, _ceil_bucket(start), end,
-                                uncovered, bucket_min, pon)
-    inner = union_all(rollup_inner, raw_inner).subquery()
-    await _set_series_work_mem(db)
-    await _set_series_parallel(db, onu_ids, pon)
+    await _set_series_tuning(db, onu_ids, pon)
+    # Ekor mentah putaran 288: ONU tercakup pun mendapat potong
+    # mentah [hi, end); bagian mentah tak tercakup berhenti di
+    # hi supaya kedua potong mentah tidak tumpang tindih.
+    rollup_end, tail_start = await _rollup_tail_bounds(db, kind, start, end)
+    rollup_inner = _rollup_inner_stmt(db, kind, start, rollup_end, onu_ids,
+                                      bucket_min, pon,
+                                      exclude_onu_ids=uncovered)
+    raw_inner = _raw_inner_stmt(db, kind, _ceil_bucket(start), rollup_end,
+                                uncovered, bucket_min, pon,
+                                param_name="range_onu_ids_uncovered")
+    parts = [rollup_inner, raw_inner]
+    if tail_start is not None:
+        parts.append(_raw_inner_stmt(db, kind, tail_start, end, onu_ids,
+                                     bucket_min, pon,
+                                     param_name="range_onu_ids_tail"))
+    # Ekor mentah pada bucket di atas 30 menit tumpang tindih
+    # potong rollup pada (bucket, ONU) yang sama (putaran 292,
+    # cermin _series_rows_rollup): kelompokkan ulang gabungan.
+    # Tanpa ekor kedua bagian saling lepas per ONU: bagian
+    # rollup mengecualikan id tak tercakup di dalam statement
+    # yang sama (E328-2), jadi daftar basi dari cache cakupan
+    # tidak menggandakan sampel ONU yang baru ter-rollup.
+    inner = _merge_inner_parts(parts) \
+        if tail_start is not None and bucket_min > ROLLUP_BUCKET_MIN \
+        else union_all(*parts).subquery()
     return _clamp_first_bucket(
         list(await db.execute(_outer_series_stmt(inner))), start)
 
 
 def _coarse_inner_stmt(db: AsyncSession, kind: str, start: datetime,
                        end: datetime, onu_ids, bucket_min: int,
-                       pon: PonScope | None = None):
+                       pon: PonScope | None = None,
+                       exclude_onu_ids=None):
     """Tingkat dalam agregasi kasar: jumlah+hitungan per (bucket, ONU)
     dari rollup 240 menit.
 
@@ -3181,6 +3897,10 @@ def _coarse_inner_stmt(db: AsyncSession, kind: str, start: datetime,
     if onu_ids is not None:
         where.append(_onu_id_in(db, OnuGraphRollupCoarse.onu_id, onu_ids,
                                 "coarse_onu_ids"))
+    excluded = _onu_id_not_in(db, OnuGraphRollupCoarse.onu_id,
+                              exclude_onu_ids, "coarse_excluded_onu_ids")
+    if excluded is not None:
+        where.append(excluded)
     if pon is not None:
         where.append(_pon_predicate(db, OnuGraphRollupCoarse.slot,
                                      OnuGraphRollupCoarse.port,
@@ -3206,7 +3926,8 @@ def _coarse_inner_stmt(db: AsyncSession, kind: str, start: datetime,
 
 
 def _coarse_signal_rows_stmt(db: AsyncSession, start: datetime,
-                             end: datetime, onu_ids):
+                             end: datetime, onu_ids,
+                             exclude_onu_ids=None):
     """Baris kasar signal apa adanya per (bucket 240, ONU), tanpa
     pengelompokan tingkat dalam (putaran 186 E).
 
@@ -3237,6 +3958,10 @@ def _coarse_signal_rows_stmt(db: AsyncSession, start: datetime,
     if onu_ids is not None:
         stmt = stmt.where(_onu_id_in(
             db, OnuGraphRollupCoarse.onu_id, onu_ids, "coarse_onu_ids"))
+    excluded = _onu_id_not_in(db, OnuGraphRollupCoarse.onu_id,
+                              exclude_onu_ids, "coarse_excluded_onu_ids")
+    if excluded is not None:
+        stmt = stmt.where(excluded)
     return stmt
 
 
@@ -3261,6 +3986,20 @@ async def _series_rows_coarse(db: AsyncSession, kind: str, start: datetime,
     _series_rows_hybrid untuk data yang sama: jumlah kasar adalah
     jumlah dari jumlah halus, jadi rata-rata per ONU per bucket
     tidak berubah, hanya baris yang dipindai menyusut 8x/24x."""
+    # Ekor dua tingkat (putaran 288): bucket kasar terakhir
+    # (coarse_hi) dan bucket halus terakhir (hi) sama-sama bisa
+    # parsial sesudah refresh. Kasar melayani bucket_start <
+    # coarse_hi, halus melayani [coarse_hi, hi), mentah
+    # mengambil alih [hi, end): cermin _rollup_tail_bounds pada
+    # kedua granularitas. Tanpa ekor (kedua hi mencapai end)
+    # bentuknya persis bentuk lama.
+    await _set_series_tuning(db, onu_ids, pon)
+    _fine_lo, fine_hi, _raw_min = await _rollup_probe(db, kind)
+    _coarse_lo, coarse_hi = await _coarse_probe(db, kind)
+    coarse_end = coarse_hi if coarse_hi is not None and coarse_hi < end else end
+    fine_end = fine_hi if fine_hi is not None and fine_hi < end else end
+    tail_start = max(fine_hi, _ceil_bucket(start))\
+        if fine_hi is not None and fine_hi < end else None
     # Sinyal bucket 240 tanpa cakupan PON: baris kasar masuk
     # tingkat luar apa adanya (lihat _coarse_signal_rows_stmt);
     # tepi kiri halus dan mentah tak tercakup tetap tingkat dalam
@@ -3268,41 +4007,50 @@ async def _series_rows_coarse(db: AsyncSession, kind: str, start: datetime,
     # sehingga pengelompokan ulang gabungan di bawah tidak
     # diperlukan. Trafik dan bucket 720 tetap bentuk terkelompok:
     # trafik bisa punya dua baris posisi per (bucket, ONU) dan
-    # bucket 720 menggabungkan tiga baris kasar per ONU.
-    if kind == "signal" and bucket_min == COARSE_BUCKET_MIN and pon is None:
-        parts = [_coarse_signal_rows_stmt(db, start, end, onu_ids)]
+    # bucket 720 menggabungkan tiga baris kasar per ONU. Dengan
+    # ekor, bagian halus tengah dan mentah ekor mendarat di
+    # bucket kasar berjalan yang sama untuk ONU yang sama,
+    # jadi bentuk terkelompok di bawah yang melayani.
+    if kind == "signal" and bucket_min == COARSE_BUCKET_MIN and pon is None\
+            and tail_start is None and coarse_end >= end:
+        parts = [_coarse_signal_rows_stmt(
+            db, start, end, onu_ids, exclude_onu_ids=uncovered)]
         if _ceil_coarse(start) > _ceil_bucket(start):
             parts.append(_rollup_inner_stmt(db, kind, start,
                                             _ceil_coarse(start), onu_ids,
-                                            bucket_min, pon))
+                                            bucket_min, pon,
+                                            exclude_onu_ids=uncovered))
         if uncovered:
             parts.append(_raw_inner_stmt(db, kind, _ceil_bucket(start), end,
                                          uncovered, bucket_min, pon))
         inner = union_all(*parts).subquery()
-        await _set_series_work_mem(db)
-        await _set_series_parallel(db, onu_ids, pon)
         return _clamp_first_bucket(
             list(await db.execute(_outer_series_stmt(inner))), start)
-    parts = [_coarse_inner_stmt(db, kind, start, end, onu_ids,
-                                bucket_min, pon)]
+    parts = [_coarse_inner_stmt(db, kind, start, coarse_end, onu_ids,
+                                bucket_min, pon,
+                                exclude_onu_ids=uncovered)]
     if _ceil_coarse(start) > _ceil_bucket(start):
         parts.append(_rollup_inner_stmt(db, kind, start,
                                         _ceil_coarse(start), onu_ids,
-                                        bucket_min, pon))
+                                        bucket_min, pon,
+                                        exclude_onu_ids=uncovered))
+    if coarse_end < fine_end:
+        # Halus tengah: bucket halus utuh di dalam bucket kasar
+        # berjalan yang belum ditutup tingkat kasar.
+        parts.append(_rollup_inner_stmt(db, kind, coarse_end, fine_end,
+                                        onu_ids, bucket_min, pon,
+                                        exclude_onu_ids=uncovered))
     if uncovered:
-        parts.append(_raw_inner_stmt(db, kind, _ceil_bucket(start), end,
-                                     uncovered, bucket_min, pon))
-    unioned = union_all(*parts).subquery()
-    merged = (select(unioned.c.bucket, unioned.c.onu_id,
-                     func.sum(unioned.c.sum_a).label("sum_a"),
-                     func.sum(unioned.c.n_a).label("n_a"),
-                     func.sum(unioned.c.sum_b).label("sum_b"),
-                     func.sum(unioned.c.n_b).label("n_b"))
-              .group_by(unioned.c.bucket, unioned.c.onu_id)).subquery()
-    await _set_series_work_mem(db)
-    await _set_series_parallel(db, onu_ids, pon)
+        parts.append(_raw_inner_stmt(db, kind, _ceil_bucket(start), fine_end,
+                                     uncovered, bucket_min, pon,
+                                     param_name="range_onu_ids_uncovered"))
+    if tail_start is not None:
+        parts.append(_raw_inner_stmt(db, kind, tail_start, end, onu_ids,
+                                     bucket_min, pon,
+                                     param_name="range_onu_ids_tail"))
     return _clamp_first_bucket(
-        list(await db.execute(_outer_series_stmt(merged))), start)
+        list(await db.execute(
+            _outer_series_stmt(_merge_inner_parts(parts)))), start)
 
 
 # Pengirisan jendela seri per bucket (putaran 255 E): agregasi dua
@@ -3370,6 +4118,8 @@ def _series_slicing_ok(db: AsyncSession, onu_ids, pon) -> bool:
     menjawab (jalur permintaan dan penghangat seri baca-saja)."""
     if pon is not None or not _is_postgres(db):
         return False
+    if _series_snapshot_ctx.get():
+        return False
     if onu_ids is not None and not (
             isinstance(onu_ids, (list, tuple, set))
             and len(onu_ids) >= _SERIES_SLICE_MIN_ONUS):
@@ -3418,7 +4168,12 @@ async def _run_series_path(db: AsyncSession, kind: str,
     from app.core.db import release_db_if_clean
 
     await release_db_if_clean(db)
-    parts = await asyncio.gather(*(_one(w) for w in windows))
+    # gather_cancel_on_error, bukan gather polos (putaran 495,
+    # pola walk SNMP putaran 161): kegagalan satu irisan
+    # membatalkan irisan saudara dan menunggu sesinya tertutup,
+    # bukan meninggalkan agregasi yatim memegang koneksi pool
+    # sesudah permintaan seri ini sudah gagal.
+    parts = await gather_cancel_on_error(*(_one(w) for w in windows))
     return [row for part in parts for row in part]
 
 
@@ -3440,10 +4195,23 @@ async def _series_rows_with_source(db: AsyncSession, kind: str,
     # Rollup melayani bucket kelipatan granularitasnya saja: bucket
     # yang bukan kelipatan 30 menit tidak bisa disusun dari bucket
     # 30 menit tanpa sisa pecahan, jadi tetap agregasi mentah.
+    gates_passed = False
     if bucket_min >= ROLLUP_BUCKET_MIN and bucket_min % ROLLUP_BUCKET_MIN == 0\
             and await _rollup_gates(db, kind, start, end, onu_ids):
         uncovered = await _uncovered_onu_ids(db, kind, start, end, onu_ids,
                                              pon=pon)
+        # Gerbang lolos + daftar tak tercakup diketahui (bukan
+        # None plafon hibrida): jalur rollup/hibrida/kasar di
+        # bawah yang kosong membuktikan tidak ada sampel pada
+        # [ceil(start), end) — ONU tercakup ber-sampel di sana
+        # pasti punya baris rollup (anti-join cakupan), ONU tak
+        # tercakup dilayani bagian mentah hibrida mulai
+        # ceil(start) yang sama, dan ekor [hi, end) termasuk
+        # jalur rollup. Fallback mentah di ujung karena itu
+        # cukup membaca tepi parsial [start, ceil(start))
+        # (putaran 324 E), bukan mengagregasi ulang rentang
+        # penuh untuk membuktikan kekosongan yang sama.
+        gates_passed = uncovered is not None and pon is None
         # Tingkat kasar lebih dulu untuk bucket kelipatannya (240/
         # 720, putaran 183 E): gerbang halus di atas sudah membuktikan
         # rantai halus lengkap dan tidak ada penanda kotor, dan
@@ -3482,6 +4250,23 @@ async def _series_rows_with_source(db: AsyncSession, kind: str,
                     pon=pon))
             if rows:
                 return rows, "raw"
+    if gates_passed:
+        # Semua jalur rollup kosong sesudah gerbang lolos:
+        # sampel hanya mungkin berada di tepi parsial bucket
+        # pertama (lihat gates_passed di atas). Bucket pertama
+        # mentah menampung tepi itu ke bucket yang sama
+        # seperti agregasi penuh, dan sampel sesudahnya yang
+        # terbukti tidak ada tidak ikut bucket itu pada
+        # bentuk penuh, jadi hasilnya identik. Tepi kosong
+        # (start selaras bucket) tidak membayar query sama
+        # sekali.
+        edge_end = _ceil_bucket(start)
+        if edge_end <= start:
+            return [], "raw"
+        return await _run_series_path(
+            db, kind, start, edge_end, onu_ids, bucket_min, pon,
+            lambda sdb, s, e: _series_rows_raw(
+                sdb, kind, s, e, onu_ids, bucket_min, pon=pon)), "raw"
     return await _run_series_path(
         db, kind, start, end, onu_ids, bucket_min, pon,
         lambda sdb, s, e: _series_rows_raw(
@@ -3520,7 +4305,28 @@ def _points(kind: str, rows: list, fleet_total: int | None = None,
             fleet_by_bucket: dict | None = None):
     from app.schemas.graph_data import GraphSeriesPoint
 
-    covered = _covered_buckets(rows, fleet_total, fleet_by_bucket)
+    # Nilai artefak disaring SEBELUM lantai/cakupan per arah
+    # dinilai (putaran 623): bentuk lama menilai _covered_buckets
+    # atas rata-rata mentah lalu menyaring artefak di bawah
+    # (_safe_bps/valid_rx_dbm), jadi arah artefak yang tidak
+    # tampil ikut menentukan onu_measured arah lawan yang sah
+    # (cakupan penuh dilaporkan sebesar cakupan artefak yang
+    # lebih kecil) dan bucket kedua arah artefak menjadi titik
+    # ber-onu_measured penuh tanpa nilai tampil. Sesudah
+    # penyaringan ini artefak adalah None yang sama dengan
+    # rata-rata NULL: arahnya celah per arah putaran 377, dan
+    # bucket tanpa arah tampil gugur di bawah. Penyaringan di
+    # bawah tetap ada sebagai penilaian ulang nilai yang sama
+    # (idempoten untuk nilai yang sudah bersih).
+    if kind == "traffic":
+        clean = _safe_bps
+    else:
+        clean = valid_rx_dbm
+    rows = [(row[0], clean(row[1]), clean(row[2]),
+             *tuple(row)[3:]) for row in rows]
+    covered = [row for row in _covered_buckets(
+        rows, fleet_total, fleet_by_bucket)
+        if row[1] is not None or row[2] is not None]
     points = []
     for row in covered:
         ts, a, b, measured = row[0], row[1], row[2], row[3]
@@ -3550,12 +4356,45 @@ def _points(kind: str, rows: list, fleet_total: int | None = None,
                 upload_bps=_safe_bps(b),
                 **counts))
         else:
+            # Domain Rx dinilai ulang sesudah agregasi, cermin
+            # _safe_bps cabang traffic (putaran 310): jalur
+            # mentah menyaring artefak >= 0 / di bawah -40
+            # sebelum agregasi (_value_exprs), tetapi jumlah
+            # rollup warisan bisa memuat artefak itu dan
+            # rata-ratanya tampil sebagai titik +5 dBm mustahil.
+            # valid_rx_dbm menjadikan artefak/non-finite celah
+            # jujur; nilai sah dibulatkan seperti sebelumnya.
             points.append(GraphSeriesPoint(
                 sampled_at=ts,
-                rx_dbm=round(float(a), 2) if a is not None else None,
-                olt_rx_dbm=round(float(b), 2) if b is not None else None,
+                rx_dbm=(round(float(valid), 2)
+                        if (valid := valid_rx_dbm(a)) is not None
+                        else None),
+                olt_rx_dbm=(round(float(valid), 2)
+                            if (valid := valid_rx_dbm(b)) is not None
+                            else None),
                 **counts))
     return points
+
+
+async def _series_bracket(db: AsyncSession, kind: str, start, end,
+                          onu_ids):
+    """(generasi cache, epoch DB, kunci penanda kotor
+    bertindih) sebagai kurung konsistensi hitungan seri
+    (putaran 328 E328-4): delete_range menulis penanda dan
+    menaikkan epoch DB sebelum batch pertamanya, recompute
+    dan pembersihan penanda menaikkan epoch dalam transaksi
+    commit-nya, jadi kurung bergeser di antara dua bacaan
+    berarti hitungan di antaranya membaca campuran keadaan
+    sebelum dan sesudah perubahan itu, termasuk perubahan
+    proses worker yang tidak terlihat generasi in-process."""
+    markers, epoch = await _dirty_markers_and_epoch(db)
+    keys = []
+    for key, marker in markers:
+        if marker is None or (kind in marker["kinds"]
+                and marker["start"] < end and marker["end"] > start
+                and await _marker_blocks(db, marker, onu_ids)):
+            keys.append(key)
+    return (_cache_generation, epoch, frozenset(keys))
 
 
 async def series(db: AsyncSession, user: User, kind: str, range_key: str,
@@ -3581,6 +4420,11 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
     # cakupan 404 dinilai _onu_ids: stats/preview/delete sudah
     # bergerbang, seri sebelumnya hanya digerbang router.
     require_manager(user)
+    # Permintaan armada nyata membuka gerbang penghangat
+    # kombinasi ini (putaran 324 E); seri ter-scope tidak
+    # dihangatkan dan tidak membuka gerbangnya.
+    if onu_ids is None:
+        _note_series_demand(kind, range_key)
     # Cache titik seri (putaran 156): kunci memakai bucket tepi
     # akhir yang sama dengan cache cakupan, jadi panggilan dalam
     # bucket 30 menit yang sama dan TTL 60 detik menyajikan titik
@@ -3593,14 +4437,22 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
                       await _fleet_scope_key(db, onu_ids),
                       _floor_bucket(end))
         hit = _series_cache.get(series_key)
+        # Epoch dan penanda hanya dibaca bila ada hit segar yang
+        # dinilai (putaran 343 E): bentuk lama membaca epoch DB
+        # pada tiap cache miss/kedaluwarsa juga, padahal hasilnya
+        # dibuang dan kurung di bawah membacanya lagi. Keduanya
+        # kini satu statement gabungan.
         if hit is not None and hit[1] == _cache_generation and time.monotonic() - hit[0] < _SERIES_CACHE_TTL_S:
+            markers, hit_epoch = await _dirty_markers_and_epoch(db)
+            if _series_cache_epoch.get(series_key, hit_epoch) != hit_epoch:
+                markers = None
             # Penanda kotor yang bertindih berarti histori rentang
             # ini baru dihapus/diubah sesudah titik tersimpan
             # dihitung (delete_range menulis penanda sebelum batch
             # hapus dan menginvalidasi cache sesudahnya): hit tidak
             # boleh menyajikan titik lama selama jendela itu.
-            dirty = False
-            for _k, marker in await _dirty_markers(db):
+            dirty = markers is None
+            for _k, marker in markers or []:
                 if marker is None or (kind in marker["kinds"]
                         and marker["start"] < end and marker["end"] > start
                         and await _marker_blocks(db, marker, onu_ids)):
@@ -3613,14 +4465,53 @@ async def series(db: AsyncSession, user: User, kind: str, range_key: str,
             # tangan tidak ikut kosong. Menyajikannya berarti
             # menampilkan sampel yang baru dihapus; generasi
             # bergeser berarti jatuh ke hitungan segar di bawah.
-            if not dirty and hit[1] == _cache_generation:
+            if not dirty and hit[1] == _cache_generation\
+                    and _series_cache_epoch.get(
+                        series_key, hit_epoch) == await _graph_epoch(db):
                 return GraphSeries(kind=kind, range=range_key,
                                    points=list(hit[2]))
     generation = _cache_generation
+    generation_bracket = None
+    if series_key is not None:
+        generation_bracket = await _series_bracket(
+            db, kind, start, end, onu_ids)
+        generation = generation_bracket[0]
+    # Penanda bertindih yang sudah hidup sebelum hitungan
+    # (putaran 328 E328-4): batch delete/purge masih commit
+    # progresif, jadi hitungan normal teriris bisa robek
+    # walau kurung kedua ujungnya sama. Langsung satu
+    # snapshot REPEATABLE READ tanpa irisan, bukan hitung
+    # normal lalu hitung ulang.
+    if generation_bracket is not None and generation_bracket[2]:
+        points = await _compute_series_points_snapshot(
+            db, kind, onu_ids, start, end, bucket_min)
+        _store_series_points(series_key, points, generation,
+                             generation_bracket[1])
+        return GraphSeries(kind=kind, range=range_key, points=points)
     points = await _compute_series_points(
         db, kind, onu_ids, start, end, bucket_min)
     if series_key is not None:
-        _store_series_points(series_key, points, generation)
+        # Validasi kurung (putaran 325 B325-6, epoch DB
+        # putaran 328 E328-4): hitungan segar membaca gerbang,
+        # irisan sesi terpisah, dan armada pada snapshot yang
+        # berbeda, jadi delete_range atau refresh rollup yang
+        # commit di tengah hitungan bisa mencampur keadaan
+        # pra dan pasca perubahan dalam satu respons. Kurung
+        # (generasi, epoch DB, penanda bertindih) ditangkap
+        # sebelum hitungan dan dibaca ulang sesudahnya;
+        # bergeser atau penanda baru hidup berarti hitung
+        # ulang satu snapshot REPEATABLE READ tanpa irisan.
+        # Epoch yang disimpan adalah epoch kurung pemicu
+        # snapshot (konservatif: epoch yang naik di antara
+        # kurung dan query pertama snapshot membuat hit
+        # berikutnya menghitung ulang, bukan menyajikan
+        # titik berlabel epoch yang lebih baru dari isinya).
+        bracket = await _series_bracket(db, kind, start, end, onu_ids)
+        if bracket != generation_bracket or bracket[2]:
+            generation = _cache_generation
+            points = await _compute_series_points_snapshot(
+                db, kind, onu_ids, start, end, bucket_min)
+        _store_series_points(series_key, points, generation, bracket[1])
     return GraphSeries(kind=kind, range=range_key, points=points)
 
 
@@ -3648,6 +4539,36 @@ async def _compute_series_points(db: AsyncSession, kind: str, onu_ids,
         by_bucket, fleet = {}, 0
     return _points(kind, rows, fleet, by_bucket)
 
+
+_series_snapshot_ctx: contextvars.ContextVar[bool] = \
+    contextvars.ContextVar("nexfiber_series_snapshot", default=False)
+
+
+async def _compute_series_points_snapshot(db: AsyncSession, kind: str,
+                                          onu_ids, start: datetime,
+                                          end: datetime,
+                                          bucket_min: int) -> list:
+    """Hitung titik seri dalam satu snapshot REPEATABLE READ
+    read-only tanpa pengirisan (putaran 328 E328-4).
+
+    Dipakai hanya saat kurung seri tidak stabil (penanda
+    hidup/bergeser): jalur normal tetap teriris sejajar.
+    Pengirisan dimatikan dengan menandai sesi snapshot lewat
+    atribut sesaat yang dibaca _series_slicing_ok, supaya
+    semua irisan tidak membuka sesi READ COMMITTED sendiri
+    yang merobek snapshot ini."""
+    from app.core.db import begin_read_snapshot
+
+    await begin_read_snapshot(db, None)
+    # ContextVar, bukan atribut sesi: sesi fake tes (object())
+    # tidak bisa diberi atribut, dan irisan berjalan sebagai
+    # task anak yang mewarisi konteks ini.
+    token = _series_snapshot_ctx.set(True)
+    try:
+        return await _compute_series_points(
+            db, kind, onu_ids, start, end, bucket_min)
+    finally:
+        _series_snapshot_ctx.reset(token)
 
 
 def _fleet_from_intervals(intervals: dict, rows: list,
@@ -3726,7 +4647,8 @@ def _pon_flag(slot_col, port_col, onu_col, pon: PonScope, db: AsyncSession):
 
 def _stamped_contributors_stmt(model, ts_col, start: datetime,
                                end: datetime, slot: int, port: int,
-                               extra_where: list):
+                               extra_where: list,
+                               include_ts: bool = False):
     """Penyumbang bercap posisi PON ini sebagai loose index scan.
 
     Bentuk lama (DISTINCT onu_id atas rentang + predikat posisi +
@@ -3762,7 +4684,36 @@ def _stamped_contributors_stmt(model, ts_col, start: datetime,
     step = (select(probe.c.onu_id, probe.c.ts)
             .select_from(scan.join(probe, true())))
     scan = scan.union_all(step)
+    if include_ts:
+        # Bentuk pasangan (putaran 504 E): cap sampel terakhir
+        # ikut kembali supaya penyumbang rentang dan penyumbang
+        # pernah diturunkan dari pindaian yang sama; saringan
+        # ts >= start dinilai pemanggil atas cap itu.
+        return select(scan.c.onu_id, scan.c.ts)
     return select(scan.c.onu_id).where(scan.c.ts >= start)
+
+
+def _legacy_contributors_stmt(model, ts_col, start: datetime,
+                              end: datetime, legacy_ids: list,
+                              extra_where: list,
+                              pair: bool = False):
+    """Probe EXISTS warisan slot NULL per anggota PON saat ini.
+
+    Bentuk pasangan (putaran 504 E) mengembalikan (id, di
+    rentang) untuk anggota yang pernah berbaris warisan
+    sebelum akhir rentang, dari probe yang sama: bentuk lama
+    menilai EXISTS itu dua kali, sekali untuk rentang dan
+    sekali untuk pernah sejak epoch."""
+    def _exists(since):
+        return exists(select(literal(1)).where(
+            model.onu_id == Onu.id, model.slot.is_(None),
+            ts_col >= since, ts_col < end, *extra_where))
+
+    if pair:
+        return (select(Onu.id, _exists(start).label("in_range"))
+                .where(Onu.id.in_(legacy_ids), _exists(EPOCH)))
+    return (select(Onu.id).where(
+        Onu.id.in_(legacy_ids), _exists(start)))
 
 
 async def _pon_contributors(db: AsyncSession, model, ts_col,
@@ -3790,15 +4741,53 @@ async def _pon_contributors(db: AsyncSession, model, ts_col,
         model, ts_col, start, end, slot, port, extra)
     found = {int(i) for i in (await db.execute(stamped_stmt)).scalars().all()}
     if legacy_ids:
-        legacy_stmt = (select(Onu.id).where(
-            Onu.id.in_(legacy_ids),
-            exists(select(literal(1)).where(
-                model.onu_id == Onu.id, model.slot.is_(None),
-                ts_col >= start, ts_col < end, *extra))))
+        legacy_stmt = _legacy_contributors_stmt(
+            model, ts_col, start, end, legacy_ids, extra)
         found.update(
             int(i) for i in (await db.execute(legacy_stmt)).scalars().all())
     scope_set = {int(i) for i in scope_ids}
     return sorted(found & scope_set)
+
+
+async def _pon_contributors_pair(db: AsyncSession, model, ts_col,
+                                 start: datetime, end: datetime,
+                                 pon: PonScope, scope_ids,
+                                 extra_where: list | None = None
+                                 ) -> tuple[list[int], list[int]]:
+    """(penyumbang [start, end), penyumbang pernah sebelum end).
+
+    Kedua himpunan dari satu pindaian per bagian (putaran
+    504 E): loose scan bercap membaca sampel terakhir per
+    ONU sebelum end, jadi keanggotaan rentang adalah cap
+    itu >= start dan keanggotaan pernah adalah barisnya ada
+    sama sekali; probe warisan mengembalikan penanda rentang
+    bersama baris pernahnya. Bentuk lama menjalankan
+    _pon_contributors dua kali (rentang lalu EPOCH) atas
+    probe yang identik pada tiap muat grafik PON. Semantik
+    dan irisan cakupan sama persis dengan dua panggilan itu,
+    termasuk batas pernah ts >= EPOCH bagian warisan."""
+    slot, port, legacy_ids = pon
+    extra = list(extra_where or [])
+    stamped_stmt = _stamped_contributors_stmt(
+        model, ts_col, start, end, slot, port, extra,
+        include_ts=True)
+    in_range: set[int] = set()
+    ever: set[int] = set()
+    for onu_id, ts in await db.execute(stamped_stmt):
+        if ts is not None and ts >= EPOCH:
+            ever.add(int(onu_id))
+        if ts is not None and ts >= start:
+            in_range.add(int(onu_id))
+    if legacy_ids:
+        legacy_stmt = _legacy_contributors_stmt(
+            model, ts_col, start, end, legacy_ids, extra,
+            pair=True)
+        for onu_id, was_in_range in await db.execute(legacy_stmt):
+            ever.add(int(onu_id))
+            if was_in_range:
+                in_range.add(int(onu_id))
+    scope_set = {int(i) for i in scope_ids}
+    return sorted(in_range & scope_set), sorted(ever & scope_set)
 
 
 def _segments_from_boundaries(initial: dict, boundaries: dict,
@@ -3834,7 +4823,8 @@ def _segments_from_boundaries(initial: dict, boundaries: dict,
 async def _pon_segments(db: AsyncSession, source: str, pon: PonScope,
                         olt_onu_ids: list, start: datetime,
                         end: datetime,
-                        contributors: list | None = None) -> dict:
+                        contributors: list | None = None,
+                        ever: list | None = None) -> dict:
     """Segmen kehadiran per ONU di PON ini: {onu_id: [(awal, akhir)]}.
 
     Segmen adalah run posisi berurutan di PON ini, bukan min/max
@@ -3882,8 +4872,16 @@ async def _pon_segments(db: AsyncSession, source: str, pon: PonScope,
         ts_col = model.sampled_at
         kind_filter = []
     flag = _pon_flag(model.slot, model.port, model.onu_id, pon, db)
-    if contributors is None or source == "rollup":
-        contributors = await _pon_contributors(
+    # Pasangan rentang/pernah satu pindaian (putaran 504 E):
+    # sumber rollup selalu menghitung pasangannya dari rollup
+    # (pasokan mentah pemanggil tidak berlaku di sana), sumber
+    # mentah tanpa pasokan lengkap menghitung pasangannya di
+    # sini, dan pasokan mentah lengkap dari pon_traffic_series
+    # dipakai apa adanya. Pemanggil lama yang hanya memasok
+    # contributors mentah tetap membayar pindaian pernah
+    # tunggal di bawah seperti sebelumnya.
+    if source == "rollup" or contributors is None:
+        contributors, ever = await _pon_contributors_pair(
             db, model, ts_col, start, end, pon, olt_onu_ids,
             extra_where=kind_filter)
     # Keadaan awal hanya bisa berpenanda 1 untuk ONU yang pernah
@@ -3902,9 +4900,10 @@ async def _pon_segments(db: AsyncSession, source: str, pon: PonScope,
     # Probe lateral per kandidat berhenti pada baris pertamanya
     # lewat indeks (onu_id, ts), pola yang sama dengan _edge_probe
     # stats dan loose scan penyumbang di atas (putaran 147 E).
-    ever = await _pon_contributors(
-        db, model, ts_col, EPOCH, end, pon, olt_onu_ids,
-        extra_where=kind_filter)
+    if ever is None:
+        ever = await _pon_contributors(
+            db, model, ts_col, EPOCH, end, pon, olt_onu_ids,
+            extra_where=kind_filter)
     # Keadaan awal: baris terakhir sebelum start per kandidat.
     initial: dict[int, tuple] = {}
     if ever:
@@ -3984,7 +4983,8 @@ async def _pon_fleet_by_bucket(db: AsyncSession, pon: PonScope,
                                source: str = "raw",
                                start: datetime | None = None,
                                end: datetime | None = None,
-                               contributors: list | None = None
+                               contributors: list | None = None,
+                               ever: list | None = None
                                ) -> tuple[dict, int]:
     """Armada per bucket seri PON dari segmen kehadiran posisi.
 
@@ -3998,7 +4998,7 @@ async def _pon_fleet_by_bucket(db: AsyncSession, pon: PonScope,
     if not rows or not olt_onu_ids or start is None or end is None:
         return {}, 0
     segments = await _pon_segments(db, source, pon, olt_onu_ids, start, end,
-                                   contributors=contributors)
+                                   contributors=contributors, ever=ever)
     return _fleet_from_intervals(segments, rows, width)
 
 
@@ -4023,6 +5023,16 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     hours, bucket_min = RANGES[range_key]
     end = datetime.now(UTC)
     start = end - timedelta(hours=hours)
+    # Satu snapshot REPEATABLE READ untuk seluruh bacaan PON
+    # (putaran 328 E328-3): cakupan, penyumbang, baris seri,
+    # dan segmen armada sebelumnya membaca snapshot READ
+    # COMMITTED berbeda, jadi delete/refresh yang commit di
+    # antaranya mencampur keadaan. Seri PON tidak diiris,
+    # jadi snapshot ini tidak menahan koneksi pemanggil
+    # melewati satu transaksi baca singkat.
+    from app.core.db import begin_read_snapshot
+
+    user = await begin_read_snapshot(db, user)
     # Cakupan OLT dimaterialisasi sekali: daftar inilah batas ONU
     # yang historinya boleh menyumbang seri PON ini (termasuk ONU
     # ter-soft-delete, historinya tetap bagian dari masa PON itu).
@@ -4041,8 +5051,17 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
                                  PonPort.port == port))).scalar_one_or_none()
     if pon_id is None:
         raise NotFoundError(f"Port PON {slot}/{port} not found")
+    # Predikat olt_id (putaran 325 B325-4): hasil identik (FK
+    # komposit pon_port_id+olt_id menjamin PON ini milik OLT
+    # itu dan olt_id sudah terverifikasi di atas), tetapi
+    # tanpanya tidak ada indeks yang bisa melayani query ini
+    # (kedua indeks berawalan pon_port_id bersifat parsial
+    # deleted_at IS NULL) sehingga tiap muat grafik PON
+    # memindai heap onus penuh. Anggota ter-soft-delete tetap
+    # ikut: tidak ada saringan deleted_at yang ditambahkan.
     legacy_ids = await _materialize_onu_ids(
-        db, select(Onu.id).where(Onu.pon_port_id == pon_id))
+        db, select(Onu.id).where(Onu.olt_id == olt_id,
+                                 Onu.pon_port_id == pon_id))
     pon: PonScope = (slot, port, legacy_ids or [])
     if not olt_onu_ids:
         return GraphSeries(kind="traffic", range=range_key, points=[])
@@ -4050,7 +5069,10 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
     # ini pada rentang: himpunan inilah cakupan kesiapan rollup dan
     # agregasi, bukan anggota PON saat ini.
     model = OnuTrafficHistory
-    contributors = await _pon_contributors(
+    # Pasangan rentang/pernah sekali pindai (putaran 504 E):
+    # segmen armada mentah di bawah memakai himpunan pernah
+    # yang sama, bukan memindai penyumbang kedua kalinya.
+    contributors, ever = await _pon_contributors_pair(
         db, model, model.sampled_at, start, end, pon, olt_onu_ids)
     if not contributors:
         return GraphSeries(kind="traffic", range=range_key, points=[])
@@ -4061,6 +5083,7 @@ async def pon_traffic_series(db: AsyncSession, user: User, olt_id: int, slot: in
         db, "traffic", start, end, contributors, bucket_min, pon=pon)
     by_bucket, fleet = await _pon_fleet_by_bucket(
         db, pon, olt_onu_ids, rows, timedelta(minutes=bucket_min),
-        source=source, start=start, end=end, contributors=contributors)
+        source=source, start=start, end=end, contributors=contributors,
+        ever=ever)
     return GraphSeries(kind="traffic", range=range_key,
                        points=_points("traffic", rows, fleet, by_bucket))

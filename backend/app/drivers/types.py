@@ -29,6 +29,19 @@ class DriverResult:
     # tuntas + thread berakhir membuktikan tidak ada zombie.
     # Hanya bermakna bila session_poisoned True.
     disconnect_incomplete: bool = True
+    # Peta akhir service-port (indeks -> VLAN) sesudah aksi
+    # attached-VLAN sukses (putaran 295): service menulis balik
+    # indeks/VLAN persis peta ini, bukan rentang 1..N karangan
+    # yang menukar ikatan vport manajemen. None = aksi tidak
+    # melaporkan peta (jalur lama).
+    attached_service_ports: dict[int, int] | None = None
+    # True hanya bila attached-VLAN gagal DAN pemulihan keadaan
+    # asal tidak terbukti (item 9): peta di atas adalah keadaan
+    # aktual sebagian perangkat, service wajib menulisnya balik
+    # dan menandai config_state failed, bukan tetap mengklaim
+    # daftar lama success. Gagal yang terpulihkan utuh False
+    # dengan peta asal.
+    attached_partial: bool = False
 
 
 # Potongan command+output yang dibawa ke result job supaya UI bisa menampilkan jejak CLI
@@ -236,6 +249,29 @@ class AuthorizeRequest:
     upload_profile: str | None = None
     download_profile: str | None = None
     vlan_id: int | None = None  # nomor VLAN 1..4094, bukan id baris tabel vlans
+    # Templat penuh authorize/replace (2026-12-11): konfigurasi
+    # manajemen + TR-069 seperti templat SmartOLT produksi
+    # (tcont 2/gemport 2/service-port 2 VLAN manajemen, flow,
+    # bind iphost/veip, ip-host 2 DHCP, dhcp-ip ethuni,
+    # security-mgmt LAN 998/999, tr069-mgmt). Diisi service
+    # dari VLAN manajemen efektif OLT, profil tcont manajemen
+    # katalog, dan profil TR-069 default; kosong berarti blok
+    # templat tidak dikirim (OLT tanpa VLAN manajemen).
+    mgmt_vlan: int | None = None
+    mgmt_profile: str | None = None
+    # Mode IP Manajemen templat: dhcp (bawaan) | static |
+    # inactive (tanpa infrastruktur manajemen dan TR-069,
+    # hanya bawaan OMCI flow 1/binds/dhcp-ip/security LAN).
+    mgmt_mode: str = "dhcp"
+    mgmt_ip: str | None = None
+    mgmt_subnet_mask: str | None = None
+    mgmt_gateway: str | None = None
+    wan_remote: bool = False
+    tr069_acs_url: str | None = None
+    tr069_username: str | None = None
+    tr069_password: str | None = None
+    tr069_priority: int = 2
+    eth_port_count: int = 4
 
 @dataclass
 class ModifyRequest:
@@ -283,7 +319,9 @@ class OnuSnapshot:
     # Semua kandidat flow ber-ip-host; layer service memilih VLAN bertipe management.
     # None = stanza tidak terbaca atau parse ambigu (kolom DB tidak disentuh);
     # [] = stanza terbaca dan memang tidak ada kandidat (kolom DB boleh dikosongkan).
-    management_ips: list[tuple[int, str, str | None]] | None = None
+    # Kandidat (VLAN, mode, IP, mask, gateway, DNS) per flow;
+    # trio hanya terisi pada mode static (putaran 282).
+    management_ips: list[tuple[int, str, str | None, str | None, str | None, str | None]] | None = None
     # Stanza `pon-onu-mng` ONU ini ditemukan di running-config. Hanya bila True
     # ketiadaan PPPoE/flow WAN berarti "perangkat memang tidak punya", bukan
     # "tidak terbaca" — syarat mengosongkan kolom WAN saat sinkron.
@@ -440,6 +478,14 @@ class OltProvisioning:
     # apa pun. Dict None = driver tidak melaporkan jangkauan
     # (perilaku lama: hanya penjaga global + hitungan item per PON).
     walk_reach: dict[str, tuple[int, int, int] | None] | None = None
+    # Baris katalog profil SNMP bersuffix sah tetapi nama tidak
+    # sah per arah ({"upload": n, "download": n}): katalog arah
+    # itu parsial siklus ini. Nama tidak sah tetap tidak masuk
+    # master dan referensinya unresolved, tetapi penanda ini
+    # membuat kepartialan itu tercatat di hasil sinkron, bukan
+    # hilang diam-diam di balik hitungan profil yang lebih
+    # kecil (putaran 305 D7). None = driver tidak melaporkan.
+    profile_catalog_invalid_rows: dict[str, int] | None = None
 
 
 @dataclass
@@ -455,6 +501,20 @@ class OpticalSample:
     rx_power_dbm: float | None = None
     tx_power_dbm: float | None = None
     olt_rx_power_dbm: float | None = None
+    # True = bacaan Rx ONU siklus ini tidak diketahui (baris
+    # walk hilang atau nilai rusak, putaran 390 item 10),
+    # berbeda dari rx_power_dbm None sentinel eksplisit
+    # "perangkat melaporkan tidak terukur": konsumen
+    # mempertahankan Rx tersimpan, bukan mengosongkannya
+    # seolah sentinel. Cermin olt_rx_unknown di bawah.
+    rx_unknown: bool = False
+    # True = bacaan Rx OLT siklus ini berkonflik/tidak terbaca
+    # (putaran 295) atau baris walk-nya hilang/rusak (putaran
+    # 390), berbeda dari olt_rx_power_dbm None sentinel
+    # "perangkat melaporkan tidak terukur": konsumen
+    # mempertahankan Rx OLT tersimpan, bukan
+    # mengosongkannya seolah sentinel.
+    olt_rx_unknown: bool = False
     temperature_c: float | None = None
     voltage_v: float | None = None
     bias_current_ma: float | None = None

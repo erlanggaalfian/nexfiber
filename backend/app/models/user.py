@@ -1,13 +1,14 @@
 from datetime import datetime
 
-from sqlalchemy import BigInteger, CheckConstraint, DateTime, Enum, ForeignKey, Index, String, text
+from sqlalchemy import BigInteger, CheckConstraint, DateTime, ForeignKey, Index, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, TolerantEnum
+from app.core.serial import ascii_lower_sql_text
 from app.models.mixins import TimestampMixin
 
 # PRD 4.6 / trade-off #4: fixed 3-value ENUM; access rules live in app/core/rbac.py (PRD 3.7).
-UserRole = Enum("superadmin", "admin", "user", name="user_role")
+UserRole = TolerantEnum("superadmin", "admin", "user", name="user_role")
 
 class User(TimestampMixin, Base):
     __tablename__ = "users"
@@ -27,7 +28,8 @@ class User(TimestampMixin, Base):
         # bisa dipakai lagi, dan "Budi" tidak bisa hidup berdampingan
         # dengan "budi".
         Index(
-            "uq_users_username_active", text("lower(username)"), unique=True,
+            "uq_users_username_active", text(ascii_lower_sql_text()),
+            unique=True,
             postgresql_where=text("deleted_at IS NULL"),
         ),
         # Email dipertahankan (bukan dihapus): kolom ini memang tidak ditulis
@@ -58,6 +60,13 @@ class User(TimestampMixin, Base):
         Index(
             "ix_users_username_trgm_all", "username", postgresql_using="gin",
             postgresql_ops={"username": "gin_trgm_ops"},
+        ),
+        # Pencarian q daftar user meng-ILIKE full_name juga
+        # (putaran 302, migrasi e2130a000064).
+        Index(
+            "ix_users_full_name_trgm", "full_name", postgresql_using="gin",
+            postgresql_ops={"full_name": "gin_trgm_ops"},
+            postgresql_where=text("deleted_at IS NULL"),
         ),
     )
 

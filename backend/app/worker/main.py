@@ -13,9 +13,14 @@ import socket
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import and_, func, or_, select, update
 from sqlalchemy.dialects.postgresql import insert
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import (
+    DBAPIError,
+    IntegrityError,
+    OperationalError,
+)
+from sqlalchemy.exc import TimeoutError as SATimeoutError
 
 from app.core.db import (
     ControlSessionLocal,
@@ -53,7 +58,7 @@ from app.core.exceptions import (
     is_session_refusal,
     is_unique_violation,
 )
-from app.core.rbac import MANAGERS, scope_olt_ids
+from app.core.rbac import MANAGERS, load_actor, scope_olt_ids
 from app.drivers.errors import (
     CommandValidationError,
     redact_secrets,
@@ -69,7 +74,6 @@ from app.models.job import Job
 from app.models.olt import Olt
 from app.models.onu import Onu
 from app.models.setting import Setting
-from app.models.user import User
 from app.repositories import job_repo, olt_repo
 from app.repositories.activity_log_repo import log_activity
 from app.worker.handlers import HANDLERS, NotImplementedPhase2
@@ -124,9 +128,19 @@ WORKER_NAME = f"{socket.gethostname()}:worker"
 # ValidationAppError masuk di sini: validasi yang gagal di worker (mis. job lama yang
 # antre sebelum validasi enqueue ada) bersifat deterministik — retry tidak akan
 # membuatnya lolos, hanya mengulang kegagalan yang sama.
+# DeferExpiredError masuk di sini (putaran 602): kedaluwarsa penundaan
+# dimaksudkan menutup job jujur sebagai gagal, tetapi tanpa kelas
+# permanen mark_failed mengembalikannya ke pending dan mengosongkan
+# first_claimed_at, jadi percobaan berikutnya mendapat anggaran
+# penundaan segar penuh dan job tulis berputar siklus penundaan
+# sebanyak max_attempts kali (sampai ~6 jam absolut) sebelum
+# terminal — persis keadaan yang batas penundaan ada untuk
+# mencegahnya. Kelas pra-device lain (_PRE_DEVICE_ERRORS,
+# PRE_DEVICE_ERROR_CODES) sudah memuatnya sejak lama.
 PERMANENT_ERRORS = (
     CommandRejectedError, ForbiddenError, NotFoundError, NotImplementedPhase2, KeyError,
     NotSupportedError, ValidationAppError, CommandValidationError, ConflictError,
+    DeferExpiredError,
 )
 
 # Tipe job yang enqueue-nya khusus MANAGERS (cermin gerbang router
@@ -173,8 +187,8 @@ DIAGNOSTIC_JOBS = frozenset({
 # MENJAWAB dengan penolakan perintah baca, yang membuktikan perangkat
 # terjangkau. DriverError generik hanya dihitung bukti konektivitas dari
 # job pemilik status (sinkron status/metrik/test_connection), bukan dari
-# sampler trafik atau sinkron optik yang memang tidak boleh menulis
-# status kesehatan (K3).
+# sampler trafik, sinkron optik, atau sinkron metadata yang memang tidak
+# boleh menulis status kesehatan (K3, putaran 452).
 # TimeoutError polos sengaja TIDAK masuk: timeout transport dibungkus
 # DriverError oleh transport, jadi TimeoutError polos yang sampai ke
 # _apply_failure_outcome adalah batas keras worker (kini
@@ -494,6 +508,15 @@ async def _last_progress_at(db, olt_id, job_id, progress_types, *,
             or_(Job.job_type != "delete_onu",
                 and_(Job.result["raw_command"].astext.is_not(None),
                      Job.result["raw_command"].astext != "")),
+            # Sukses delegasi onu_mode/onu_mgmt_ip ke TR-069
+            # (299 C5) hanya mengantrekan job ACS dan tidak
+            # membuka sesi CLI; penanda delegated pada hasil
+            # job mengecualikannya dari bukti sesi/kredensial.
+            # Baris warisan tanpa penanda tetap dihitung seperti
+            # sebelumnya dan menua keluar jendela bukti.
+            or_(and_(Job.job_type != "onu_mode",
+                     Job.job_type != "onu_mgmt_ip"),
+                Job.result["delegated"].astext.is_distinct_from("true")),
         )
     )
     if last is not None and last.tzinfo is None:
@@ -536,7 +559,13 @@ def _recheck_timeouts(job) -> int:
 
 
 def _set_recheck_timeouts(job, count: int) -> None:
-    payload = dict(getattr(job, "payload", None) or {})
+    # Payload bukan objek (JSONB korup list/string/angka, kelas
+    # housekeeping 104/107) dinilai {} seperti getter-nya:
+    # dict(list/teks) meledak di _defer_requeue sebelum try
+    # requeue, mengubah tunda tanpa penalti jadi kegagalan
+    # terhitung padahal perintah belum terkirim (488 C/D).
+    raw = getattr(job, "payload", None)
+    payload = dict(raw) if isinstance(raw, dict) else {}
     if count > 0:
         payload[RECHECK_TIMEOUTS_KEY] = count
     else:
@@ -548,9 +577,12 @@ def _mark_session_refused(job) -> None:
     """Tulis penanda percobaan ditolak sesi ke payload job.
 
     Payload diganti dict baru supaya perubahan JSONB ter-flush
-    bersama commit requeue penolakan sesi sesudahnya."""
+    bersama commit requeue penolakan sesi sesudahnya.
+    Payload bukan objek dinilai {} (488 C/D, pola setter
+    _set_recheck_timeouts)."""
+    raw = getattr(job, "payload", None)
     job.payload = {
-        **(job.payload or {}),
+        **(raw if isinstance(raw, dict) else {}),
         SESSION_REFUSED_AT_KEY: datetime.now(UTC).isoformat()}
 
 
@@ -563,11 +595,15 @@ def _session_refused_at(job) -> datetime | None:
         return None
     try:
         parsed = datetime.fromisoformat(raw)
-    except ValueError:
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=UTC)
+        return parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        # Cap ekstrem ber-offset (tahun 0001/9999) sah ISO tetapi
+        # konversi UTC-nya keluar rentang datetime: penanda rusak
+        # yang sama dengan teks bukan tanggal, bukan galat yang
+        # menggagalkan probe penundaan (putaran 464).
         return None
-    if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=UTC)
-    return parsed.astimezone(UTC)
 
 
 async def _last_attempt_at(db, job, olt_id, job_id, job_type, *,
@@ -580,7 +616,21 @@ async def _last_attempt_at(db, job, olt_id, job_id, job_type, *,
     job se-tipe lain di device fisik yang sama (percobaan job
     tick sebelumnya yang berakhir gagal/kedaluwarsa sesudah
     handlernya berjalan). Cap masa depan bukan bukti
-    percobaan, pola _last_progress_at."""
+    percobaan, pola _last_progress_at.
+
+    Job terminal lain hanya bukti percobaan bila handlernya
+    benar-benar berjalan (putaran 650, pola
+    exists_other_running_job 185 C2): job yang dibatalkan
+    selagi pending, kedaluwarsa penundaan, atau gagal
+    pra-device tidak pernah mencoba connect, dan
+    handler_started_at-nya kosong (pembatalan pending
+    mengosongkannya, 224 C2; penanda sukses/gagal terminal
+    dan pembatalan running mempertahankannya). Menghitung
+    finished_at-nya menahan escape kelaparan 30 menit lagi
+    atas percobaan yang tidak pernah terjadi, sehingga
+    sinkron berkala tetap basi di belakang antrean tulis
+    massal walau tidak ada connect yang perlu dihindari
+    churn-nya."""
     now = datetime.now(UTC)
     candidates = []
     own = _session_refused_at(job)
@@ -592,6 +642,7 @@ async def _last_attempt_at(db, job, olt_id, job_id, job_type, *,
                 olt_id, host, cli_port, snmp_port),
             Job.job_type == job_type,
             Job.status.in_(("success", "failed", "cancelled")),
+            Job.handler_started_at.is_not(None),
             Job.finished_at.is_not(None),
             Job.finished_at <= now,
             Job.id != job_id,
@@ -612,7 +663,9 @@ async def _last_attempt_at(db, job, olt_id, job_id, job_type, *,
 # besar di atasnya. Timeout dihitung kegagalan sungguhan dengan
 # retry/backoff biasa; thread transport yang masih berjalan berhenti
 # pada batas perintahnya sendiri dan sesi ditutup saat disconnect.
-JOB_TIMEOUT_S = 1800.0
+# Satu definisi di job_repo: jendela zombie WorkerDied
+# diturunkan dari batas keras ini (putaran 323 C1).
+JOB_TIMEOUT_S = job_repo.JOB_TIMEOUT_S
 
 # Batas fase non-handler run_job: recheck pra-handler (fencing,
 # kunci OLT, cakupan pembuat, pasangan ONU, kunci tulis ONU,
@@ -661,10 +714,28 @@ ACS_JOBS = frozenset({
     "tr069_reboot", "tr069_factory_reset", "tr069_refresh",
     "tr069_set_params", "tr069_delete_device",
 })
+# Job yang handlernya tidak memakai driver sama sekali: job ACS
+# (NBI GenieACS) dan sampler trafik (membangun SnmpTransport
+# sendiri dari community tersimpan, lihat handlers). Membangun
+# driver untuk job ini mendekripsi kredensial CLI/enable dan
+# meresolusi vendor/model tanpa kebutuhan: ciphertext CLI korup
+# atau vendor tanpa driver menggagalkan sampler SNMP yang sehat
+# tiap siklus (putaran 446, alasan yang sama dengan pengecualian
+# ACS sebelumnya). Job SNMP lain tetap memakai driver untuk
+# metode fetch-nya, jadi tidak masuk kelas ini.
+NO_DRIVER_JOBS = ACS_JOBS | {"sample_onu_traffic"}
 # Kegagalan job ACS adalah bukti GenieACS/NBI tidak terjangkau, bukan
 # bukti OLT tidak terjangkau: AcsError timeout tidak boleh menulis
 # olt.status unreachable pada OLT yang CLI/SNMP-nya sehat.
-NO_STATUS_MARK_JOBS = DIAGNOSTIC_JOBS | {"sample_onu_traffic", "sync_onu_optical"} | ACS_JOBS
+# sync_onu_metadata ikut kelas ini (putaran 452): bulkwalk SNMP
+# berkala semenit yang suksesnya pun tidak menandai OLT online
+# (bukan pemilik status, sama seperti sampler trafik dan sinkron
+# optik), jadi satu walk metadata yang timeout di bawah beban
+# tidak boleh menandai unreachable dan menimpa last_error padahal
+# sinkron status semenit yang sama membuktikan agen menjawab.
+NO_STATUS_MARK_JOBS = DIAGNOSTIC_JOBS | {
+    "sample_onu_traffic", "sync_onu_optical", "sync_onu_metadata",
+} | ACS_JOBS
 # OLT sedang dipakai sesi CLI lain: bukan error, cuma antre. Coba lagi sebentar lagi.
 CLI_BUSY_RETRY = timedelta(seconds=5)
 
@@ -721,6 +792,17 @@ async def _wait_wake(stop: asyncio.Event, wake: asyncio.Event, timeout: float) -
     wake.clear()
 
 
+# Probe liveness listener LISTEN/NOTIFY (putaran 303 C4):
+# koneksi half-open (NAT timeout, jaringan DB putus tanpa RST)
+# tidak pernah memicu callback terminasi asyncpg, jadi tanpa
+# probe berkala listener menunggu selamanya dan notify mati
+# diam-diam sampai worker restart. Polling 1 detik tetap
+# mengklaim job, jadi dampaknya latensi klaim — probe ini
+# memulihkan jalur notify-nya.
+LISTEN_PROBE_INTERVAL_S = 30.0
+LISTEN_PROBE_TIMEOUT_S = 5.0
+
+
 async def _listen_job_notifications(wake: asyncio.Event, stop: asyncio.Event) -> None:
     """Dengarkan pg_notify job pending; sambung ulang bila putus.
 
@@ -739,14 +821,35 @@ async def _listen_job_notifications(wake: asyncio.Event, stop: asyncio.Event) ->
                 await driver_conn.add_listener(JOB_NOTIFY_CHANNEL, callback)
                 driver_conn.add_termination_listener(term_callback)
                 try:
-                    stop_task = asyncio.ensure_future(stop.wait())
-                    dead_task = asyncio.ensure_future(dead.wait())
-                    try:
-                        await asyncio.wait({stop_task, dead_task},
-                                           return_when=asyncio.FIRST_COMPLETED)
-                    finally:
-                        stop_task.cancel()
-                        dead_task.cancel()
+                    while not stop.is_set() and not dead.is_set():
+                        stop_task = asyncio.ensure_future(stop.wait())
+                        dead_task = asyncio.ensure_future(dead.wait())
+                        try:
+                            done, _pending = await asyncio.wait(
+                                {stop_task, dead_task},
+                                timeout=LISTEN_PROBE_INTERVAL_S,
+                                return_when=asyncio.FIRST_COMPLETED)
+                        finally:
+                            stop_task.cancel()
+                            dead_task.cancel()
+                            # Task tunggu yang dibatalkan wajib
+                            # di-await: membiarkannya menggantung
+                            # meninggalkan task yatim yang
+                            # exception-nya tidak pernah diambil
+                            # (putaran 309 C2).
+                            await asyncio.gather(
+                                stop_task, dead_task,
+                                return_exceptions=True)
+                        if done:
+                            break
+                        # Tidak ada terminasi dalam satu interval:
+                        # buktikan koneksi masih hidup sebelum
+                        # menunggu interval berikutnya. Probe
+                        # gagal/menggantung melempar ke jalur
+                        # reconnect di bawah.
+                        await asyncio.wait_for(
+                            driver_conn.fetchval("SELECT 1"),
+                            LISTEN_PROBE_TIMEOUT_S)
                 finally:
                     try:
                         await driver_conn.remove_listener(
@@ -754,6 +857,12 @@ async def _listen_job_notifications(wake: asyncio.Event, stop: asyncio.Event) ->
                         driver_conn.remove_termination_listener(term_callback)
                     except Exception:
                         pass
+        except asyncio.CancelledError:
+            # Pembatalan task listener (reap shutdown) bukan
+            # kegagalan listener: menelannya mencatat peringatan
+            # palsu lalu loop reconnect berjalan lagi selagi
+            # proses berhenti (putaran 309 C2).
+            raise
         except Exception:
             log.warning("listener pg_notify job gagal; polling tetap jalan",
                         exc_info=True)
@@ -926,8 +1035,20 @@ async def _other_cli_activity(db, olt_id: int | None, job_id: int,
         # job lain selesai sesudah klaim ini mulai, jadi sesinya
         # aktif selama jendela eksekusi ini dan bisa menjadi
         # penyebab penolakan yang sedang dinilai.
-        return await job_repo.exists_cli_job_finished_since(
-            db, olt_id, job_id, since,
+        if await job_repo.exists_cli_job_finished_since(
+                db, olt_id, job_id, since,
+                tuple(SNMP_ONLY_JOBS | ACS_JOBS),
+                host=host, cli_port=cli_port, snmp_port=snmp_port):
+            return True
+        # Thread zombie job CLI yang gagal sebelum klaim ini
+        # mulai (putaran 323 C3): finished_at-nya mendahului
+        # jendela klaim dan slot sesi proses sudah dilepas,
+        # tetapi thread transportnya masih memegang slot sesi
+        # perangkat sampai jendela zombie-nya berakhir.
+        # Penolakan sesi di dalam jendela itu ditunda tanpa
+        # penalti, bukan kegagalan sungguhan.
+        return await job_repo.zombie_cli_session_active(
+            db, olt_id, job_id,
             tuple(SNMP_ONLY_JOBS | ACS_JOBS),
             host=host, cli_port=cli_port, snmp_port=snmp_port)
     except Exception:
@@ -1036,6 +1157,100 @@ def _handler_actually_started(job, claimed: bool) -> bool:
     return marker is not None
 
 
+async def _stamp_zombie_for_olt(db, olt_id: int) -> None:
+    """Cap zombie sesi tulis untuk satu OLT, dari identitasnya saja.
+
+    Kelima titik cap di worker (shutdown dua cabang, _fail,
+    _fail_fallback, _apply_failure_outcome) hanya membaca host,
+    cli_port, dan snmp_port untuk device_key. Bentuk lama
+    db.get(Olt, populate_existing=True) di tiap titik memuat
+    entitas utuh: bytes kredensial terenkripsi dan JSONB
+    cards/settings/capabilities/uplink ikut terbaca di jalur
+    pemulihan kegagalan tanpa pernah dibaca (putaran 586 C/D).
+    Bacaan kolom ini juga tidak menyentuh identity map, jadi
+    instance Olt penuh pemanggil tidak teracuni loader options
+    (kelas putaran 296). Baris OLT hilang berarti tanpa cap,
+    sama seperti pemeriksaan olt is not None bentuk lama.
+    """
+    row = (await db.execute(
+        select(Olt.host, Olt.cli_port, Olt.snmp_port)
+        .where(Olt.id == olt_id))).first()
+    if row is None:
+        return
+    await stamp_cli_write_zombie(device_key(
+        row[0], olt_id, row[1], row[2]))
+
+
+async def _check_job_onu_olt(db, onu_id: int, olt_id: int) -> None:
+    """Pasangan (onu_id, olt_id) job cocok, dari olt_id ONU saja.
+
+    Recheck di run_job hanya membaca onu.olt_id, tetapi bentuk lama
+    db.get(Onu, job_onu_id) memuat entitas utuh di tiap job
+    ber-onu_id: bytes kredensial terenkripsi (auth_password_enc,
+    pppoe_password_enc) dan JSONB service_vlan_ids/
+    service_port_indices/port_configs ikut terbaca tanpa pernah
+    dibaca (putaran 589 C/D). Bacaan kolom ini juga selalu membaca
+    baris ter-commit terbaru, bukan salinan identity map sesi.
+    Baris hilang tetap NotFoundError, olt_id beda tetap
+    ValidationAppError permanen, pesan sama persis bentuk lama.
+    deleted_at sengaja tidak dinilai: delete_onu atas baris
+    ter-soft-delete adalah sukses idempoten di handler.
+    """
+    row = (await db.execute(
+        select(Onu.olt_id).where(Onu.id == onu_id))).first()
+    if row is None:
+        raise NotFoundError(f"ONU {onu_id} not found")
+    if row[0] != olt_id:
+        raise ValidationAppError(
+            f"ONU {onu_id} belongs to OLT {row[0]}, "
+            f"not OLT {olt_id}")
+
+
+async def _load_job_creator(db, user_id: int):
+    """Pembuat job untuk recheck wewenang, dari enam kolom saja.
+
+    Recheck di run_job hanya membaca id/role/admin_id (lewat
+    scope_olt_ids), deleted_at, is_active, must_change_password
+    (putaran 606), dan role lagi untuk job khusus manager;
+    bacaannya satu definisi bersama handler aktor lain di
+    rbac.load_actor (putaran 590, disatukan putaran 593) supaya
+    password_hash tidak termuat di tiap job ber-created_by dan
+    bentuk aktor tidak menyimpang antarjalur.
+    """
+    return await load_actor(db, user_id, include_must_change=True)
+
+
+async def _mark_olt_unreachable(db, olt_id: int, exc: Exception) -> None:
+    """Penanda unreachable satu OLT, dari dua kolom tulis saja.
+
+    Dua cabang _apply_failure_outcome (bukti konektivitas dan
+    test_connection kedua protokol gagal) hanya menulis status dan
+    last_error, tetapi bentuk lama db.get(Olt,
+    populate_existing=True) memuat entitas utuh: bytes kredensial
+    terenkripsi dan JSONB cards/settings/capabilities/uplink ikut
+    terbaca di jalur gagal tanpa pernah dibaca (putaran 591 C/D).
+    UPDATE ini berjalan di transaksi sesi yang sama dengan
+    mark_failed sesudahnya, jadi atomiknya sama dengan mutasi
+    instance bentuk lama: commit mark_failed yang menyimpan
+    penanda, rollback rowcount-0-nya (klaim berpindah) membatalkan
+    penanda juga. synchronize_session bawaan ORM UPDATE
+    menyinkronkan instance Olt yang mungkin sudah ada di identity
+    map sesi eksekusi, dan autoflush execute menulis perubahan
+    belum-flush sebelumnya (job.attempts, penanda replace) di
+    transaksi yang sama seperti SELECT populate_existing lama;
+    tidak ada mutasi Olt belum-flush yang bisa terlewat karena
+    _fail sudah rollback dan _fail_fallback memakai sesi segar.
+    updated_at ikut lewat onupdate kolom. Baris OLT hilang berarti
+    rowcount 0 tanpa galat, paritas pemeriksaan olt is not None.
+    last_error tampil ke semua peran dalam cakupan: redaksi yang
+    sama dengan raw_command/raw_output di titik tulis (putaran
+    124)."""
+    await db.execute(
+        update(Olt).where(Olt.id == olt_id).values(
+            status="unreachable",
+            last_error=redacted_error_text(exc, limit=500)))
+
+
 async def _requeue_on_shutdown(job_id: int, claim_token,
                                *, handler_started: bool = False,
                                job_type: str | None = None,
@@ -1078,26 +1293,66 @@ async def _requeue_on_shutdown(job_id: int, claim_token,
             max_attempts = getattr(job, "max_attempts", None)
             if max_attempts is not None:
                 job.attempts = max_attempts
+            # Job sekali-percobaan tulis CLI (reboot_onu/
+            # restore_factory) yang handlernya sudah mulai
+            # meninggalkan thread transport yang belum terbukti
+            # berakhir, sama seperti cabang requeue di bawah
+            # (320 C1): tanpa cap zombie + error_code WorkerDied
+            # penutupan terminal ini menghapus satu-satunya bukti
+            # zombie, dan penulis berikutnya (worker lain/restart)
+            # langsung membuka sesi config kedua di tengah thread
+            # pertama (putaran 333 C1). Job ACS sekali-percobaan
+            # tidak membuka sesi CLI, jadi tidak dicap.
+            write_started = (job_type or job.job_type) in WRITE_CLI_JOBS
+            if write_started and getattr(job, "olt_id", None):
+                await _stamp_zombie_for_olt(db, job.olt_id)
             await job_repo.mark_failed(
                 db, job,
                 "Worker stopped while the job was running; the command may "
                 "have reached the device and is not retried automatically. "
                 "Check the ONU state before retrying.",
+                error_code="WorkerDied" if write_started else None,
                 started_at=token,
                 # Handler sudah berjalan dan perintah bisa sudah
                 # sampai perangkat: penanda divergensi yang sama
                 # dengan kegagalan terminal jalur _fail (161 C1).
                 mark_onu_divergence=True)
             return
+        started = _handler_actually_started(job, handler_started)
+        # Job tulis CLI yang handlernya sudah mulai: thread
+        # transport eksekusi ini belum terbukti berakhir saat
+        # pembatalan mendarat (watcher kunci ONU yang menang
+        # balapan watcher kunci CLI tiba di sini sebagai
+        # CancelledError, dan shutdown multi-worker mengantre
+        # ulang selagi proses pertama masih drain). Requeue
+        # jeda nol tanpa bukti zombie membuka sesi config
+        # kedua di tengah thread pertama (putaran 320 C1).
+        # Samakan dengan stale-release: lantai
+        # TIMEOUT_THREAD_WINDOW menahan retry job ini,
+        # error_code WorkerDied + cap zombie menahan penulis
+        # berikutnya lintas proses. Job baca dan job yang
+        # handlernya belum mulai tetap jeda nol.
+        write_started = started and (
+            job_type or job.job_type) in WRITE_CLI_JOBS
+        if write_started and getattr(job, "olt_id", None):
+            await _stamp_zombie_for_olt(db, job.olt_id)
         await job_repo.requeue_unpenalized(
-            db, job, timedelta(0),
+            db, job,
+            job_repo.TIMEOUT_THREAD_WINDOW if write_started
+            else timedelta(0),
             reason or "Worker stopped; job returned to the queue",
             started_at=token,
             # Klaim berakhir karena worker berhenti/batas fase,
             # bukan penundaan: jangkar penundaan direset supaya
             # waktu worker mati tidak menghabiskan anggaran
             # penundaan klaim berikutnya (putaran 236 C6).
-            reset_anchor=True)
+            reset_anchor=True,
+            # Handler yang sudah mulai bisa sudah mengirim
+            # perintah sebelum pembatalan: bukti sentuh
+            # perangkatnya persisten walau attempts
+            # dikembalikan requeue ini (299 C2).
+            device_may_be_touched=started,
+            error_code="WorkerDied" if write_started else None)
 
 
 async def _recheck_timeout_requeue(job_id: int, claim_token,
@@ -1125,11 +1380,20 @@ async def _recheck_timeout_requeue(job_id: int, claim_token,
         count = _recheck_timeouts(job) + 1
         if count < RECHECK_TIMEOUT_MAX_CONSECUTIVE:
             _set_recheck_timeouts(job, count)
+            # Jangkar penundaan TIDAK direset (putaran 323
+            # C4): siklus timeout-recheck -> lulus -> tunda
+            # -> timeout mereset penghitung berurutan pada
+            # keputusan tunda, jadi reset jangkar di sini
+            # membuat batas absolut 2 jam tidak pernah
+            # tercapai dan job pending tanpa batas. Waktu
+            # recheck yang stall selagi worker hidup adalah
+            # waktu tunggu eksekusi job ini; reset jangkar
+            # tetap milik requeue shutdown (236 C6).
             await job_repo.requeue_unpenalized(
                 db, job, timedelta(0),
                 "Recheck phase exceeded the time limit; "
                 "job returned to the queue",
-                started_at=token, reset_anchor=True)
+                started_at=token)
             return
         _set_recheck_timeouts(job, 0)
         exc = TimeoutError(
@@ -1432,20 +1696,25 @@ async def run_job(job_id: int, olt_id: int | None,
                         return
                     # Validasi ulang cakupan pembuat job: antrean bisa menunggu
                     # lama, dan dalam jeda itu pembuatnya bisa dinonaktifkan,
-                    # dihapus, atau kehilangan OLT ini (transfer pemilik, akses
-                    # dicabut). Job pengguna yang cakupannya sudah tidak berlaku
+                    # dihapus, kehilangan OLT ini (transfer pemilik, akses
+                    # dicabut), atau wajib ganti kata sandi (reset admin
+                    # menyalakan must_change_password, yang menangguhkan
+                    # wewenang sesinya di semua endpoint; putaran 606).
+                    # Job pengguna yang cakupannya sudah tidak berlaku
                     # dibatalkan, bukan dieksekusi dengan wewenang sistem.
                     # Job sistem terjadwal (created_by kosong) tidak terpengaruh.
                     # Pembersihan ACS yatim juga dikecualikan: ia
                     # pekerjaan sistem sesudah penghapusan, bukan
                     # aksi atas wewenang pembuatnya (227 C1).
                     if job.created_by is not None and not acs_cleanup:
-                        creator = await db.get(User, job.created_by)
+                        creator = await _load_job_creator(db, job.created_by)
                         scope = scope_olt_ids(creator) if creator is not None else None
                         in_scope = (
                             creator is not None
                             and creator.deleted_at is None
                             and creator.is_active is True
+                            and not getattr(
+                                creator, "must_change_password", False)
                             and (scope is None
                                  or await db.scalar(select(Olt.id).where(
                                      Olt.id == olt.id, Olt.id.in_(scope))) is not None)
@@ -1505,13 +1774,7 @@ async def run_job(job_id: int, olt_id: int | None,
                     # kepemilikan ONU.
                     job_onu_id = getattr(job, "onu_id", None)
                     if job_onu_id is not None:
-                        onu = await db.get(Onu, job_onu_id)
-                        if onu is None:
-                            raise NotFoundError(f"ONU {job_onu_id} not found")
-                        if onu.olt_id != olt.id:
-                            raise ValidationAppError(
-                                f"ONU {job_onu_id} belongs to OLT {onu.olt_id}, "
-                                f"not OLT {olt.id}")
+                        await _check_job_onu_olt(db, job_onu_id, olt.id)
                     # Kunci baris OLT dari recheck dilepas SEKARANG (putaran 20):
                     # sebelumnya kunci FOR UPDATE baru lepas pada commit pertama
                     # handler, jadi handler panjang (backup sampai 240 detik)
@@ -1593,6 +1856,63 @@ async def run_job(job_id: int, olt_id: int | None,
                                 busy_retry_delay(),
                                 "Waiting for this ONU device write action to finish")
                             return
+                    async def _defer_if_zombie_write_active(
+                            job_types, what: str) -> bool:
+                        """Tunda tanpa penalti bila thread zombie tulis aktif.
+
+                        Recheck sesudah klaim (putaran 307 C2):
+                        gerbang klaim menilai jendela zombie
+                        pada saat klaim, tetapi cap zombie
+                        tulis sinkron bisa lahir sesudahnya —
+                        aksi langsung API yang berjalan selagi
+                        worker di fase recheck dibatalkan dan
+                        capnya terpasang, kunci CLI/ONU lepas,
+                        lalu worker memperoleh kunci dan
+                        handler-nya membuka sesi config kedua
+                        (atau mengubah perangkat lewat ACS)
+                        selagi thread zombie masih mungkin
+                        mengirim perintah. Probe yang sama
+                        dengan jalur tulis langsung API
+                        (182 C3) dinilai ulang tepat sebelum
+                        handler jalan; probe yang gagal bukan
+                        bukti zombie (pola _defer_expired).
+                        True = job sudah ditunda/digagalkan,
+                        pemanggil kembali.
+                        """
+                        try:
+                            active = await job_repo.timeout_zombie_write_active(
+                                db, olt_id=olt_id, host=olt_host,
+                                cli_port=olt_cli_port,
+                                snmp_port=olt_snmp_port)
+                        except Exception:
+                            log.warning(
+                                "probe zombie job %s gagal; dianggap "
+                                "tidak aktif", job_id)
+                            return False
+                        if not active:
+                            return False
+                        if await _defer_expired(
+                                db, job, job_types,
+                                created_at=job_created_at,
+                                first_claimed_at=job_first_claimed_at,
+                                olt_id=olt_id, job_id=job_id,
+                                host=olt_host, cli_port=olt_cli_port,
+                                snmp_port=olt_snmp_port):
+                            await _fail(db, job_id, DeferExpiredError(
+                                "Job deferral exceeded the 30-minute "
+                                f"limit; {what}"), claim_token)
+                            return True
+                        log.info(
+                            "thread zombie tulis OLT %s masih mungkin "
+                            "hidup; job %s diantre ulang",
+                            olt_id, job_id)
+                        await _defer_requeue(
+                            db, job, job_id, claim_token,
+                            busy_retry_delay(),
+                            "Waiting for the previous OLT write "
+                            "session to finish")
+                        return True
+
                     # Sampler trafik ikut ditunda di belakang job tulis
                     # operator seperti sinkron berkala lain (keputusan
                     # 2026-12-05: beban sinkron tidak memperlambat aksi
@@ -1611,6 +1931,18 @@ async def run_job(job_id: int, olt_id: int | None,
                             snmp_port=olt_snmp_port):
                         return
                     if job.job_type in ACS_JOBS:
+                        # Kandidat ACS pengubah perangkat ikut
+                        # recheck zombie sesudah klaim (307 C2):
+                        # kunci tulis ONU di atas lepas saat
+                        # aksi sinkron batal, dan handler ACS
+                        # tidak boleh mengubah perangkat di
+                        # dalam jendela cap zombie-nya.
+                        if job.job_type in job_repo.DEVICE_WRITE_JOB_TYPES\
+                                and await _defer_if_zombie_write_active(
+                                    job_repo.DEVICE_WRITE_JOB_TYPES,
+                                    "this ONU device write action "
+                                    "never became free"):
+                            return
                         # ACS/NBI murni: jalan langsung tanpa slot/lock CLI.
                         handler_started = True
                         # Handler berjalan di bawah batas kerasnya sendiri:
@@ -1699,6 +2031,17 @@ async def run_job(job_id: int, olt_id: int | None,
                                         db, job, job_id, claim_token,
                                         busy_retry_delay(),
                                         "Waiting for the OLT CLI session currently in use")
+                                    return
+                                # Recheck zombie di dalam kunci
+                                # (307 C2, cermin probe jalur
+                                # langsung 182 C3): cap yang lahir
+                                # sesudah klaim tidak boleh
+                                # dilewati hanya karena kunci
+                                # advisory sudah terpegang.
+                                if await _defer_if_zombie_write_active(
+                                        WRITE_CLI_JOBS,
+                                        "this OLT CLI write session "
+                                        "never became free"):
                                     return
                                 handler_started = True
                                 # Handler berjalan di bawah batas kerasnya sendiri:
@@ -1966,7 +2309,9 @@ async def run_job(job_id: int, olt_id: int | None,
                                     _set_recheck_timeouts(job, 0)
                                     await job_repo.requeue_unpenalized(
                                         db, job, busy_retry_delay(), reason,
-                                        started_at=claim_token)
+                                        started_at=claim_token,
+                                        device_may_be_touched=
+                                        _session_refusal_touched(job_type))
                                     return
                     except asyncio.CancelledError:
                         if phase_deadline.expired():
@@ -1995,7 +2340,9 @@ async def run_job(job_id: int, olt_id: int | None,
                                     "jatuh ke pencatatan kegagalan", job_id,
                                     exc_info=True)
                         if deferred_reason is not None and await _requeue_deferred_fresh(
-                                job_id, claim_token, deferred_reason):
+                                job_id, claim_token, deferred_reason,
+                                device_may_be_touched=
+                                _session_refusal_touched(job_type)):
                             return
                     # Pembatalan bisa tiba sesudah pemeriksaan cancelling
                     # di kepala blok except ini dan berubah bentuk di
@@ -2058,6 +2405,20 @@ async def run_job(job_id: int, olt_id: int | None,
                         # gagal); di sini cukup ditelan sesudah tercatat.
                         try:
                             await onu_lock_cm.__aexit__(None, None, None)
+                        except LockLostError:
+                            # Kunci ONU terbukti hilang selama
+                            # handler berjalan (konversi watcher
+                            # di generator kunci). Hasil job sudah
+                            # tercatat di atas; jalur pembatalan
+                            # watcher ini melewati _shutdown_requeue
+                            # yang kini memasang lantai + cap
+                            # zombie untuk job tulis handler-started
+                            # (putaran 320 C1), jadi di sini cukup
+                            # dicatat sebabnya dengan benar, bukan
+                            # sebagai kegagalan melepas kunci.
+                            log.warning(
+                                "kunci tulis ONU job %s hilang selama "
+                                "handler berjalan", job_id)
                         except Exception:
                             log.warning("kunci tulis ONU job %s gagal dilepas",
                                         job_id, exc_info=True)
@@ -2149,7 +2510,15 @@ async def _fail_fallback(job_id: int, exc: Exception, claim_token=None,
     try:
         async with _control_session() as db:
             job = await db.get(Job, job_id, populate_existing=True)
-            if job is None or job.status != "running":
+            if job is None:
+                return
+            if job.status != "running":
+                # Sukses klaim ini yang diikuti LockLostError:
+                # _fail meledak sebelum penanda divergensinya,
+                # jalur cadangan ini yang memasangnya (299 C1).
+                if claim_token is not _TOKEN_UNSET:
+                    await _mark_lock_lost_after_success(
+                        db, job, exc, claim_token, handler_started)
                 return
             if claim_token is _TOKEN_UNSET:
                 # Sentinel dinormalkan seperti _fail (257 C5):
@@ -2157,6 +2526,18 @@ async def _fail_fallback(job_id: int, exc: Exception, claim_token=None,
                 # zombie dan pencatatan cadangan ikut terbuang.
                 claim_token = job.started_at
             if claim_token is not None and job.started_at != claim_token:
+                # Klaim berpindah: cap zombie yang sama dengan
+                # _fail (287 C5). Jalur cadangan ini ada justru
+                # saat _fail meledak sebelum capnya; tanpa cap
+                # di sini tidak ada bukti JobTimeoutError yang
+                # pernah tertulis untuk thread yang belum
+                # terbukti berakhir.
+                if (job.olt_id and job.job_type in WRITE_CLI_JOBS
+                        and _zombie_unresolved(exc)):
+                    await _stamp_zombie_for_olt(db, job.olt_id)
+                return
+            if await _prehandler_transient_requeue(
+                    db, job, exc, claim_token, handler_started):
                 return
             message = await _apply_failure_outcome(db, job, exc)
             await job_repo.mark_failed(
@@ -2171,9 +2552,26 @@ async def _fail_fallback(job_id: int, exc: Exception, claim_token=None,
                       "stale-release akan memulihkan", job_id)
 
 
+def _session_refusal_touched(job_type: str | None) -> bool:
+    """Penolakan sesi job ini bisa lahir sesudah perangkat tersentuh?
+
+    SessionRefusedError lahir di fase connect, jadi job tulis
+    satu-sesi yang ditolak belum mengirim perintah apa pun.
+    Handler multi-sesi tulis bisa sudah menerapkan tulisan pada
+    sesi sebelumnya (push_speed_profile: sesi create menerapkan
+    profil ke running-config, sesi verifikasi/save ditolak),
+    dan penundaan tanpa penalti yang tidak mencatat bukti itu
+    membuat pembatalan retry-nya kehilangan penanda divergensi
+    (putaran 303 C3, kelas 299 C2). Job baca multi-sesi tidak
+    mengubah konfigurasi, jadi tidak ikut ditandai."""
+    return job_type in job_repo.MULTI_SESSION_JOB_TYPES\
+        and job_type in job_repo.DEVICE_WRITE_JOB_TYPES
+
+
 async def _requeue_deferred_fresh(job_id: int, claim_token,
                                   reason: str,
-                                  delay: timedelta | None = None) -> bool:
+                                  delay: timedelta | None = None,
+                                  device_may_be_touched: bool = False) -> bool:
     """Tunda job tanpa penalti lewat sesi segar; True bila tercatat.
 
     Cadangan jalur penolakan sesi (putaran 179 C2): keputusan
@@ -2195,7 +2593,8 @@ async def _requeue_deferred_fresh(job_id: int, claim_token,
             return await job_repo.requeue_unpenalized(
                 db, job,
                 delay if delay is not None else busy_retry_delay(),
-                reason, started_at=claim_token)
+                reason, started_at=claim_token,
+                device_may_be_touched=device_may_be_touched)
     except Exception:
         log.exception("job %s: penundaan cadangan juga gagal; "
                       "jatuh ke pencatatan kegagalan", job_id)
@@ -2262,6 +2661,12 @@ async def _heartbeat_loop(job_id: int, stop: asyncio.Event,
             await asyncio.wait_for(
                 _refresh(), JOB_HEARTBEAT_REFRESH_TIMEOUT_S)
             wait_s = JOB_HEARTBEAT_INTERVAL_S
+        except asyncio.CancelledError:
+            # Pembatalan loop heartbeat (batas berhenti
+            # _stop_heartbeat) bukan kegagalan refresh:
+            # menelannya membuat loop berputar sekali lagi
+            # dan mencatat peringatan palsu (putaran 309 C2).
+            raise
         except Exception:
             # Sebabnya ikut tercatat: heartbeat yang gagal berulang
             # tanpa sebab di jurnal tidak bisa dibedakan antara DB
@@ -2409,10 +2814,12 @@ async def _execute(db, job: Job, olt: Olt, claim_token=None) -> None:
     if handler is None:
         raise ValidationAppError(
             f"Job type {job_type_plain} has no worker handler")
-    # Job ACS tidak menyentuh OLT: membangun driver mendekripsi
-    # kredensial OLT dan menggagalkan job ACS sehat bila ciphertext
-    # rusak atau vendor tanpa driver. Driver hanya untuk job CLI/SNMP.
-    driver = None if job_type_plain in ACS_JOBS else build_driver(olt)
+    # Job tanpa driver (ACS dan sampler trafik) tidak menyentuh
+    # driver: membangunnya mendekripsi kredensial CLI OLT dan
+    # menggagalkan job sehat bila ciphertext rusak atau vendor
+    # tanpa driver (putaran 446). Driver hanya untuk job yang
+    # handlernya benar-benar memakainya.
+    driver = None if job_type_plain in NO_DRIVER_JOBS else build_driver(olt)
     # Penanda persisten handler-mulai (putaran 179 C3): dicatat
     # dan di-commit tepat sebelum handler dipanggil supaya
     # stale-release membedakan klaim yatim pra-handler dari
@@ -2562,6 +2969,115 @@ def _divergence_marker_applies(exc: Exception,
     return handler_started and not isinstance(exc, _PRE_DEVICE_ERRORS)
 
 
+def _is_transient_db_error(exc: Exception) -> bool:
+    """Galat DB sesaat yang bisa pulih sendiri pada klaim berikutnya.
+
+    Deadlock/serialisasi, koneksi putus/server restart
+    (OperationalError, DBAPIError ber-connection_invalidated),
+    dan timeout checkout pool. Galat deterministik
+    (IntegrityError, DataError, ProgrammingError) bukan:
+    retry hanya mengulang konflik yang sama. JobTimeoutError
+    batas keras bukan galat DB dan handlernya sudah berjalan.
+    """
+    if isinstance(exc, JobTimeoutError):
+        return False
+    if is_deadlock_or_serialization(exc):
+        return True
+    if isinstance(exc, OperationalError | SATimeoutError):
+        return True
+    return isinstance(exc, DBAPIError) and bool(
+        getattr(exc, "connection_invalidated", False))
+
+
+async def _prehandler_transient_requeue(db, job: Job, exc: Exception,
+                                        claim_token,
+                                        handler_started: bool) -> bool:
+    """Antre ulang tanpa penalti galat DB transien pra-handler (289 C1).
+
+    Galat DB cepat di fase recheck (Postgres restart sesaat,
+    deadlock kunci baris, checkout pool timeout) sebelumnya
+    jatuh ke pencatatan kegagalan terhitung: job sekali-
+    percobaan (reboot/reset) tertutup terminal padahal badan
+    handler terbukti belum jalan dan perintah belum terkirim,
+    dan job biasa membakar attempts untuk kedip DB. Tenggat
+    recheck mendapat requeue tanpa penalti berakuntansi
+    berurutan (269 C1); galat DB cepat di fase yang sama kini
+    memakai akuntansi yang sama persis (penghitung
+    _recheck_timeouts, dibersihkan saat handler mulai).
+    Bukti handler belum mulai adalah penanda DB
+    handler_started_at kosong lewat _handler_actually_started:
+    commit penanda yang mendarat tetapi responsnya hilang
+    meninggalkan penanda terisi, dan kegagalan terhitung
+    adalah sisi konservatif yang benar. Pada batas berurutan
+    penghitung dibersihkan dan False dikembalikan supaya
+    pemanggil mencatat kegagalan terhitung seperti biasa.
+    True = job sudah diantre ulang, pemanggil berhenti.
+    """
+    if not _is_transient_db_error(exc):
+        return False
+    if _handler_actually_started(job, handler_started):
+        return False
+    count = _recheck_timeouts(job) + 1
+    if count >= RECHECK_TIMEOUT_MAX_CONSECUTIVE:
+        _set_recheck_timeouts(job, 0)
+        return False
+    _set_recheck_timeouts(job, count)
+    # Requeue bersyarat token: False berarti klaim berpindah di
+    # antara cek fencing pemanggil dan requeue ini, dan berhenti
+    # tetap benar (klaim pengganti pemilik barisnya; handler
+    # klaim ini tidak pernah jalan jadi tidak ada cap zombie).
+    # Jangkar tidak direset (putaran 323 C4, pasangan
+    # _recheck_timeout_requeue): siklus galat-transien ->
+    # tunda -> galat-transien mengalahkan batas absolut
+    # penundaan dengan cara yang sama.
+    await job_repo.requeue_unpenalized(
+        db, job, busy_retry_delay(),
+        "Transient database error before the handler started; "
+        "job returned to the queue",
+        started_at=claim_token if claim_token is not None
+        else job.started_at)
+    return True
+
+
+async def _mark_lock_lost_after_success(db, job: Job, exc: Exception,
+                                        claim_token,
+                                        handler_started: bool) -> bool:
+    """Penanda divergensi untuk LockLostError sesudah mark_success.
+
+    Kunci tulis yang hilang terdeteksi watcher sesudah badan
+    kunci selesai (core.db menaikkan LockLostError pada keluar
+    konteks): mark_success sudah commit sukses di dalam badan
+    itu, jadi _fail membaca baris terminal dan membuang
+    kegagalannya sebagai zombie. Padahal kunci yang hilang di
+    tengah badan berarti sesi penulis lain bisa menyisip di
+    antara perintah handler ini atau di antara bacaan
+    perangkat dan tulis-balik DB-nya: sukses tercatat tetapi
+    keadaan perangkat belum terverifikasi terhadap DB.
+    Penanda divergensi yang sama dengan kegagalan terminal
+    job tulis (last_sync_at kosong + log, replace/move failed)
+    dipasang tanpa mengubah status sukses jobnya; cap zombie
+    sesi tulis tetap ditulis pemanggil. True bila penanda
+    dipasang. Hanya sukses klaim ini sendiri (started_at sama
+    dengan token) dan handler yang terbukti sudah mulai:
+    sukses klaim pengganti bukan urusan eksekusi ini.
+    """
+    if not isinstance(exc, LockLostError):
+        return False
+    if job.status != "success" or job.started_at != claim_token:
+        return False
+    if not _handler_actually_started(job, handler_started):
+        return False
+    await job_repo._mark_exhausted_onu_effects(
+        db, [job],
+        write_action="onu.write.lock_lost_after_success",
+        write_reason=(
+            "the write session lock was lost during this job; "
+            "another session may have interleaved and the "
+            "device state may not match the DB"))
+    await db.commit()
+    return True
+
+
 async def _fail(db, job_id: int, exc: Exception, claim_token=None,
                 handler_started: bool = False) -> None:
     await db.rollback()
@@ -2589,12 +3105,13 @@ async def _fail(db, job_id: int, exc: Exception, claim_token=None,
         # Disconnect tuntas membuktikan thread berakhir: tanpa cap.
         if (job.olt_id and job.job_type in WRITE_CLI_JOBS
                 and _zombie_unresolved(exc)):
-            olt = await db.get(Olt, job.olt_id, populate_existing=True)
-            if olt is not None:
-                await stamp_cli_write_zombie(device_key(
-                    getattr(olt, "host", None), job.olt_id,
-                    getattr(olt, "cli_port", None),
-                    getattr(olt, "snmp_port", None)))
+            await _stamp_zombie_for_olt(db, job.olt_id)
+        # LockLostError yang terdeteksi sesudah mark_success
+        # klaim ini commit: barisnya terminal sukses, tetapi
+        # sesi penulis lain bisa menyisip selagi kunci hilang,
+        # jadi penanda divergensi ONU tetap dipasang (299 C1).
+        await _mark_lock_lost_after_success(
+            db, job, exc, claim_token, handler_started)
         log.warning("job %s gagal sesudah klaim berpindah; kegagalan dibuang: %s",
                     job_id, exc)
         return
@@ -2603,6 +3120,9 @@ async def _fail(db, job_id: int, exc: Exception, claim_token=None,
         # jalan): tidak ada yang bisa ditandai, dan meledak di sini
         # hanya menyembunyikan galat aslinya.
         log.warning("job %s tidak ditemukan saat mencatat kegagalan: %s", job_id, exc)
+        return
+    if await _prehandler_transient_requeue(
+            db, job, exc, claim_token, handler_started):
         return
     message = await _apply_failure_outcome(db, job, exc)
     await job_repo.mark_failed(
@@ -2692,12 +3212,7 @@ async def _apply_failure_outcome(db, job: Job, exc: Exception) -> str:
     # (stamp_cli_write_zombie tidak pernah melempar galatnya).
     if (job.olt_id and job.job_type in WRITE_CLI_JOBS
             and _zombie_unresolved(exc)):
-        olt = await db.get(Olt, job.olt_id, populate_existing=True)
-        if olt is not None:
-            await stamp_cli_write_zombie(device_key(
-                getattr(olt, "host", None), job.olt_id,
-                getattr(olt, "cli_port", None),
-                getattr(olt, "snmp_port", None)))
+        await _stamp_zombie_for_olt(db, job.olt_id)
     # Status OLT hanya ditulis untuk kegagalan konektivitas yang sesungguhnya, dan
     # TIDAK PERNAH dari job diagnostik baca-saja: satu perintah ditolak / validasi
     # gagal / diagnostik timeout bukan bukti OLT tidak terjangkau, dan sebelumnya
@@ -2719,13 +3234,7 @@ async def _apply_failure_outcome(db, job: Job, exc: Exception) -> str:
     if (job.olt_id and job.job_type not in NO_STATUS_MARK_JOBS
             and connectivity_proof
             and not isinstance(exc, PERMANENT_ERRORS)):
-        olt = await db.get(Olt, job.olt_id, populate_existing=True)
-        if olt is not None:
-            olt.status = "unreachable"
-            # last_error tampil ke semua peran dalam cakupan:
-            # redaksi yang sama dengan raw_command/raw_output di
-            # titik tulis (putaran 124).
-            olt.last_error = redacted_error_text(exc, limit=500)
+        await _mark_olt_unreachable(db, job.olt_id, exc)
     if (job.olt_id and job.job_type == "test_connection"
             and isinstance(exc, CommandRejectedError)):
         # Handler test_connection menulis unreachable + last_error SEBELUM
@@ -2740,13 +3249,7 @@ async def _apply_failure_outcome(db, job: Job, exc: Exception) -> str:
         # galat semacam itu tidak boleh bocor ke last_error yang tampil
         # di UI. Galat koneksi sungguhan (DriverError/Timeout) sudah
         # ditandai cabang CONNECTION_ERRORS di atas.
-        olt = await db.get(Olt, job.olt_id, populate_existing=True)
-        if olt is not None:
-            olt.status = "unreachable"
-            # last_error tampil ke semua peran dalam cakupan:
-            # redaksi yang sama dengan raw_command/raw_output di
-            # titik tulis (putaran 124).
-            olt.last_error = redacted_error_text(exc, limit=500)
+        await _mark_olt_unreachable(db, job.olt_id, exc)
     # error_message tampil ke semua user dalam cakupan lewat JobOut: galat
     # domain (AppError) pesannya memang untuk operator, tetapi bug
     # pemrograman bisa memuat detail internal pada str(exc). Detail lengkap
@@ -2790,10 +3293,25 @@ async def _run_bounded(coro, timeout_s: float, label: str):
     exception loop generik), lalu None dikembalikan supaya loop
     lanjut ke langkah berikutnya; galat lain diteruskan ke
     penjagaan loop yang sudah ada. Satu definisi untuk heartbeat,
-    stale-release, dan klaim (putaran 154)."""
+    stale-release, dan klaim (putaran 154).
+
+    asyncio.timeout, bukan wait_for (putaran 317 C2, pola
+    schedules 309 C3): wait_for mengangkat TimeoutError yang
+    sama untuk tenggatnya sendiri dan TimeoutError yang
+    diangkat badan langkah (timeout DB asyncpg, checkout
+    pool), sehingga kegagalan DB pada detik pertama tercatat
+    "melewati batas 30 detik" dan ditelan sebagai None padahal
+    batasnya tidak pernah tercapai — sebab aslinya hilang dari
+    jurnal dan loop klaim membacanya sebagai "tidak ada job".
+    expired() membedakan keduanya; TimeoutError non-tenggat
+    diteruskan ke penjagaan loop pemanggil."""
+    deadline = asyncio.timeout(timeout_s)
     try:
-        return await asyncio.wait_for(coro, timeout_s)
+        async with deadline:
+            return await coro
     except TimeoutError:
+        if not deadline.expired():
+            raise
         log.warning("%s melewati batas %.0f detik; dibatalkan, "
                     "loop lanjut", label, timeout_s)
         return None
@@ -2901,6 +3419,8 @@ async def _heartbeat_task(stop: asyncio.Event) -> None:
         try:
             await _run_bounded(heartbeat(), HEARTBEAT_TIMEOUT_S,
                                "heartbeat worker")
+        except asyncio.CancelledError:
+            raise
         except Exception:
             # _run_bounded hanya menelan timeout-nya sendiri;
             # galat penulisan lain (DB putus sesaat) tidak boleh

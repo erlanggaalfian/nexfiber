@@ -63,10 +63,25 @@ async def _run_bounded(coro, timeout_s: float, label: str):
     Timeout dibatalkan dan dicatat peringatan, lalu None
     dikembalikan: instans APScheduler bebas untuk tick
     berikutnya alih-alih menggantung selamanya (putaran 263
-    C2). Galat lain diteruskan ke pemanggil seperti biasa."""
+    C2). Galat lain diteruskan ke pemanggil seperti biasa.
+
+    asyncio.timeout, bukan wait_for (putaran 309 C3, pola
+    batas keras worker putaran 143 C1): wait_for mengangkat
+    TimeoutError yang sama untuk tenggatnya sendiri dan
+    TimeoutError yang diangkat badan job (timeout perintah
+    DB asyncpg, wait_for dalam badan), sehingga kegagalan
+    badan pada detik pertama tercatat "melewati batas" dan
+    ditelan sebagai None padahal batasnya tidak pernah
+    tercapai — pemanggil loop klaim membacanya sebagai
+    "tidak ada job" dan sebab aslinya hilang dari jurnal.
+    expired() membedakan keduanya."""
+    deadline = asyncio.timeout(timeout_s)
     try:
-        return await asyncio.wait_for(coro, timeout_s)
+        async with deadline:
+            return await coro
     except TimeoutError:
+        if not deadline.expired():
+            raise
         log.warning("%s melewati batas %.0f detik; dibatalkan, "
                     "tick berikutnya mengulang", label, timeout_s)
         return None
@@ -234,7 +249,7 @@ async def _enqueue_targets(
 
     None berarti tick dilewati (save nonaktif/terlarang tulis).
     Dipisah dari enqueue_for_active_olts supaya pemanggil bisa
-    membatasi bacaan kepalanya dengan wait_for.
+    membatasi bacaan kepalanya dengan _run_bounded.
     """
     save_interval_minutes: int | None = None
     if job_type == "save_olt_config":
@@ -281,13 +296,24 @@ async def _enqueue_targets(
             from sqlalchemy import func
 
             now = datetime.now(UTC)
+            # Cap sukses masa depan disaring dari max (putaran
+            # 305 C2): save_config_due menjawab jatuh tempo
+            # untuk cap masa depan (200 C3), jadi satu baris
+            # sukses ber-finished_at masa depan menjadi max
+            # selamanya, sukses normal berikutnya tidak pernah
+            # menggesernya, dan gerbang tidak pernah menutup:
+            # `write` ke flash berulang tiap tick 5 menit
+            # sampai cap masa depan itu lewat. Pola saringan
+            # yang sama dengan _last_progress_at.
             rows = (await db.execute(
                 select(Job.olt_id,
                        func.max(func.coalesce(Job.finished_at,
                                               Job.created_at)))
                 .where(Job.olt_id.in_(olt_ids),
                        Job.job_type == "save_olt_config",
-                       Job.status == "success")
+                       Job.status == "success",
+                       func.coalesce(Job.finished_at,
+                                     Job.created_at) <= now)
                 .group_by(Job.olt_id))).all()
             save_covered = {
                 int(olt_id) for olt_id, last_success in rows
@@ -297,14 +323,18 @@ async def _enqueue_targets(
 
 
 async def enqueue_for_active_olts(job_type: str) -> None:
+    # _run_bounded (asyncio.timeout + expired), bukan wait_for
+    # (putaran 320 C2, pola 309 C3): TimeoutError badan pada
+    # detik pertama tidak lagi tercatat sebagai tenggat yang
+    # tercapai; ia diteruskan ke log.exception di bawah.
     try:
-        targets = await asyncio.wait_for(
-            _enqueue_targets(job_type), timeout=ENQUEUE_HEAD_TIMEOUT_S)
-    except TimeoutError:
-        log.warning(
-            "%s: bacaan kepala enqueue melewati batas %.0f detik; "
-            "tick dilewati, tick berikutnya mengulang",
-            job_type, ENQUEUE_HEAD_TIMEOUT_S)
+        targets = await _run_bounded(
+            _enqueue_targets(job_type), ENQUEUE_HEAD_TIMEOUT_S,
+            f"{job_type}: bacaan kepala enqueue")
+    except Exception:
+        log.exception(
+            "%s: bacaan kepala enqueue gagal; tick dilewati, "
+            "tick berikutnya mengulang", job_type)
         return
     if targets is None:
         return
@@ -331,17 +361,13 @@ async def enqueue_for_active_olts(job_type: str) -> None:
             return
         async with semaphore:
             try:
-                enqueued = await asyncio.wait_for(
+                enqueued = await _run_bounded(
                     _enqueue_one(job_type, olt_id),
-                    timeout=ENQUEUE_OLT_TIMEOUT_S)
+                    ENQUEUE_OLT_TIMEOUT_S,
+                    f"{job_type} for OLT {olt_id}")
                 if not enqueued:
                     log.debug("%s for OLT %s still pending/running; skipped",
                               job_type, olt_id)
-            except TimeoutError:
-                log.warning(
-                    "%s for OLT %s melewati batas %.0f detik; "
-                    "dilewati tick ini", job_type, olt_id,
-                    ENQUEUE_OLT_TIMEOUT_S)
             except Exception:
                 # Isolasi per OLT: galat enqueue satu OLT (DB sesaat
                 # putus, baris berubah di tengah jalan) tidak boleh
@@ -396,6 +422,10 @@ async def purge_graph_data() -> None:
                                  "purge graph data")
     if purged is not None:
         log.info("purge graph data: %s", purged)
+    # Hasil dikembalikan (None khusus timeout) supaya catch-up
+    # purge tidak mencatat purge yang dibatalkan batas waktu
+    # sebagai sudah berjalan (putaran 281 C2).
+    return purged
 
 
 async def refresh_graph_rollup() -> None:
@@ -442,6 +472,7 @@ async def purge_housekeeping() -> None:
                                  "purge housekeeping")
     if purged is not None:
         log.info("purge housekeeping: %s", purged)
+    return purged
 
 
 async def scrub_sensitive_results() -> None:
@@ -459,6 +490,26 @@ async def scrub_sensitive_results() -> None:
                                    "scrub hasil job sensitif")
     if scrubbed:
         log.info("scrub hasil job sensitif: %s baris", scrubbed)
+
+
+async def sweep_acs_cleanups() -> None:
+    """Antre ulang cleanup device ACS yatim yang gagal terminal.
+
+    Cleanup hanya mencoba sekitar dua menit (max_attempts=3);
+    gangguan NBI yang lebih lama meninggalkannya failed tanpa
+    pemulihan dan device yatim bisa terikat ke ONU berikutnya
+    yang menerima IP manajemen sama (299 C8). Sapuan per jam
+    menilai baris ONU terhapus ber-genieacs_device_id tanpa
+    cleanup aktif/sukses dan tanpa cleanup terminal dalam jeda
+    satu jam terakhir (housekeeping_service)."""
+    async def _run() -> int:
+        async with SessionLocal() as db:
+            return await housekeeping_service.sweep_orphan_acs_cleanups(db)
+
+    queued = await _run_bounded(_run(), SCRUB_TIMEOUT_S,
+                                 "sapuan cleanup ACS")
+    if queued:
+        log.info("sapuan cleanup ACS: %s job terantre", queued)
 
 def _next_month_first(d: date) -> date:
     return date(d.year + 1, 1, 1) if d.month == 12 else date(d.year, d.month + 1, 1)
@@ -486,20 +537,25 @@ async def _create_activity_log_partition(start: date) -> None:
     )
     for attempt in range(_DEADLOCK_ATTEMPTS):
         try:
-            await asyncio.wait_for(
-                _create_partition_attempt(start, end, name, sql, params),
-                PARTITION_TIMEOUT_S)
-            break
-        except TimeoutError:
+            async def _attempt() -> bool:
+                await _create_partition_attempt(
+                    start, end, name, sql, params)
+                return True
+
             # DDL yang dibatalkan batas waktu me-rollback
             # transaksinya utuh; partisi dicoba lagi jalan
             # berikutnya, bukan menggantungkan job partisi
-            # selamanya (putaran 263 C2).
-            log.warning(
-                "create activity_logs partition %s melewati batas "
-                "%.0f detik; dibatalkan, dicoba lagi jalan berikutnya",
-                name, PARTITION_TIMEOUT_S)
-            return
+            # selamanya (putaran 263 C2). _run_bounded
+            # membedakan tenggatnya dari TimeoutError badan
+            # (putaran 320 C2): badan yang timeout dicatat
+            # log.exception di bawah, bukan sebagai batas
+            # 900 detik yang tercapai.
+            done = await _run_bounded(
+                _attempt(), PARTITION_TIMEOUT_S,
+                f"create activity_logs partition {name}")
+            if done is None:
+                return
+            break
         except Exception as exc:
             # Korban deadlock diulang di sesi segar (putaran 236
             # C1): pemindahan baris DEFAULT memicu cek FK ke
@@ -544,6 +600,16 @@ async def _create_partition_attempt(start, end, name, sql, params) -> None:
         # hanya terjadi sekali per bulan yang terlewat.
         exists = await db.scalar(
             text("SELECT to_regclass(:name)"), {"name": name})
+        if exists is not None:
+            # Partisi yang ada pasti sudah berparameter autovacuum:
+            # CREATE dan ALTER SET di bawah berjalan dalam satu
+            # transaksi yang sama, jadi kegagalan ALTER ikut
+            # me-rollback CREATE-nya (partisi migrasi awal juga
+            # memasang parameter yang sama). Jalan catch-up per
+            # jam (putaran 278 C1) karena itu cukup probe ini —
+            # tanpa jalan pintas ini tiap jalan membayar ALTER
+            # TABLE (kunci ACCESS EXCLUSIVE sesaat) per partisi.
+            return
         if exists is None:
             # Kunci ACCESS EXCLUSIVE induk lalu DEFAULT lebih
             # dulu, urutan yang sama dengan jalur insert log
@@ -626,8 +692,9 @@ async def ensure_activity_log_partitions(today: date | None = None) -> None:
     Cron tanggal 25 membuat partisi bulan berikutnya; bila worker mati
     pada tanggal 25 itu, partisi bulan berikutnya tidak pernah dibuat dan
     baris bulan itu menumpuk di partisi DEFAULT (insert tetap jalan,
-    pruning memburuk). Fungsi ini dijalankan sekali sesudah worker mulai:
-    kedua partisi dibuat bila belum ada, no-op bila sudah ada."""
+    pruning memburuk). Fungsi ini dijalankan sesudah worker mulai dan
+    per jam sesudahnya (putaran 278 C1): kedua partisi dibuat bila
+    belum ada, probe tanpa DDL bila sudah ada."""
     current = today or date.today()
     await _create_activity_log_partition(date(current.year, current.month, 1))
     await _create_activity_log_partition(_next_month_first(current))
@@ -647,10 +714,13 @@ async def ensure_activity_log_partitions(today: date | None = None) -> None:
                     "SELECT DISTINCT date_trunc('month', created_at)::date "
                     "FROM activity_logs_default ORDER BY 1"))).scalars().all()
 
-        months = await asyncio.wait_for(
-            _read_months(), ENQUEUE_HEAD_TIMEOUT_S)
+        months = await _run_bounded(
+            _read_months(), ENQUEUE_HEAD_TIMEOUT_S,
+            "baca bulan activity_logs_default")
     except Exception:
         log.exception("baca bulan activity_logs_default gagal")
+        return
+    if months is None:
         return
     for month in months:
         await _create_activity_log_partition(month)
@@ -661,7 +731,7 @@ async def _missed_backup_targets(
     """(OLT aktif, OLT yang backup hari ini sudah terpenuhi).
 
     Dipisah dari enqueue_missed_daily_backup supaya pemanggil
-    bisa membatasi bacaan kepalanya dengan wait_for (putaran
+    bisa membatasi bacaan kepalanya dengan _run_bounded (putaran
     266 C1).
     """
     async with SessionLocal() as db:
@@ -736,13 +806,17 @@ async def enqueue_missed_daily_backup(now: datetime | None = None) -> list[int]:
     # menggantungkan instans catch-up ini selamanya; jalan per
     # jam berikutnya adalah pengulangannya.
     try:
-        olt_ids, covered_ids = await asyncio.wait_for(
-            _missed_backup_targets(day_start, now), ENQUEUE_HEAD_TIMEOUT_S)
-    except TimeoutError:
-        log.warning("catch-up backup: bacaan kepala melewati batas "
-                    "%.0f detik; dilewati jalan ini",
-                    ENQUEUE_HEAD_TIMEOUT_S)
+        targets = await _run_bounded(
+            _missed_backup_targets(day_start, now),
+            ENQUEUE_HEAD_TIMEOUT_S,
+            "catch-up backup: bacaan kepala")
+    except Exception:
+        log.exception("catch-up backup: bacaan kepala gagal; "
+                      "dilewati jalan ini")
         return []
+    if targets is None:
+        return []
+    olt_ids, covered_ids = targets
     enqueued: list[int] = []
     for olt_id in olt_ids:
         if olt_id in covered_ids:
@@ -755,14 +829,11 @@ async def enqueue_missed_daily_backup(now: datetime | None = None) -> list[int]:
             # enqueue berkala (putaran 263 C2): enqueue yang
             # menggantung tidak boleh menghentikan catch-up OLT
             # sesudahnya pada boot yang sama.
-            if await asyncio.wait_for(
+            if await _run_bounded(
                     _enqueue_one("backup_olt_config", olt_id),
-                    ENQUEUE_OLT_TIMEOUT_S):
+                    ENQUEUE_OLT_TIMEOUT_S,
+                    f"catch-up backup OLT {olt_id}"):
                 enqueued.append(olt_id)
-        except TimeoutError:
-            log.warning("catch-up backup OLT %s melewati batas %.0f "
-                        "detik; dilewati boot ini", olt_id,
-                        ENQUEUE_OLT_TIMEOUT_S)
         except Exception:
             log.exception("catch-up backup OLT %s gagal diantrekan", olt_id)
     if enqueued:
@@ -813,22 +884,33 @@ async def catch_up_purges(now: datetime | None = None) -> list[str]:
         # hanya sesudah batasnya, dan fn() sendiri ber-batas di
         # badannya sehingga nama hanya tercatat bila purge
         # benar-benar berjalan.
+        async def _probe_wrapped():
+            return [await _probe()]
+
         try:
-            done = await asyncio.wait_for(_probe(),
-                                          ENQUEUE_OLT_TIMEOUT_S)
-        except TimeoutError:
-            log.warning("catch-up %s: probe bukti melewati batas "
-                        "%.0f detik; dilewati boot ini", name,
-                        ENQUEUE_OLT_TIMEOUT_S)
-            continue
+            # Hasil dibungkus daftar: None dari _run_bounded
+            # berarti tenggat tercapai (lewati boot ini),
+            # sedangkan [None] berarti probe selesai dan
+            # purge belum terbukti jalan (putaran 320 C2).
+            probed = await _run_bounded(
+                _probe_wrapped(), ENQUEUE_OLT_TIMEOUT_S,
+                f"catch-up {name}: probe bukti")
         except Exception:
             log.exception("catch-up %s: probe bukti gagal", name)
             continue
+        if probed is None:
+            continue
+        done = probed[0]
         if done is not None:
             continue
         try:
-            await fn()
-            ran.append(name)
+            # fn() menelan timeout badannya sendiri dan
+            # mengembalikan None (putaran 281 C2): purge yang
+            # dibatalkan batas waktu belum menulis ringkasan
+            # buktinya, jadi tidak tercatat berjalan di sini
+            # dan jalan per jam berikutnya mengulanginya.
+            if await fn() is not None:
+                ran.append(name)
         except Exception:
             log.exception("catch-up %s gagal", name)
     return ran
@@ -886,7 +968,7 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
     # ONU). 5 menit = kompromi yang dipakai aplikasi referensi: cukup halus untuk grafik
     # 24 jam, cukup jarang supaya 30 hari × 1000 ONU tetap wajar di tabel biasa.
     add("sample_onu_traffic", "interval",
-        minutes=traffic_history_service.traffic_interval_minutes(adv))
+        minutes=traffic_history_service.set_boot_traffic_interval(adv))
     # DECISIONS "Job & scheduling": optical + kesehatan OLT satu job (sync_olt_metrics),
     # satu koneksi per OLT tiap 15 menit. Jangan tambah job sync_olt_health terpisah.
     add("sync_olt_metrics", "interval",
@@ -931,6 +1013,14 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
     scheduler.add_job(scrub_sensitive_results, "interval", minutes=60,
                       max_instances=1, coalesce=True, misfire_grace_time=300,
                       next_run_time=boot + timedelta(seconds=90))
+    # Sapuan cleanup device ACS yatim tiap jam (299 C8): cleanup
+    # yang gagal terminal karena gangguan NBI diantre ulang
+    # dengan jeda satu jam per device, bukan menunggu purge
+    # harian. Jalan pertama 120 detik sesudah boot menutup
+    # cleanup yang gagal selagi worker mati.
+    scheduler.add_job(sweep_acs_cleanups, "interval", minutes=60,
+                      max_instances=1, coalesce=True, misfire_grace_time=300,
+                      next_run_time=boot + timedelta(seconds=120))
     # Partisi activity_logs bulan berikutnya dibuat tanggal 25 tiap bulan,
     # sebelum bulan itu dimulai — tidak memindahkan data DEFAULT (lihat fungsi).
     scheduler.add_job(create_next_activity_log_partition, "cron", day=25, hour=4,
@@ -954,6 +1044,21 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
                       run_date=boot + timedelta(seconds=15),
                       max_instances=1, coalesce=True,
                       misfire_grace_time=3600)
+    # Catch-up partisi juga berjalan per jam (putaran 278 C1,
+    # pola catch-up backup 266 C3 dan purge 275 C1): cron
+    # tanggal 25 yang gagal sesaat selagi worker hidup (DB
+    # putus melewati tenggang misfire, deadlock sesudah
+    # anggaran retry habis) tidak punya jalan berikutnya
+    # sampai restart, dan baris bulan berikutnya menumpuk di
+    # partisi DEFAULT. Jalan per jam murah: partisi yang ada
+    # berhenti pada probe to_regclass tanpa DDL (lihat
+    # _create_partition_attempt), jadi tidak ada kunci ACCESS
+    # EXCLUSIVE per jam; DDL hanya berjalan bila partisi
+    # benar-benar belum ada.
+    scheduler.add_job(ensure_activity_log_partitions, "interval",
+                      minutes=60, max_instances=1, coalesce=True,
+                      misfire_grace_time=300,
+                      next_run_time=boot + timedelta(minutes=60))
     scheduler.add_job(enqueue_missed_daily_backup, "date",
                       run_date=boot + timedelta(seconds=30),
                       max_instances=1, coalesce=True,
@@ -974,6 +1079,18 @@ def start_scheduler(advanced: dict | None = None) -> AsyncIOScheduler:
                       run_date=boot + timedelta(seconds=45),
                       max_instances=1, coalesce=True,
                       misfire_grace_time=3600)
+    # Catch-up purge juga berjalan per jam (putaran 275 C1, pola
+    # catch-up backup 266 C3): purge cron 03:00/03:30 yang gagal
+    # sesaat selagi worker hidup (DB putus sesaat, deadlock
+    # sesudah anggaran retry habis) tidak punya jalan berikutnya
+    # hari itu sampai restart, dan retensi tertunda sehari
+    # penuh. Fungsi ini memeriksa bukti ringkasan purge hari ini
+    # sebelum bekerja, jadi jalan per jam murah dan tidak
+    # menggandakan purge yang sudah sukses.
+    scheduler.add_job(catch_up_purges, "interval",
+                      minutes=60, max_instances=1, coalesce=True,
+                      misfire_grace_time=300,
+                      next_run_time=boot + timedelta(minutes=60))
     # Rantai onboarding OLT: tahap berikutnya diantre begitu tahap sebelumnya sukses.
     # 5 detik = progres terasa langsung di UI tanpa membebani DB (query 1 tabel settings).
     scheduler.add_job(olt_onboarding.advance_active_chains, "interval", seconds=5,

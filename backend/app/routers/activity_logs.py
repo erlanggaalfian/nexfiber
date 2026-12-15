@@ -1,5 +1,3 @@
-from datetime import datetime
-
 from fastapi import APIRouter, Depends, Query, Response
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,7 +6,10 @@ from app.core.deps import get_current_user
 from app.models.user import User
 from app.schemas.activity_log import LogCategory, LogPage, LogRow
 from app.services import activity_log_service
-from app.schemas.base import IdInt, PathId
+from app.schemas.base import (
+    DigitInt, IsoDateTime, PathId, QueryIdInt, StrictBoolQueryOpt,
+    parse_bool_query,
+)
 
 router = APIRouter(prefix="/api/logs", tags=["logs"])
 
@@ -17,14 +18,14 @@ router = APIRouter(prefix="/api/logs", tags=["logs"])
 async def list_logs(
     response: Response,
     q: str | None = Query(None, max_length=200),
-    olt_id: IdInt | None = None,
-    user_id: IdInt | None = None,
+    olt_id: QueryIdInt | None = None,
+    user_id: QueryIdInt | None = None,
     category: LogCategory | None = None,
-    success: bool | None = None,
-    since: datetime | None = None,
-    until: datetime | None = None,
-    page: int = Query(1, ge=1, le=10000),
-    size: int = Query(50, ge=1, le=200),
+    success: StrictBoolQueryOpt = None,
+    since: IsoDateTime | None = None,
+    until: IsoDateTime | None = None,
+    page: DigitInt = Query(1, ge=1, le=10000),
+    size: DigitInt = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -34,7 +35,8 @@ async def list_logs(
     response.headers["Cache-Control"] = "no-store"
     return await activity_log_service.search_logs(
         db, user, q=q, olt_id=olt_id, user_id=user_id, category=category,
-        since=since, until=until, page=page, size=size, success=success,
+        since=since, until=until, page=page, size=size,
+        success=parse_bool_query(success),
     )
 
 

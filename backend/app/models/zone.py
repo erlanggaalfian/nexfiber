@@ -4,18 +4,27 @@ from sqlalchemy import (
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.db import Base
+from app.core.serial import ascii_lower_sql_text
 from app.models.mixins import TimestampMixin
 
 
 class Zone(TimestampMixin, Base):
     __tablename__ = "zones"
-    # Case-insensitive, sesuai cek aplikasi (lower(name)): "Jakarta" dan
-    # "jakarta" milik owner yang sama tidak boleh jadi dua baris.
+    # Case-insensitive ASCII, sesuai cek aplikasi
+    # (normalize_master_name): "Jakarta" dan "jakarta" milik owner
+    # yang sama tidak boleh jadi dua baris, tetapi lower(name)
+    # memetakan K menjadi k dan menyatukan zone beda (672).
     __table_args__ = (
-        Index("uq_zone_owner_name_lower", "owner_id", text("lower(name)"), unique=True),
+        Index("uq_zone_owner_name_lower", "owner_id",
+              text(ascii_lower_sql_text("name")), unique=True),
         # Pencarian q ILIKE '%...%' pada nama (migrasi d1820b000002).
         Index("ix_zones_name_trgm", "name", postgresql_using="gin",
               postgresql_ops={"name": "gin_trgm_ops"}),
+        # q zone menilai external_id juga (putaran 302,
+        # migrasi e2130a000064).
+        Index("ix_zones_external_id_trgm", "external_id",
+              postgresql_using="gin",
+              postgresql_ops={"external_id": "gin_trgm_ops"}),
         # Koordinat berpasangan dan di dalam rentang bumi
         # (putaran 184, migrasi e2130a000035).
         CheckConstraint(

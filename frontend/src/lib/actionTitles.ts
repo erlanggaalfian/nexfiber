@@ -51,6 +51,8 @@ export const ACTION_TITLES: Record<string, string> = {
   "onu.signal_below_reject_threshold": "Signal below rejection threshold",
   "onu.write.worker_died": "Write job stopped, worker died",
   "onu.write.failed_terminal": "Write job failed, ONU state may not match",
+  "onu.write.cancelled_after_attempt": "Write job cancelled after an attempt, ONU state may not match",
+  "onu.write.lock_lost_after_success": "Write job lock lost after success, ONU state may not match",
   "onu.tr069_push": "Push TR-069 profile to ONU",
   "onu.tr069_remove": "Remove TR-069 from ONU",
   "onu.tr069_reboot": "Restart ONU via TR-069",
@@ -138,16 +140,27 @@ export const ACTION_TITLES: Record<string, string> = {
  *  dengan login sukses membuat baris gagal hanya terbaca dari titik
  *  atau pill kecil di sampingnya. */
 export function actionTitle(action: string, success?: boolean): string {
-  if (action === "user.login" && success === false) return "Login failed";
-  const exact = ACTION_TITLES[action] ?? ACTION_TITLES[`onu.action.${action}`];
+  /* Kode aksi kosong atau spasi-saja bukan judul: tombol judul
+     Logs dan dialog job lama tampil kosong polos. Dinilai hasil
+     trim seperti nilai kosong lain, dan kode bertepi spasi
+     tetap terpetakan ke judulnya (putaran 628). */
+  action = action.trim();
+  if (!action) return "Unknown action";
+  /* Kunci peta dinilai tanpa peka huruf (putaran 663): kode aksi
+     warisan berhuruf besar lama tampil mentah melewati judulnya,
+     dan USER.LOGIN yang gagal tidak berjudul Login failed.
+     Kode tak dikenal tetap tampil apa adanya hasil trim. */
+  const key = action.toLowerCase();
+  if (key === "user.login" && success === false) return "Login failed";
+  const exact = ACTION_TITLES[key] ?? ACTION_TITLES[`onu.action.${key}`];
   if (exact) return exact;
   /* Baris niat (`.intent`) dicatat sebelum CLI jalan: judulnya bentuk
      permintaan dari aksi dasarnya, mengikuti pola label `*_requested`
      ("Minta dorong speed profile"), supaya tidak tampil mentah dan
      tidak sama persis dengan baris penyelesaiannya. Aksi dasar tak
      dikenal tetap mentah, bukan dikarang. */
-  if (action.endsWith(".intent")) {
-    const base = ACTION_TITLES[action.slice(0, -".intent".length)];
+  if (key.endsWith(".intent")) {
+    const base = ACTION_TITLES[key.slice(0, -".intent".length)];
     if (base) return `Request ${base.charAt(0).toLowerCase()}${base.slice(1)}`;
   }
   return action;

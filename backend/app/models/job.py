@@ -2,10 +2,11 @@ from datetime import UTC, datetime
 
 from sqlalchemy import (
     BigInteger,
+    Boolean,
     CheckConstraint,
     DateTime,
-    Enum,
     ForeignKey,
+    ForeignKeyConstraint,
     Index,
     Integer,
     SmallInteger,
@@ -15,10 +16,10 @@ from sqlalchemy import (
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, TolerantEnum
 from app.models.mixins import TimestampMixin
 
-JobType = Enum(
+JobType = TolerantEnum(
     "authorize_onu",
     "delete_onu",
     "reboot_onu",
@@ -59,7 +60,7 @@ JobType = Enum(
     "read_onu_software",
     name="job_type",
 )
-JobStatus = Enum("pending", "running", "success", "failed", "cancelled", name="job_status")
+JobStatus = TolerantEnum("pending", "running", "success", "failed", "cancelled", name="job_status")
 
 
 class Job(TimestampMixin, Base):
@@ -67,7 +68,40 @@ class Job(TimestampMixin, Base):
 
     __tablename__ = "jobs"
     __table_args__ = (
-        Index("ix_jobs_claim", "status", "run_after", "priority"),
+        # Indeks klaim lama ix_jobs_claim (status, run_after,
+        # priority) dibuang putaran 283 (migrasi e2130a000059):
+        # klaim dua langkah di bawah menanggungnya dan sapuan
+        # clamp run_after terlayani indeks parsial pending yang
+        # sama, terbukti EXPLAIN + statistik produksi sesudah
+        # 057 live.
+        # Indeks klaim dua langkah (putaran 279 E, migrasi
+        # e2130a000057): urutan klaim lama ORDER BY CASE tier
+        # aging tidak bisa dilayani indeks, jadi tiap klaim
+        # mengurutkan seluruh himpunan pending runnable.
+        # Klaim kini dua pemindaian berurutan indeks parsial
+        # pending yang berhenti pada baris cocok pertama:
+        # tier aged FIFO (created_at, priority, id) lalu tier
+        # muda (priority, id). INCLUDE run_after/olt_id/
+        # job_type (dan created_at pada tier muda) membuat
+        # saringan runnable/OLT/sibuk-tulis dinilai dari entri
+        # indeks selama pemindaian; baris terpilih tetap
+        # membayar satu heap fetch untuk FOR UPDATE. Parsial
+        # pending membuat kedua indeks tetap kecil (pending
+        # segelintir di luar ledakan bulk) dan biaya
+        # pemeliharaannya satu entri per transisi status.
+        Index(
+            "ix_jobs_claim_aged",
+            "created_at", "priority", "id",
+            postgresql_where=text("status = 'pending'"),
+            postgresql_include=["run_after", "olt_id", "job_type"],
+        ),
+        Index(
+            "ix_jobs_claim_young",
+            "priority", "id",
+            postgresql_where=text("status = 'pending'"),
+            postgresql_include=["run_after", "created_at",
+                                "olt_id", "job_type"],
+        ),
         # INCLUDE id/job_type/status/olt_id (putaran 81 E, migrasi
         # e2130a000020): probe aktif per ONU (active_id_for_onu dan
         # kawan-kawan) dan daftar jobs terfilter onu_id membaca
@@ -96,9 +130,9 @@ class Job(TimestampMixin, Base):
         Index("ix_jobs_updated_id", "updated_at", "id",
               postgresql_include=["olt_id"]),
         # Daftar jobs memfilter status lalu mengurutkan id menurun
-        # dengan LIMIT; ix_jobs_claim (status, run_after, priority)
-        # tidak memberi urutan id sehingga himpunan terfilter diurutkan
-        # ulang. Indeks ini melayani filter + urutan + limit sekaligus.
+        # dengan LIMIT; indeks klaim parsial tidak memberi urutan
+        # id sehingga himpunan terfilter diurutkan ulang. Indeks
+        # ini melayani filter + urutan + limit sekaligus.
         # INCLUDE olt_id/onu_id (putaran 81 E): daftar terfilter
         # status yang juga ter-scope (olt_id IN scope, onu_id=?)
         # menyaring kedua kolom itu per baris; tanpa keduanya di
@@ -116,25 +150,36 @@ class Job(TimestampMixin, Base):
         ),
         # Predikat sibuk-tulis klaim dan probe zombie timeout
         # (putaran 274): EXISTS per kandidat tulis menilai
-        # job running atau ber-error_code JobTimeoutError pada
+        # job running atau ber-error_code bukti zombie pada
         # OLT saudara, membaca job_type/status/error_code dan
         # jendela finished_at/updated_at. Tanpa indeks ini
         # keadaan umum "device tidak sibuk" membuktikan
         # ketiadaan baris cocok dengan memindai riwayat job
         # OLT itu dan heap fetch per baris untuk error_code
         # dan kolom jendela. Indeks parsial ini hanya memuat
-        # baris running/timeout (segelintir), predikat kedua
-        # query mengimplikasikan predikat parsialnya, dan
-        # INCLUDE membuat penilaiannya index-only sesudah
-        # seek olt_id dari himpunan saudara.
+        # baris running/bukti-zombie (segelintir), predikat
+        # kedua query mengimplikasikan predikat parsialnya,
+        # dan INCLUDE membuat penilaiannya index-only sesudah
+        # seek olt_id dari himpunan saudara. Predikat memuat
+        # WorkerDied sejak putaran 289 C3 (ZOMBIE_EVIDENCE_
+        # ERROR_CODES bertambah pada 281; predikat lama hanya
+        # JobTimeoutError membuat indeks tidak terpakai).
         Index(
             "ix_jobs_write_busy_olt",
             "olt_id",
             postgresql_where=text(
-                "status = 'running' OR error_code = 'JobTimeoutError'"),
+                "status = 'running' OR error_code IN "
+                "('JobTimeoutError', 'WorkerDied')"),
+            # zombie_until ikut INCLUDE (putaran 325 B325-3,
+            # migrasi e2130a000068): predikat _zombie_until_active
+            # di EXISTS klaim dan probe zombie membaca kolom itu
+            # per kandidat, dan baris bukti zombie terminal tidak
+            # pernah keluar dari indeks parsial ini, jadi tanpa
+            # INCLUDE tiap klaim membayar heap fetch yang tumbuh
+            # mengikuti riwayat WorkerDied/JobTimeoutError.
             postgresql_include=["id", "job_type", "status",
                                 "error_code", "finished_at",
-                                "updated_at"],
+                                "updated_at", "zombie_until"],
         ),
         # Gerbang save per jam (tick 5 menit) membaca cap save
         # sukses terakhir per OLT dan catch-up backup harian
@@ -175,6 +220,25 @@ class Job(TimestampMixin, Base):
                 "('success','pending','running') OR (status = "
                 "'cancelled' AND error_message = "
                 "'Cancelled by operator'))"),
+        ),
+        # Probe cleanup ACS menyaring payload JSONB
+        # cleanup_device_id (putaran 306 B2, migrasi
+        # e2130a000066): sapuan per jam housekeeping menilai
+        # device/status/finished_at job tr069_delete_device
+        # tanpa predikat status, dan idempotensi cleanup
+        # job_service menilai himpunan aktif lintas OLT.
+        # Tanpa indeks ekspresi ini sapuan memindai seluruh
+        # tabel jobs (retensi 180 hari) dengan evaluasi ->>
+        # per baris, berulang per batch keyset. Indeks
+        # parsial ini hanya memuat baris cleanup (segelintir)
+        # dan INCLUDE membuat sapuan index-only; astext
+        # terkompilasi menjadi ->> yang sama persis.
+        Index(
+            "ix_jobs_cleanup_device",
+            text("(payload ->> 'cleanup_device_id')"),
+            postgresql_where=text(
+                "job_type = 'tr069_delete_device'"),
+            postgresql_include=["status", "finished_at"],
         ),
         # Anti-numpuk per ONU: satu job tipe sama per ONU yang masih pending/running.
         # Pengganti cek aplikasi (exists_active_for_onu) yang bisa dilewati balapan dua
@@ -228,15 +292,50 @@ class Job(TimestampMixin, Base):
                         name="ck_jobs_priority"),
         CheckConstraint("max_attempts BETWEEN 0 AND 10",
                         name="ck_jobs_max_attempts"),
+        # Putaran 277 (sisa B241): pasangan (onu_id, olt_id)
+        # ditegakkan DB. FK satuan onu_id lama hanya
+        # membuktikan ONU-nya ada; job berpasangan lintas
+        # OLT lolos diam-diam lalu worker membangun driver
+        # dari job.olt_id tetapi membaca posisi dari baris
+        # ONU (cek pusat enqueue putaran 124 menutup jalur
+        # aplikasi, DB menutup penulis lain). CHECK pasangan
+        # menutup celah MATCH SIMPLE: onu terisi wajib
+        # membawa olt-nya. Pra-cek produksi 2026-12-10:
+        # pasangan silang 0, onu tanpa olt 0, yatim 0.
+        ForeignKeyConstraint(
+            ["onu_id", "olt_id"], ["onus.id", "onus.olt_id"],
+            name="fk_jobs_onu_olt"),
+        CheckConstraint(
+            "onu_id IS NULL OR olt_id IS NOT NULL",
+            name="ck_jobs_onu_olt_pair"),
+        # Bentuk JSONB sisa putaran 241: payload selalu objek
+        # (enqueue menulis dict), result objek atau NULL
+        # (mark_success menormalkan bukan-dict menjadi NULL).
+        # JobOut.result dict | None mengandaikan bentuk ini;
+        # bentuk korup sebelumnya baru meledak sebagai 500
+        # di jalur baca job.
+        CheckConstraint(
+            "jsonb_typeof(payload) = 'object'",
+            name="ck_jobs_payload"),
+        CheckConstraint(
+            "result IS NULL OR jsonb_typeof(result) = 'object'",
+            name="ck_jobs_result"),
     )
 
     job_type: Mapped[str] = mapped_column(JobType, nullable=False)
     status: Mapped[str] = mapped_column(JobStatus, nullable=False, default="pending")
     priority: Mapped[int] = mapped_column(SmallInteger, nullable=False, default=100)
     payload: Mapped[dict] = mapped_column(JSONB, nullable=False, default=dict)
-    result: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
+    # none_as_null (putaran 300, pola putaran 241): JSONB polos
+    # menulis Python None sebagai JSON 'null' yang melanggar
+    # ck_jobs_result; penugasan result=None eksplisit (handler
+    # tanpa hasil) wajib menjadi SQL NULL.
+    result: Mapped[dict | None] = mapped_column(
+        JSONB(none_as_null=True), nullable=True)
     olt_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("olts.id"), nullable=True)
-    onu_id: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("onus.id"), nullable=True)
+    # FK-nya gabungan (onu_id, olt_id) di __table_args__
+    # (putaran 277), bukan FK satuan ke onus.id.
+    onu_id: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     created_by: Mapped[int | None] = mapped_column(BigInteger, ForeignKey("users.id"), nullable=True)
 
     attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
@@ -269,6 +368,25 @@ class Job(TimestampMixin, Base):
     # ditutup terminal). Tanpa penanda persisten ini keduanya
     # tampak sama dari baris running yang basi (putaran 179 C3).
     handler_started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Bukti persisten percobaan sebelumnya bisa sudah menyentuh
+    # perangkat (putaran 299 C2): diisi saat klaim berakhir dengan
+    # handler yang sudah berjalan dan kegagalan bukan validasi
+    # pra-device (mark_failed berpenanda divergensi, shutdown di
+    # tengah handler, stale-release handler-started). Pembatalan
+    # job pending menilai kolom ini, bukan attempts: attempts
+    # terhitung juga untuk kegagalan validasi pra-device (penanda
+    # divergensi palsu) dan dikembalikan requeue shutdown
+    # (penanda hilang padahal perintah bisa sudah terkirim).
+    device_may_be_touched: Mapped[bool] = mapped_column(
+        Boolean, nullable=False, default=False,
+        server_default=text("false"))
+    # Akhir jendela zombie eksekusi sebelumnya (putaran 323
+    # C1): untuk WorkerDied, handler zombie bisa hidup sampai
+    # handler_started_at + batas keras job + jendela thread,
+    # jauh melewati jendela 300 detik dari pencatatan
+    # stale-release. Diisi titik berakhirnya klaim ber-bukti
+    # zombie, dibersihkan klaim baru dan sukses.
+    zombie_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(Integer, nullable=True)
     error_message: Mapped[str | None] = mapped_column(String(1000), nullable=True)

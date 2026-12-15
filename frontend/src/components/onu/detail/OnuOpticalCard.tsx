@@ -8,7 +8,7 @@
 import type { UseQueryResult } from "@tanstack/react-query";
 import { useRef, useState } from "react";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../chartHover";
-import { BytesText, ChartSkeleton, ErrorState, RX_BUCKETS, StaleBanner, dashSr, dropLabel, dropWhen, fmt1, fmtDateTime, fmtDayMonthMs, fmtTime, formatBytes, nf, pluralUnit, statusLabel, validRxDbm } from "../../data";
+import { BytesText, ChartSkeleton, ErrorState, RX_BUCKETS, StaleBanner, confirmedDownStatus, dashSr, dropLabel, dropWhen, fmt1, fmtMbpsValue, fmtDateTime, fmtDayMonthMs, fmtTimeDay, formatBytes, nf, pluralUnit, onuStatusIs, statusLabel, validRxDbm } from "../../data";
 import type { SignalPoint, TrafficHistoryPoint } from "../../../lib/api";
 import { SectionHeader } from "../../ui/SectionHeader";
 import { SegmentedControl } from "../../ui/SegmentedControl";
@@ -22,7 +22,7 @@ import {
 } from "./shared";
 import { onuCardShell } from "./shared";
 import { ArrowsOut } from "@phosphor-icons/react";
-import { MetaSegments, legendRow, mutedText11, skeletonTitle, touchH, mutedText, mutedTextXs, titleSm } from "../../crud";
+import { MetaSegments, focusFirstVisible, legendRow, mutedText11, skeletonTitle, touchH, mutedText, mutedTextXs, titleSm } from "../../crud";
 import { Button } from "../../ui/button";
 import { ModalShell } from "../modals/ModalShell";
 
@@ -44,7 +44,9 @@ function chartWindow(finiteTimes: number[], range: RangeKey): { tStart: number; 
  *  "last HH:MM", bukan "now": nilai lama tidak boleh mengaku kini. */
 function staleLabel(lastT: number | null, freshMs: number): string | null {
   if (lastT === null || Date.now() - lastT <= freshMs) return null;
-  return `last ${fmtTime(new Date(lastT).toISOString())}`;
+  /* Bertanggal bila bukan hari ini (putaran 289): jam saja
+     membuat sampel beberapa hari lalu terbaca pagi ini. */
+  return `last ${fmtTimeDay(new Date(lastT).toISOString())}`;
 }
 
 
@@ -122,9 +124,11 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
             warisan text-base lama membuat pesan kosong Detail ONU
             satu-satunya teks kosong grafik 14px (putaran 183). */}
         <p className={`flex items-center justify-center px-2 text-center ${mutedText} ${big ? "min-h-[19.75rem] sm:min-h-[22.75rem]" : "min-h-[15.75rem]"}`}>
-          {lastStatus && lastStatus !== "online"
+          {lastStatus && confirmedDownStatus(lastStatus)
             ? "The ONU is not online; no Rx samples in this range yet."
-            : "No Rx samples yet. Wait for the next sync."}
+            : lastStatus && lastStatus !== "online"
+              ? "The ONU status has not been read yet; no Rx samples in this range yet."
+              : "No Rx samples yet. Wait for the next sync."}
         </p>
         <StatusStrip points={points} />
       </>
@@ -177,7 +181,11 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
     const vals = series.find((v) => v.field === s.field)?.values ?? [];
     const last = lastOf(s.field);
     const mx = vals.length ? Math.max(...vals) : null;
-    const stale = staleLabel(lastTimeOf(s.field), gapMs);
+    /* Label "now" dibatasi tiga siklus optik 15 menit
+       (putaran 287): ambang celah adaptif sampai 6 jam
+       untuk garis tidak boleh membuat sampel berumur
+       berjam-jam mengaku kini. */
+    const stale = staleLabel(lastTimeOf(s.field), Math.min(gapMs, 45 * 60 * 1000));
     const nowText = drop
       ? `last ${last !== null ? fmt1(last) : "—"} dBm`
       : stale
@@ -199,7 +207,12 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
     const peak = drop ? undefined : <>highest {mx !== null ? <span className="font-mono-num">{fmt1(mx)}</span> : dashSr("no reading yet")} dBm</>;
     return { swatch: s.swatch, colorVar: s.colorVar, name: s.label, now, peak, text };
   });
-  const dropX = drop && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
+  const dropX = drop && drop.bounded && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
+  /* Ekor berstatus unknown bukan outage (putaran 317):
+     kalimat "no reading/outage" hanya untuk putus
+     terkonfirmasi; ekor tak terbaca menyebut statusnya
+     belum terbaca sejak kapan, dengan nada redup. */
+  const dropConfirmed = drop != null && confirmedDownStatus(drop.status);
   const chartH = big ? "h-52 sm:h-64" : "h-36"; /* big di mobile lebih pendek: sheet 85dvh harus memuat legenda dan cakupan tanpa bar terpotong di lipatan */
   const strokeW = all.length > 160 ? (big ? 1.5 : 1.25) : 2;
   // Perubahan level berkelanjutan pada ONU Rx (mis. attenuation bertambah sesudah
@@ -236,7 +249,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
   const rxSummary = series.map((s) => s.values.length > 0
     ? `${s.label} highest ${comma(Math.max(...s.values), 1)} dBm, lowest ${comma(Math.min(...s.values), 1)} dBm`
     : `${s.label} without data`).join(", ");
-  const rxChartLabel = `ONU and OLT Rx chart, ${fmtDateTime(new Date(tStart).toISOString())} to ${fmtDateTime(new Date(tEnd).toISOString())}, ${rxSummary}, ${nf.format(all.length)} point${all.length === 1 ? "" : "s"}, ${rxBreaks > 0 ? `line broken ${nf.format(rxBreaks)} time${rxBreaks === 1 ? "" : "s"} due to sample gaps` : "without sample gaps"}${shift ? `, ${shift.label}` : ""}${drop ? `, no reading since ${dropWhen(drop.since)}` : ""}`;
+  const rxChartLabel = `ONU and OLT Rx chart, ${fmtDateTime(new Date(tStart).toISOString())} to ${fmtDateTime(new Date(tEnd).toISOString())}, ${rxSummary}, ${nf.format(all.length)} point${all.length === 1 ? "" : "s"}, ${rxBreaks > 0 ? `line broken ${nf.format(rxBreaks)} time${rxBreaks === 1 ? "" : "s"} due to sample gaps` : "without sample gaps"}${shift ? `, ${shift.label}` : ""}${drop ? (dropConfirmed ? `, no reading since ${dropWhen(drop.since)}` : `, status not read since ${dropWhen(drop.since)}`) : ""}`;
   if (exportRef) {
     exportRef.current = {
       png: () => downloadChartPng(`history-signal-${serial}-${range}.png`, {
@@ -265,7 +278,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
   const hoverRows = hoverPoint ? [
     { dot: "bg-fiber", label: "ONU Rx", value: validRx(hoverPoint.rx_power_dbm) ? `${comma(hoverPoint.rx_power_dbm, 1)} dBm` : "—" },
     { dot: "bg-chart-up", label: "OLT Rx", value: validRx(hoverPoint.olt_rx_power_dbm) ? `${comma(hoverPoint.olt_rx_power_dbm, 1)} dBm` : "—" },
-    ...(hoverPoint.status !== "online"
+    ...(!onuStatusIs(hoverPoint.status, "online")
       ? [{ dot: "bg-down", label: "Status", value: statusLabel(hoverPoint.status) }]
       : []),
   ] : [];
@@ -336,7 +349,7 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
           </span>
         )}
         {dropX !== null && drop && (
-          <span aria-hidden className="pointer-events-none absolute top-0 text-[11px] font-bold whitespace-nowrap text-down"
+          <span aria-hidden className={`pointer-events-none absolute top-0 text-[11px] font-bold whitespace-nowrap ${dropConfirmed ? "text-down" : "text-muted"}`}
                 style={{ left: `${dropX}%`, transform: dropX > 60 ? "translateX(calc(-100% - 4px))" : "translateX(4px)" }}>
             {dropLabel(drop.status)} <span className="font-mono-num">{dropWhen(drop.since)}</span>
           </span>
@@ -364,9 +377,15 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
       ]} />
     </p>
     {drop && (
-      <p className="px-1 text-[11px] text-down">
+      <p className={`px-1 text-[11px] ${dropConfirmed ? "text-down" : "text-muted"}`}>
         <MetaSegments segments={[
-          <span key="d" className="whitespace-nowrap">No reading since <span className="font-mono-num">{dropWhen(drop.since)}</span></span>,
+          dropConfirmed
+            ? (drop.bounded
+              ? <span key="d" className="whitespace-nowrap">No reading since <span className="font-mono-num">{dropWhen(drop.since)}</span></span>
+              : <span key="d" className="whitespace-nowrap">No reading in this range; the outage began before it</span>)
+            : (drop.bounded
+              ? <span key="d" className="whitespace-nowrap">Status not read since <span className="font-mono-num">{dropWhen(drop.since)}</span></span>
+              : <span key="d" className="whitespace-nowrap">Status not read in this range; it was already unread before it</span>),
         ]} />
       </p>
     )}
@@ -382,14 +401,28 @@ function RxChart({ points, drop, range, big, exportRef, serial }: {
  *  seragam (1/15 menit). skipped: skala waktu nyata, tambah kalau operator memintanya. */
 function StatusStrip({ points }: { points: SignalPoint[] }) {
   if (points.length === 0) return null;
-  const downs = points.filter((p) => p.status !== "online").length;
+  /* Status unknown dan nilai asing bukan putus terkonfirmasi
+     (putaran 317, kelas confirmedDownStatus putaran 315):
+     readings itu tidak masuk hitungan not online, durasi
+     Not responding, maupun rentetan outage terpanjang;
+     kategorinya sendiri (Unknown) di legenda dan pita. */
+  const statusCat = (s: string): "online" | "down" | "offline" | "power" | "unknown" =>
+    onuStatusIs(s, "online") ? "online"
+    : onuStatusIs(s, "los") || onuStatusIs(s, "dying_gasp") ? "down"
+    : onuStatusIs(s, "offline") ? "offline"
+    : onuStatusIs(s, "power_off") ? "power" : "unknown";
+  const downs = points.filter((p) => confirmedDownStatus(p.status)).length;
+  const unknowns = points.filter((p) => statusCat(p.status) === "unknown").length;
   // Opsi (b) dari audit: pita tetap per readings (bukan proporsional waktu), tapi
   // ditambah teks downtime terpanjang + merah dipecah: los/dying_gasp = down,
-  // offline/power_off/lainnya = warn, supaya "completely dead" tidak sama dengan "putus".
+  // offline/power_off = warn, supaya "completely dead" tidak sama dengan "putus".
+  // Rentetan outage hanya readings putus terkonfirmasi: readings
+  // unknown memutus rentetan karena kelangsungan putusnya tidak
+  // terbukti selama statusnya belum terbaca.
   let longest = { count: 0, start: "", end: "" };
   let run = { count: 0, start: "" };
   points.forEach((p) => {
-    if (p.status !== "online") {
+    if (confirmedDownStatus(p.status)) {
       if (run.count === 0) run = { count: 1, start: p.sampled_at };
       else run.count += 1;
       if (run.count > longest.count) longest = { count: run.count, start: run.start, end: p.sampled_at };
@@ -399,33 +432,46 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
   // readings, dan blok per readings dengan celah 1px membuat pita tampil polos
   // abu (celah mendominasi, blok merah tidak terlihat). Maksimal 120 blok;
   // blok campuran mengambil nada terburuk di dalamnya (putus > tidak
-  // merespons > online) dan judul blok menyebut hitungan onlinenya.
+  // merespons/PowerDown > unknown > online) dan judul blok menyebut
+  // hitungan onlinenya.
   const MAX_BLOCKS = 120;
   const groupSize = Math.max(1, Math.ceil(points.length / MAX_BLOCKS));
   const blocks: { title: string; tone: string }[] = [];
   for (let i = 0; i < points.length; i += groupSize) {
     const chunk = points.slice(i, i + groupSize);
-    const on = chunk.filter((p) => p.status === "online").length;
-    const worst = chunk.some((p) => p.status === "los" || p.status === "dying_gasp")
-      ? "bg-down" : on < chunk.length ? "bg-warn" : "bg-fiber";
+    const on = chunk.filter((p) => onuStatusIs(p.status, "online")).length;
+    const worst = chunk.some((p) => statusCat(p.status) === "down")
+      ? "bg-down"
+      : chunk.some((p) => statusCat(p.status) === "offline" || statusCat(p.status) === "power")
+        ? "bg-warn"
+        : chunk.some((p) => statusCat(p.status) === "unknown") ? "bg-idle" : "bg-fiber";
     const title = chunk.length === 1
-      ? `${fmtDateTime(chunk[0].sampled_at)} · ${chunk[0].status === "online" ? "Online" : (dropLabel(chunk[0].status))}`
+      ? `${fmtDateTime(chunk[0].sampled_at)} · ${onuStatusIs(chunk[0].status, "online") ? "Online" : (dropLabel(chunk[0].status))}`
       : `${fmtDateTime(chunk[0].sampled_at)} to ${fmtDateTime(chunk[chunk.length - 1].sampled_at)} · ${nf.format(on)} of ${nf.format(chunk.length)} online readings`;
     blocks.push({ title, tone: worst });
   }
   // Durasi dari selisih cap waktu antar sampel berurutan, dipecah sama
-  // seperti nada blok pita: online, putus (los/dying_gasp), dan tidak
-  // merespons (status lain). Legenda menyebut ketiganya supaya blok
-  // kuning tidak tampil tanpa keterangan dan durasi merah tidak
-  // mencampur status yang berbeda sebabnya.
-  let onlineMs = 0, downMs = 0, warnMs = 0;
+  // seperti nada blok pita: online, putus (los/dying_gasp), tidak
+  // merespons (offline), PowerDown (power_off), dan Unknown
+  // (status belum terbaca/asing). Legenda menyebut semuanya
+  // supaya blok kuning dan abu tidak tampil tanpa keterangan
+  // dan durasi merah tidak mencampur status yang berbeda
+  // sebabnya.
+  let onlineMs = 0, downMs = 0, offlineMs = 0, powerMs = 0, unknownMs = 0;
+  /* Celah sampler di atas ambang celah grafik tidak dihitung
+     sebagai durasi status apa pun (putaran 287): selisih
+     penuh lama mengaku jam online/outage selama masa yang
+     tidak pernah diukur. */
+  const statusGapMs = signalGapMs(points.map((p) => Date.parse(p.sampled_at)));
   for (let i = 1; i < points.length; i++) {
     const dt = Date.parse(points[i].sampled_at) - Date.parse(points[i - 1].sampled_at);
-    if (!Number.isFinite(dt) || dt <= 0) continue;
-    const s = points[i - 1].status;
-    if (s === "online") onlineMs += dt;
-    else if (s === "los" || s === "dying_gasp") downMs += dt;
-    else warnMs += dt;
+    if (!Number.isFinite(dt) || dt <= 0 || dt > statusGapMs) continue;
+    const cat = statusCat(points[i - 1].status);
+    if (cat === "online") onlineMs += dt;
+    else if (cat === "down") downMs += dt;
+    else if (cat === "offline") offlineMs += dt;
+    else if (cat === "power") powerMs += dt;
+    else unknownMs += dt;
   }
   /* Jamak mengikuti nilai tampil (putaran 253): "1.0 hour"
      salah dan menit membulat 60 tidak boleh tampil "60
@@ -439,7 +485,7 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
     <div className="mt-2">
       <div className="mb-1.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
         <span className="text-xs font-medium">Status history</span>
-        <span className={mutedText11}><span className="font-mono-num">{nf.format(points.length)}</span> {pluralUnit("reading", points.length)}, <span className="font-mono-num">{nf.format(downs)}</span> not online</span>
+        <span className={mutedText11}><span className="font-mono-num">{nf.format(points.length)}</span> {pluralUnit("reading", points.length)}, <span className="font-mono-num">{nf.format(downs)}</span> not online{unknowns > 0 && <>, <span className="font-mono-num">{nf.format(unknowns)}</span> with unknown status</>}</span>
       </div>
       {longest.count > 0 && (
         <p className={`mb-1.5 ${mutedText11}`}>
@@ -455,18 +501,24 @@ function StatusStrip({ points }: { points: SignalPoint[] }) {
           rapat dari keluarga legenda (putaran 223). */}
       <p className={`mb-1 flex flex-wrap items-center gap-x-3 gap-y-1 ${mutedText11}`}>
         <span className={legendRow}><span aria-hidden className="inline-block size-2 rounded-full bg-fiber" />Online <span className="font-mono-num">{dur(onlineMs).split(" ")[0]}</span> {dur(onlineMs).split(" ")[1]}</span>
-        {points.some((p) => p.status === "los" || p.status === "dying_gasp") && (
+        {points.some((p) => onuStatusIs(p.status, "los") || onuStatusIs(p.status, "dying_gasp")) && (
           <span className={legendRow}><span aria-hidden className="inline-block size-2 rounded-full bg-down" />Outage <span className="font-mono-num">{dur(downMs).split(" ")[0]}</span> {dur(downMs).split(" ")[1]}</span>
         )}
-        {points.some((p) => p.status !== "online" && p.status !== "los" && p.status !== "dying_gasp") && (
-          <span className={legendRow}><span aria-hidden className="inline-block size-2 rounded-full bg-warn" />Not responding <span className="font-mono-num">{dur(warnMs).split(" ")[0]}</span> {dur(warnMs).split(" ")[1]}</span>
+        {points.some((p) => statusCat(p.status) === "offline") && (
+          <span className={legendRow}><span aria-hidden className="inline-block size-2 rounded-full bg-warn" />Not responding <span className="font-mono-num">{dur(offlineMs).split(" ")[0]}</span> {dur(offlineMs).split(" ")[1]}</span>
         )}
-        {downs === 0 && (
+        {points.some((p) => statusCat(p.status) === "power") && (
+          <span className={legendRow}><span aria-hidden className="inline-block size-2 rounded-full bg-warn" />PowerDown <span className="font-mono-num">{dur(powerMs).split(" ")[0]}</span> {dur(powerMs).split(" ")[1]}</span>
+        )}
+        {unknowns > 0 && (
+          <span className={legendRow}><span aria-hidden className="inline-block size-2 rounded-full bg-idle" />Unknown <span className="font-mono-num">{dur(unknownMs).split(" ")[0]}</span> {dur(unknownMs).split(" ")[1]}</span>
+        )}
+        {downs === 0 && unknowns === 0 && (
           <span className={legendRow}><span aria-hidden className="inline-block size-2 rounded-full bg-down" />Not online <span className="font-mono-num">{dur(0).split(" ")[0]}</span> {dur(0).split(" ")[1]}</span>
         )}
       </p>
       <div className="flex h-2 w-full overflow-hidden rounded-sm bg-line-strong" role="img"
-           aria-label={`ONU status history: ${fmtDateTime(points[0].sampled_at)} to ${fmtDateTime(points[points.length - 1].sampled_at)}, ${nf.format(points.length)} reading${points.length === 1 ? "" : "s"}, ${nf.format(downs)} not online, online ${dur(onlineMs)}${downMs > 0 ? `, outage ${dur(downMs)}` : ""}${warnMs > 0 ? `, not responding ${dur(warnMs)}` : ""}${longest.count > 0 ? `, longest outage ${nf.format(longest.count)} reading${longest.count === 1 ? "" : "s"}` : ""}`}>
+           aria-label={`ONU status history: ${fmtDateTime(points[0].sampled_at)} to ${fmtDateTime(points[points.length - 1].sampled_at)}, ${nf.format(points.length)} reading${points.length === 1 ? "" : "s"}, ${nf.format(downs)} not online${unknowns > 0 ? `, ${nf.format(unknowns)} with unknown status` : ""}, online ${dur(onlineMs)}${downMs > 0 ? `, outage ${dur(downMs)}` : ""}${offlineMs > 0 ? `, not responding ${dur(offlineMs)}` : ""}${powerMs > 0 ? `, power down ${dur(powerMs)}` : ""}${unknownMs > 0 ? `, unknown status ${dur(unknownMs)}` : ""}${longest.count > 0 ? `, longest outage ${nf.format(longest.count)} reading${longest.count === 1 ? "" : "s"}` : ""}`}>
         {blocks.map((b, i) => (
           <span key={i} title={b.title} className={`flex-1 ${b.tone}`} />
         ))}
@@ -623,6 +675,12 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
     return Number.isFinite(t) ? t : null;
   })();
   const stale = staleLabel(lastRatedT, HISTORY_GAP_MS[range] * 2);
+  /* Putus di ekor histori berstatus unknown atau nilai asing
+     bukan bukti traffic kini 0: keadaan kini belum terbaca,
+     jadi legenda jatuh ke bacaan terakhir berlabel basi
+     seperti tanpa putus (putaran 315, pola Graph Data
+     putaran 253). Penanda putusnya tetap digambar. */
+  const dropConfirmed = drop != null && confirmedDownStatus(drop.status);
   const legendItems = SERIES.map((s, i) => {
     /* Arah yang tidak pernah terukur dalam rentang ini (semua
        titiknya null selagi arah lain terukur) tidak boleh mengaku
@@ -631,28 +689,28 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
        kini memang 0, tetapi puncak sebelum putus tetap tidak
        diketahui untuk arah yang tak pernah terukur. */
     const measured = points.some((p) => s.pick(p) !== null);
-    const nowText = drop
+    const nowText = dropConfirmed
       ? "now 0 Mbps"
       : !measured
         ? "not measured yet"
         : stale
-          ? `${stale} ${comma((lastOf(s.pick) ?? 0) / 1e6, 2)} Mbps`
-          : `now ${comma((lastOf(s.pick) ?? 0) / 1e6, 2)} Mbps`;
+          ? `${stale} ${fmtMbpsValue((lastOf(s.pick) ?? 0) / 1e6)} Mbps`
+          : `now ${fmtMbpsValue((lastOf(s.pick) ?? 0) / 1e6)} Mbps`;
     const peakText = !measured
       ? "highest not measured yet"
-      : drop
-        ? `highest ${comma(maxOf(s.pick), 2)} Mbps before the break`
-        : `highest ${comma(maxOf(s.pick), 2)} Mbps`;
+      : dropConfirmed
+        ? `highest ${fmtMbpsValue(maxOf(s.pick))} Mbps before the break`
+        : `highest ${fmtMbpsValue(maxOf(s.pick))} Mbps`;
     const name = i === 0 ? "Download" : "Upload";
-    const now = drop
+    const now = dropConfirmed
       ? <>now <span className="font-mono-num">0</span> Mbps</>
       : !measured
         ? <>not measured yet</>
         : stale
-          ? <>last <span className="font-mono-num">{stale.replace("last ", "")}</span> <span className="font-mono-num">{comma((lastOf(s.pick) ?? 0) / 1e6, 2)}</span> Mbps</>
-          : <>now <span className="font-mono-num">{comma((lastOf(s.pick) ?? 0) / 1e6, 2)}</span> Mbps</>;
+          ? <>last <span className="font-mono-num">{stale.replace("last ", "")}</span> <span className="font-mono-num">{fmtMbpsValue((lastOf(s.pick) ?? 0) / 1e6)}</span> Mbps</>
+          : <>now <span className="font-mono-num">{fmtMbpsValue((lastOf(s.pick) ?? 0) / 1e6)}</span> Mbps</>;
     const peak = measured
-      ? <>highest <span className="font-mono-num">{comma(maxOf(s.pick), 2)}</span> Mbps{drop ? " before the break" : ""}</>
+      ? <>highest <span className="font-mono-num">{fmtMbpsValue(maxOf(s.pick))}</span> Mbps{dropConfirmed ? " before the break" : ""}</>
       : undefined;
     return {
       swatch: i === 0 ? "bg-fiber" : "bg-chart-up",
@@ -660,7 +718,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
       name, now, peak, text: `${name} · ${nowText} · ${peakText}`,
     };
   });
-  const dropX = drop && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
+  const dropX = drop && drop.bounded && drop.t > tStart && drop.t < tEnd ? ((drop.t - tStart) / (tEnd - tStart)) * 100 : null;
   const chartH = big ? "h-52 sm:h-64" : "h-36";
   const strokeW = points.length > 160 ? (big ? 1.5 : 1.25) : 2;
   /* Ringkasan pembaca layar pola Graph Data: rentang, maks tiap
@@ -668,8 +726,8 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
      bukan disambung diam-diam. */
   const trafficBreaks = SERIES.reduce((n, s) => n + Math.max(0, segmentsOf(s.pick).length - 1), 0);
   const seriesMaxText = (pick: (p: TrafficHistoryPoint) => number | null) =>
-    points.some((p) => pick(p) !== null) ? `max ${comma(maxOf(pick), 2)} Mbps` : "not measured yet";
-  const trafficChartLabel = `Traffic history chart, ${fmtDateTime(new Date(tStart).toISOString())} to ${fmtDateTime(new Date(tEnd).toISOString())}, Download ${seriesMaxText(SERIES[0].pick)}, Upload ${seriesMaxText(SERIES[1].pick)}, ${nf.format(rated.length)} sample${rated.length === 1 ? "" : "s"}, ${trafficBreaks > 0 ? `line broken ${nf.format(trafficBreaks)} time${trafficBreaks === 1 ? "" : "s"} due to sample gaps` : "without sample gaps"}${drop ? `, ${dropLabel(drop.status)} ${dropWhen(drop.since)}` : ""}`;
+    points.some((p) => pick(p) !== null) ? `max ${fmtMbpsValue(maxOf(pick))} Mbps` : "not measured yet";
+  const trafficChartLabel = `Traffic history chart, ${fmtDateTime(new Date(tStart).toISOString())} to ${fmtDateTime(new Date(tEnd).toISOString())}, Download ${seriesMaxText(SERIES[0].pick)}, Upload ${seriesMaxText(SERIES[1].pick)}, ${nf.format(rated.length)} sample${rated.length === 1 ? "" : "s"}, ${trafficBreaks > 0 ? `line broken ${nf.format(trafficBreaks)} time${trafficBreaks === 1 ? "" : "s"} due to sample gaps` : "without sample gaps"}${drop ? (drop.bounded ? `, ${dropLabel(drop.status)} ${dropWhen(drop.since)}` : `, ${dropLabel(drop.status)} before this range`) : ""}`;
   if (exportRef) {
     exportRef.current = {
       png: () => downloadChartPng(`history-traffic-${serial}-${range}.png`, {
@@ -747,7 +805,7 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
           </>
         )}
         {dropX !== null && drop && (
-          <span aria-hidden className="pointer-events-none absolute top-0 text-[11px] font-bold whitespace-nowrap text-down"
+          <span aria-hidden className={`pointer-events-none absolute top-0 text-[11px] font-bold whitespace-nowrap ${dropConfirmed ? "text-down" : "text-muted"}`}
                 style={{ left: `${dropX}%`, transform: dropX > 60 ? "translateX(calc(-100% - 4px))" : "translateX(4px)" }}>
             {dropLabel(drop.status)} <span className="font-mono-num">{dropWhen(drop.since)}</span>
           </span>
@@ -771,10 +829,17 @@ function TrafficHistoryChart({ points, drop, range, big, exportRef, serial }: {
       <span className="font-mono-num">{nf.format(rated.length)}</span> data points
     </p>
     {drop && (
-      <p className="px-1 text-[11px] text-down">
+      <p className={`px-1 text-[11px] ${dropConfirmed ? "text-down" : "text-muted"}`}>
         <MetaSegments segments={[
-          <span key="d" className="whitespace-nowrap">{dropLabel(drop.status)} <span className="font-mono-num">{dropWhen(drop.since)}</span></span>,
-          <span key="t" className="whitespace-nowrap">current traffic <span className="font-mono-num">0</span> Mbps, line breaks from there</span>,
+          drop.bounded
+            ? <span key="d" className="whitespace-nowrap">{dropLabel(drop.status)} <span className="font-mono-num">{dropWhen(drop.since)}</span></span>
+            : <span key="d" className="whitespace-nowrap">{dropLabel(drop.status)} before this range</span>,
+          /* Klaim traffic kini 0 hanya untuk putus terkonfirmasi;
+             status unknown/asing menyebut traffic kini belum
+             diketahui (putaran 315). */
+          dropConfirmed
+            ? <span key="t" className="whitespace-nowrap">current traffic <span className="font-mono-num">0</span> Mbps{drop.bounded ? ", line breaks from there" : ""}</span>
+            : <span key="t" className="whitespace-nowrap">current traffic not known yet</span>,
         ]} />
       </p>
     )}
@@ -828,11 +893,17 @@ function ChartCard(
                 sebelumnya hanya muncul sebagai catatan sesudah
                 klik, pembaca layar tidak mendengarnya dari
                 tombolnya sendiri. */}
+            {/* Nama aksesibel diawali teks terlihat PNG/CSV
+                (putaran 362, label-in-name): Download di depan
+                membuat perintah suara menyebut PNG/CSV tidak
+                membuka nama aksesibelnya, pola chip filter
+                putaran 359. Modal perbesar dan grafik LIVE
+                memakai bentuk yang sama. */}
             <Button size="sm" variant="quiet" className={touchH} blocked={!canExport}
-                    aria-label={canExport ? `Download PNG ${title}` : `Download ${title} PNG: no chart data to export in this range yet`}
+                    aria-label={canExport ? `PNG: download ${title}` : `PNG: download ${title}: no chart data to export in this range yet`}
                     onClick={() => doExport("png")}>PNG</Button>
             <Button size="sm" variant="quiet" className={touchH} blocked={!canExport}
-                    aria-label={canExport ? `Download CSV ${title}` : `Download ${title} CSV: no chart data to export in this range yet`}
+                    aria-label={canExport ? `CSV: download ${title}` : `CSV: download ${title}: no chart data to export in this range yet`}
                     onClick={() => doExport("csv")}>CSV</Button>
           </span>
         </div>
@@ -856,11 +927,21 @@ function RangeToggle(
   { value, onChange, aria }: { value: RangeKey; onChange: (v: RangeKey) => void; aria: string },
 ) {
   return (
+    /* self-start: kepala kartu grafik adalah flex-col sehingga
+       align stretch bawaan meregangkan wadah segmented selebar
+       panel (593px di desktop 1600) padahal segmennya hanya
+       260px dan sm:w-auto SegmentedControl memang bermaksud
+       selebar isinya, menyisakan sekitar 330px track kosong di
+       kanan segmen; bentuk yang sama di modal perbesar (induk
+       flex baris) terukur 263px. Mobile tidak berubah: w-full
+       dasar tetap memenuhi lebar kartu dan segmen flex-1
+       membagi rata (putaran 530). */
     <SegmentedControl
       label={aria}
       value={value}
       onChange={onChange}
       options={HISTORY_RANGES}
+      className="self-start"
     />
   );
 }
@@ -868,15 +949,27 @@ function RangeToggle(
 /** Outage last yang masih berjalan: rentetan sampel not online di ekor
  *  histori signal. Penanda bertanggalnya digambar di kedua grafik dan
  *  legendanya menyebut tanpa readings sejak kapan (prototipe putaran 16-17). */
-type DropInfo = { t: number; status: string; since: string };
+type DropInfo = { t: number; status: string; since: string; bounded: boolean };
 function trailingDrop(points: SignalPoint[]): DropInfo | null {
-  let drop: DropInfo | null = null;
-  for (let i = points.length - 1; i >= 0; i--) {
-    const p = points[i];
-    if (p.status === "online") break;
-    drop = { t: Date.parse(p.sampled_at), status: p.status, since: p.sampled_at };
-  }
-  return drop && Number.isFinite(drop.t) ? drop : null;
+  if (points.length === 0) return null;
+  /* Rentetan ekor mengikuti kelas titik terakhir (putaran
+     317): ekor putus terkonfirmasi dan ekor status unknown
+     adalah dua keadaan berbeda. Rentetan campuran lama
+     (unknown lalu LOS, atau sebaliknya) melabeli seluruh
+     ekor dengan status titik pertamanya, jadi awal outage
+     atau awal status tak terbaca bisa mengaku lebih awal
+     dari buktinya. bounded berarti ada titik berkelas lain
+     sebelum rentetan ini di dalam jendela, jadi peralihannya
+     terbukti; rentetan yang menyentuh titik pertama jendela
+     tidak membuktikan awalnya (putaran 289). */
+  const cls = (s: string) => onuStatusIs(s, "online") ? "online" : confirmedDownStatus(s) ? "down" : "unknown";
+  const tailCls = cls(points[points.length - 1].status);
+  if (tailCls === "online") return null;
+  let start = points.length - 1;
+  while (start > 0 && cls(points[start - 1].status) === tailCls) start -= 1;
+  const first = points[start];
+  const drop: DropInfo = { t: Date.parse(first.sampled_at), status: first.status, since: first.sampled_at, bounded: start > 0 };
+  return Number.isFinite(drop.t) ? drop : null;
 }
 
 /** VLAN terpasang = DAFTAR, bukan satu nilai. Sumbernya seluruh `service-port` ONU di
@@ -918,6 +1011,31 @@ export function OnuOpticalCard(
   // halaman): grafik lama meredup dan terumumkan sedang dimuat,
   // bukan berkedip ke skeleton dan bukan terbaca sebagai rentang
   // baru (pola data lama TableCard putaran 124, putaran 125).
+  /* Try Again grafik yang berhasil melepas keadaan galat atau
+     banner basi dari DOM bersama tombol yang terfokus, jadi
+     fokus jatuh ke body tepat saat grafiknya pulih (kelas cacat
+     putaran 499-513; empat refetch telanjang di kartu ini,
+     ErrorState dan StaleBanner traffic maupun signal, termasuk
+     salinan modal perbesarnya); pindah ke segmen rentang
+     terpilih grafik itu, ditunda satu frame, dan hanya bila
+     fokus sungguh sudah di body: Try Again yang gagal lagi
+     masih tampil dan dipulihkan Button ke tombolnya sendiri
+     sehingga tidak diganggu di sini. Modal perbesar didahulukan
+     supaya Try Again di dalam modal tidak memindahkan fokus ke
+     toggle kartu di belakangnya (putaran 514). */
+  const retryChart = async (refetch: () => Promise<unknown>, rangeLabel: string) => {
+    await refetch();
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        focusFirstVisible(`[role="dialog"] [aria-label="${rangeLabel}"] button[aria-checked="true"]`);
+        if (document.activeElement === document.body) {
+          focusFirstVisible(`main [aria-label="${rangeLabel}"] button[aria-checked="true"]`);
+        }
+      }
+    });
+  };
+  const retryTraffic = () => retryChart(() => trafficHistory.refetch(), "Traffic history range");
+  const retrySignal = () => retryChart(() => signal.refetch(), "Signal history range");
   const trafficStale = trafficHistory.isPlaceholderData && !!trafficHistory.data;
   const signalStale = signal.isPlaceholderData && !!signal.data;
   /* Rentang lama tanpa satu pun titik tergambar selagi rentang baru
@@ -952,10 +1070,10 @@ export function OnuOpticalCard(
         </div>
       </>
     ) : trafficHistory.isError && !trafficHistory.data ? (
-      <ErrorState message="Failed to load traffic history." onRetry={() => trafficHistory.refetch()} retryBusy={trafficHistory.isFetching} />
+      <ErrorState message="Failed to load traffic history." onRetry={retryTraffic} retryBusy={trafficHistory.isFetching} />
     ) : (
       <>
-        {trafficHistory.isError && <StaleBanner onRetry={() => trafficHistory.refetch()} busy={trafficHistory.isFetching} />}
+        {trafficHistory.isError && <StaleBanner onRetry={retryTraffic} busy={trafficHistory.isFetching} />}
         <div aria-busy={trafficStale || undefined}
              className={`flex flex-1 flex-col ${trafficStale ? "opacity-60 transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none" : "transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none"}`}>
           {trafficStale && <span className="sr-only" role="status">Loading the latest data…</span>}
@@ -987,10 +1105,10 @@ export function OnuOpticalCard(
         </div>
       </>
     ) : signal.isError && !signal.data ? (
-      <ErrorState message="Failed to load signal history." onRetry={() => signal.refetch()} retryBusy={signal.isFetching} />
+      <ErrorState message="Failed to load signal history." onRetry={retrySignal} retryBusy={signal.isFetching} />
     ) : (
       <>
-        {signal.isError && <StaleBanner onRetry={() => signal.refetch()} busy={signal.isFetching} />}
+        {signal.isError && <StaleBanner onRetry={retrySignal} busy={signal.isFetching} />}
         <div aria-busy={signalStale || undefined}
              className={`flex flex-1 flex-col ${signalStale ? "opacity-60 transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none" : "transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none"}`}>
           {signalStale && <span className="sr-only" role="status">Loading the latest data…</span>}
@@ -1033,18 +1151,18 @@ export function OnuOpticalCard(
         : <RangeToggle value={srange} onChange={onSrange} aria="Signal history range" />}
       <Button size="sm" variant="secondary" className={touchH}
         busy={kind === "traffic" ? trafficHistory.isFetching : signal.isFetching}
-        aria-label={kind === "traffic" ? "Check the traffic history chart" : "Check the signal and status history chart"}
+        aria-label={kind === "traffic" ? "Check chart: traffic history" : "Check chart: signal and status history"}
         onClick={() => (kind === "traffic" ? trafficHistory.refetch() : signal.refetch())}>
         Check chart
       </Button>
       <span className="ml-auto flex gap-1.5">
         <Button size="sm" variant="secondary" className={touchH}
           blocked={!canExport}
-          aria-label={`${kind === "traffic" ? "Download traffic history PNG" : "Download signal and status history PNG"}${canExport ? "" : ": no chart data to export in this range yet"}`}
+          aria-label={`${kind === "traffic" ? "PNG: download traffic history" : "PNG: download signal and status history"}${canExport ? "" : ": no chart data to export in this range yet"}`}
           onClick={() => doExport("png")}>PNG</Button>
         <Button size="sm" variant="secondary" className={touchH}
           blocked={!canExport}
-          aria-label={`${kind === "traffic" ? "Download traffic history CSV" : "Download signal and status history CSV"}${canExport ? "" : ": no chart data to export in this range yet"}`}
+          aria-label={`${kind === "traffic" ? "CSV: download traffic history" : "CSV: download signal and status history"}${canExport ? "" : ": no chart data to export in this range yet"}`}
           onClick={() => doExport("csv")}>CSV</Button>
       </span>
     </div>

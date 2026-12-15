@@ -1,15 +1,17 @@
 from datetime import datetime
 from ipaddress import IPv4Address
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 from app.core.ipv4 import StaticIpv4Error, normalize_ipv4
-from app.schemas.base import FiniteFloat, IdInt, PatchModel, RequestModel, StrictBool, StrictBoolOpt, StrictInt
+from app.core.signal import valid_temperature_c, valid_tx_dbm
+from app.schemas.base import FiniteFloat, IdInt, PatchModel, PercentFloat, RequestModel, StrictBool, StrictBoolOpt, StrictInt, bounded_int_or_none, bounded_text_or_none
 from app.schemas.master_data import (
     clean_community,
     clean_name,
     clean_optional_community,
+    required_text_out,
 )
 
 
@@ -44,6 +46,34 @@ def _cli_username(value):
     return cleaned
 
 
+def _cli_password(value):
+    """Kata sandi CLI tidak boleh memuat karakter kontrol (putaran 288).
+
+    Kata sandi perangkat dimasukkan per baris di prompt login:
+    newline di dalamnya tidak pernah bisa cocok apa adanya, dan
+    pada sesi telnet baris sesudahnya berpeluang terkirim sebagai
+    baris terpisah sesudah baris pertama diterima. Spasi tetap
+    sah (kata sandi perangkat bisa ber-spasi) dan nilai tidak
+    di-strip: yang dinilai hanya karakter kontrolnya, cermin
+    gerbang service _validate_olt_conn_values."""
+    if value is None:
+        return value
+    if any(ord(c) < 32 or ord(c) == 127 for c in value):
+        raise ValueError(
+            "CLI password must not contain control characters")
+    return value
+
+
+def _canonical_olt_status(value):
+    # Status di luar enum kode ini dibaca unknown, definisi yang
+    # sama dengan hitungan dashboard (putaran 365): baris yang
+    # dihitung unknown tidak boleh tampil berstatus asing mentah.
+    # Impor malas: models menarik core.db.
+    from app.models.olt import canonical_olt_status
+
+    return canonical_olt_status(value) if isinstance(value, str) else value
+
+
 class OltCreate(RequestModel):
     name: str = Field(min_length=1, max_length=100)
     host: IPv4Address
@@ -75,6 +105,8 @@ class OltCreate(RequestModel):
 
     _v_name = field_validator("name", "model")(clean_name)
     _v_cli_username = field_validator("cli_username")(_cli_username)
+    _v_cli_password = field_validator(
+        "cli_password", "cli_enable_password")(_cli_password)
     _v_host = field_validator("host")(_olt_host)
     _v_community = field_validator("snmp_community")(clean_community)
     _v_community_rw = field_validator("snmp_community_rw")(clean_optional_community)
@@ -120,6 +152,8 @@ class OltUpdate(PatchModel):
 
     _v_name = field_validator("name", "model")(clean_name)
     _v_cli_username = field_validator("cli_username")(_cli_username)
+    _v_cli_password = field_validator(
+        "cli_password", "cli_enable_password")(_cli_password)
     _v_host = field_validator("host")(_olt_host)
     # PATCH: community wajib tetap wajib berisi sesudah strip;
     # kosong eksplisit pada field ini berarti pertahankan tersimpan
@@ -177,6 +211,8 @@ class SnmpCommunityProbeRequest(RequestModel):
     # CLI yang gagal dengan sebab menyesatkan.
     _v_name = field_validator("model")(clean_name)
     _v_cli_username = field_validator("cli_username")(_cli_username)
+    _v_cli_password = field_validator(
+        "cli_password", "cli_enable_password")(_cli_password)
     _v_host = field_validator("host")(_olt_host)
 
 class SnmpCommunityProbeResult(BaseModel):
@@ -214,7 +250,7 @@ class OltOut(BaseModel):
     host: str
     vendor: str
     model: str
-    firmware_version: str | None
+    firmware_version: bounded_text_or_none(50) = None
     cli_protocol: str
     cli_port: int
     cli_username: str
@@ -222,7 +258,7 @@ class OltOut(BaseModel):
     snmp_version: str = "2c"
     pon_port_count: int
     max_onu_per_port: int
-    location: str | None
+    location: bounded_text_or_none(255) = None
     status: str
     last_sync_at: datetime | None
     health_cli_at: datetime | None = None
@@ -257,6 +293,18 @@ class OltOut(BaseModel):
 
         return redact_secrets(v)
 
+    _v_status = field_validator("status", mode="before")(
+        _canonical_olt_status)
+    # Nama/model wajib kanonis jalur tulis (putaran 541):
+    # spasi tepi warisan dibuang, di luar domain tampil apa
+    # adanya. Location/firmware opsional di atas memakai
+    # bounded_text_or_none: spasi-saja/berkontrol menjadi
+    # None, bukan ditolak 422 saat form menyimpannya kembali.
+    _v_name_out = field_validator("name", mode="before")(
+        required_text_out(100))
+    _v_model_out = field_validator("model", mode="before")(
+        required_text_out(50))
+
 class OltQuickSearchOut(BaseModel):
     """Baris Quick Search OLT: identitas + status saja, tanpa hitungan
     ONU (endpoint ringan per jeda ketik, E-09 putaran 40)."""
@@ -274,6 +322,13 @@ class OltQuickSearchOut(BaseModel):
     def _host_text(cls, v):
         return str(v)
 
+    _v_status = field_validator("status", mode="before")(
+        _canonical_olt_status)
+    _v_name_out = field_validator("name", mode="before")(
+        required_text_out(100))
+    _v_model_out = field_validator("model", mode="before")(
+        required_text_out(50))
+
 
 class OltRow(OltOut):
     """List row for OLT Management (PRD 3.4.8) + Dashboard baris 3 (PRD 3.4.2) — satu
@@ -284,9 +339,17 @@ class OltRow(OltOut):
     onu_count: int
     onu_online: int
     onu_los: int = 0
-    cpu_pct: FiniteFloat = None
-    ram_pct: FiniteFloat = None
+    cpu_pct: PercentFloat = None
+    ram_pct: PercentFloat = None
     temperature_c: FiniteFloat = None
+
+    # Suhu di luar domain penulis kesehatan OLT (-40..125 C,
+    # tepat 0 sentinel) adalah tanpa bacaan, pola persen/Tx
+    # (putaran 388).
+    _v_temperature = field_validator(
+        "temperature_c", mode="before")(valid_temperature_c)
+    _v_owner_name_out = field_validator("owner_name", mode="before")(
+        required_text_out(255))
 
 class PonPortOut(BaseModel):
     id: int
@@ -305,12 +368,40 @@ class PonPortOut(BaseModel):
     online_count: int = 0
     avg_rx_dbm: FiniteFloat = None
     max_onus: int | None = None
+    # Indeks ONU 1..capacity yang terpakai (putusan persis gerbang
+    # _pon_index_full backend, putaran 280): gerbang Move memakai
+    # ini, bukan onu_count yang ikut menghitung indeks di atas
+    # capacity dan baris tanpa indeks. Service selalu mengisinya;
+    # default hanya untuk konstruksi langsung di tes.
+    used_index_count: int = 0
+
+    # Kolom tx_power_dbm PON tidak pernah ditulis kode dan tanpa
+    # constraint isi: artefak warisan di luar domain penulis Tx
+    # -10..15 dBm adalah tanpa bacaan (putaran 374).
+    @field_validator("tx_power_dbm", mode="before")
+    @classmethod
+    def _tx_sah(cls, v):
+        return valid_tx_dbm(v)
+
+    # Kolom temperature_c PON juga tidak pernah ditulis kode:
+    # artefak di luar domain suhu penulis adalah tanpa bacaan
+    # (putaran 388).
+    _v_temperature = field_validator(
+        "temperature_c", mode="before")(valid_temperature_c)
 
 
-class PonPortUpdate(RequestModel):
+class PonPortUpdate(PatchModel):
     """Configure port PON. `max_onus` adalah metadata aplikasi; field
     device (admin_state, range_m, rogue_detect) dijawab 501 sampai
     perintah CLI-nya terverifikasi di device nyata."""
+
+    # Satu-satunya skema PATCH yang dulu mewarisi RequestModel
+    # (putaran 292): null eksplisit field device terbaca persis
+    # seperti field absen dan dijawab 200 tanpa perubahan,
+    # bukan 422 seperti PATCH lain. max_onus null eksplisit
+    # memang perintah kembali ke default OLT yang sah (service
+    # membacanya lewat model_fields_set), jadi ia clearable.
+    CLEARABLE = frozenset({"max_onus"})
 
     max_onus: StrictInt | None = Field(None, ge=1, le=256)
     # Batas dipasang sekarang walau service masih menjawab 501: saat
@@ -363,42 +454,112 @@ class OltCardOut(BaseModel):
     # _cards_out dan ikut membuktikan keberadaan slot pada
     # card_reboot (putaran 274).
     slot: StrictInt = Field(ge=0, le=64)
-    cfg_type: str | None = None
-    real_type: str | None = None
+    # Teks kartu dibingkai domain parser yang sama
+    # (putaran 448): cfg/real/status token maks 32, versi
+    # maks 50. Teks raksasa/bukan-teks warisan JSONB menjadi
+    # tanpa bacaan, bukan lolos utuh ke respons dan bukan
+    # membuang seluruh kartu yang slot/bebannya sah.
+    cfg_type: bounded_text_or_none(32) = None
+    real_type: bounded_text_or_none(32) = None
     port_count: StrictInt | None = Field(None, ge=0, le=128)
-    hardware_version: str | None = None
-    software_version: str | None = None
-    status: str | None = None
-    cpu_pct: FiniteFloat = None
-    ram_pct: FiniteFloat = None
+    hardware_version: bounded_text_or_none(50) = None
+    software_version: bounded_text_or_none(50) = None
+    status: bounded_text_or_none(32) = None
+    cpu_pct: PercentFloat = None
+    ram_pct: PercentFloat = None
+
+def _interface_members(value):
+    """Members smartgroup potret JSONB: daftar nama port sah.
+
+    Bentuk bukan daftar adalah tidak terbaca (None), bukan
+    daftar kosong yang mengklaim grup tanpa anggota. Item
+    bukan teks, kosong, berkontrol, atau raksasa dilewati,
+    duplikat runtuh ke kemunculan pertama, dan daftar
+    berplafon 256 (jauh di atas anggota LACP satu grup
+    mana pun) supaya respons tidak tumbuh mengikuti JSONB
+    korup (putaran 457)."""
+    if value is None:
+        return None
+    if not isinstance(value, list):
+        return None
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in value:
+        if not isinstance(item, str):
+            continue
+        cleaned = item.strip()
+        if not cleaned or len(cleaned) > 32 or any(
+                ord(c) < 32 or ord(c) == 127 for c in cleaned):
+            continue
+        if cleaned in seen:
+            continue
+        seen.add(cleaned)
+        out.append(cleaned)
+        if len(out) >= 256:
+            break
+    return out
+
 
 class InterfaceOut(BaseModel):
     """Satu port uplink dibaca live (GET /api/olts/{id}/interfaces). Bentuk mengikuti
     drivers.types.InterfaceStatus."""
 
     name: str
-    media: str | None = None
-    pvid: int | None = None
-    auto_nego: str | None = None
-    speed: str | None = None
-    duplex: str | None = None
-    flow_ctrl: str | None = None
-    admin_status: str | None = None
-    link: str | None = None
+    # Teks potret JSONB dibingkai domain parser yang sama
+    # dengan angkanya (putaran 457, pasangan putaran 371):
+    # token status/mode maks 32, deskripsi stanza maks 512,
+    # daftar VLAN maks 20.000 (seluruh 1..4094 terurut
+    # 19.362 karakter). Teks raksasa atau bukan-teks warisan
+    # menjadi tanpa bacaan, bukan lolos utuh ke respons dan
+    # bukan membuang baris atau seluruh potretnya.
+    media: bounded_text_or_none(32) = None
+    # Angka potret JSONB dibingkai domain parser driver
+    # (putaran 371): pvid 1..4094, mtu 1..16384, grup LACP
+    # 1..255, kecepatan terukur mulai 1 Mbps (0 = tanpa
+    # bacaan) berplafon 16.000.000 supaya jumlah smartgroup
+    # sah di atas plafon per port parser (1.000.000) tetap
+    # tampil, sedangkan sentinel agen rusak menjadi None.
+    pvid: bounded_int_or_none(1, 4094) = None
+    auto_nego: bounded_text_or_none(32) = None
+    speed: bounded_text_or_none(32) = None
+    duplex: bounded_text_or_none(32) = None
+    flow_ctrl: bounded_text_or_none(32) = None
+    admin_status: bounded_text_or_none(32) = None
+    link: bounded_text_or_none(32) = None
     # Stanza interface dibaca live pada bacaan yang sama (bukan
     # cadangan konfigurasi): None bila barisnya tidak ada di stanza.
-    description: str | None = None
-    mtu: int | None = None
-    mode: str | None = None
-    tagged_vlans: str | None = None
-    untagged_vlans: str | None = None
+    description: bounded_text_or_none(512) = None
+    mtu: bounded_int_or_none(1, 16384) = None
+    mode: bounded_text_or_none(32) = None
+    tagged_vlans: bounded_text_or_none(20_000) = None
+    untagged_vlans: bounded_text_or_none(20_000) = None
     # Kecepatan terukur saat tautan up (SNMP ifHighSpeed); untuk
     # smartgroup gabungan kecepatan anggota aktif.
-    actual_speed_mbps: int | None = None
-    kind: str = "physical"
-    lacp_group: int | None = None
-    lacp_mode: str | None = None
-    members: list[str] | None = None
+    actual_speed_mbps: bounded_int_or_none(1, 16_000_000) = None
+    # Hanya dua kind yang dibangun driver; kind asing baris
+    # korup menolak baris itu (dilewati pemuat potret), bukan
+    # tampil sebagai jenis port karangan.
+    kind: Literal["physical", "smartgroup"] = "physical"
+    lacp_group: bounded_int_or_none(1, 255) = None
+    lacp_mode: bounded_text_or_none(32) = None
+    members: Annotated[list[str] | None,
+                       BeforeValidator(_interface_members)] = None
+
+    @field_validator("name", mode="before")
+    @classmethod
+    def _name_sah(cls, value):
+        # Identitas baris: nama port driver maks belasan
+        # karakter (xgei_64/64/64, smartgroup255). Nama
+        # kosong, raksasa, berkontrol, atau bukan-teks bukan
+        # identitas port, jadi barisnya ditolak untuk
+        # dilewati pemuat potret, bukan tampil apa adanya.
+        if not isinstance(value, str):
+            raise ValueError("interface name must be text")
+        cleaned = value.strip()
+        if not cleaned or len(cleaned) > 64 or any(
+                ord(c) < 32 or ord(c) == 127 for c in cleaned):
+            raise ValueError("invalid interface name")
+        return cleaned
 
 
 class InterfacesOut(BaseModel):
@@ -437,16 +598,32 @@ class OltDetail(OltOut):
     access_user_ids: list[int] = []
     onu_count: int
     onu_by_status: dict[str, int]
-    cpu_pct: FiniteFloat
-    ram_pct: FiniteFloat
+    cpu_pct: PercentFloat
+    ram_pct: PercentFloat
     temperature_c: FiniteFloat
-    uptime_seconds: int | None
-    software_version: str | None
-    sys_name: str | None = None
-    sys_location: str | None = None
+    # Domain penulis uptime (putaran 466): satu-satunya penulis
+    # adalah sysUpTime TimeTicks uint32 dibagi 100, jadi
+    # 0..42.949.672 detik. Kolom BigInteger tanpa check
+    # constraint: nilai negatif atau ratusan tahun warisan/
+    # suntingan manual adalah tanpa bacaan seperti persen dan
+    # suhu tetangganya, bukan uptime nyata.
+    uptime_seconds: bounded_int_or_none(0, 42_949_672) = None
+    software_version: bounded_text_or_none(100) = None
+    sys_name: bounded_text_or_none(255) = None
+    sys_location: bounded_text_or_none(255) = None
     cards: list[OltCardOut]
+    # Kartu JSONB yang dilewati sanitasi karena tidak valid
+    # (putaran 322): >0 berarti daftar cards tidak utuh, jadi
+    # cards kosong tidak boleh dibaca "belum terbaca". Aditif.
+    cards_invalid_count: int = 0
     pon_ports: list[PonPortOut]
     uplink_ports: list[str]
+
+    # Domain suhu yang sama dengan OltRow (putaran 388).
+    _v_temperature = field_validator(
+        "temperature_c", mode="before")(valid_temperature_c)
+    _v_owner_name_out = field_validator("owner_name", mode="before")(
+        required_text_out(255))
 
 class OltSyncStage(BaseModel):
     """Satu tahap rantai sinkron otomatis (olt_onboarding.STAGES)."""

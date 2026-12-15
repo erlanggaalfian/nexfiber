@@ -6,9 +6,15 @@ import { CaretDown, CheckCircle, CircleNotch, MagnifyingGlass, X, XCircle } from
 import { Popover } from "radix-ui";
 import type { ReactNode, RefObject } from "react";
 import { useEffect, useId, useRef, useState } from "react";
-import { DONE, jobStatusLabel, useJob } from "../lib/jobs";
+import { jobStatusLabel, useJob, jobIsDone, jobStatusIs } from "../lib/jobs";
 import { ConfirmShell, DrawerShell, fieldError, fieldHint, fieldLabel, injectFieldAria } from "./onu/modals/ModalShell";
-import { Bar, Dash, ErrorState, NoticeBanner, Skeleton, StaleBanner, dashSr, nf, orDash, orDashSr, pluralUnit } from "./data";
+import { Bar, Dash, ErrorState, NoticeBanner, Skeleton, StaleBanner, dashSr, nf, orDash, orDashSr, pluralUnit, retryRestoringFocus } from "./data";
+/* Helper pemulihan fokus Try Again tinggal di data.tsx sejak
+   putaran 518 (ErrorState/StaleBanner memakainya langsung dan
+   berkas ini mengimpor dari sana, jadi sumbernya tidak bisa di
+   sini tanpa siklus impor); diteruskan lagi supaya pemakai lama
+   yang mengimpor dari crud tidak berubah. */
+export { retryRestoringFocus };
 import { EmptyState } from "./ui/EmptyState";
 import { Pagination } from "./ui/Pagination";
 import { tableCardShell } from "./ui/Card";
@@ -229,16 +235,24 @@ export function SearchField({ value, onChange, placeholder, ariaLabel, wrapperCl
   return (
     <span className={wrapperClassName}>
       <MagnifyingGlass size={16} aria-hidden className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-faint" />
-      {/* spellCheck/autoCapitalize mati: pencarian rute fokus
-          mencakup serial number dan kode, garis merah ejaan dan
-          kapital otomatis ponsel mengotori kode yang diketik
-          (putaran 160). */}
+      {/* spellCheck/autoCapitalize/autoCorrect mati dan tombol
+          Enter ponsel berlabel Search: pencarian rute fokus
+          mencakup serial number dan kode, garis merah ejaan,
+          kapital, dan koreksi otomatis ponsel mengotori kode
+          yang diketik (putaran 160, 339). */}
       {/* Karakter kontrol dibuang di isian bersama: backend
           clean_search_term menolaknya 422, tempelan ber-tab
           lama mengunci daftar di ErrorState (putaran 272). */}
-      <input ref={inputRef} type="search" value={value} onChange={(e) => onChange(e.target.value.replace(/[\u0000-\u001f\u007f]/g, ""))} maxLength={maxLength}
+      {/* Batas dijepit per code point di onChange, bukan atribut
+          maxLength HTML yang menghitung unit UTF-16: ketikan
+          astral lama berhenti di separuh batas backend
+          (putaran 282). */}
+      <input ref={inputRef} type="search" value={value} onChange={(e) => {
+        const clean = e.target.value.replace(/[\u0000-\u001f\u007f]/g, "");
+        onChange(maxLength ? [...clean].slice(0, maxLength).join("") : clean);
+      }}
              placeholder={placeholder} aria-label={ariaLabel}
-             autoComplete="off" spellCheck={false} autoCapitalize="none"
+             autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" enterKeyHint="search"
              className={`${filterInput} w-full pl-9`} />
     </span>
   );
@@ -248,7 +262,7 @@ export function SearchField({ value, onChange, placeholder, ariaLabel, wrapperCl
  *  bertumpuk. Kolom Aksi halaman wajib cukup lebar untuk isinya
  *  (putaran 17: kolom 11% membuat Ubah/Hapus bertumpuk dan baris
  *  setinggi 110px untuk isi satu baris). */
-export const rowActions = "flex flex-nowrap items-center justify-end gap-1";
+export const rowActions = "flex flex-nowrap items-center justify-end gap-1.5";
 /** Tinggi sentuh tombol kecil satu pola (putaran 243):
  *  minimal 44px di bawah lg dan 42px mulai lg, satu
  *  tinggi dengan isian form, untuk tombol sekunder
@@ -464,6 +478,14 @@ export const factRow = "flex items-baseline justify-between gap-4 py-3.5 text-sm
  *  pasangan isian Authorize bisa menyimpang dari pasangan
  *  drawer settings. Pemanggil menambah margin atasnya. */
 export const formGrid2 = "grid grid-cols-1 gap-x-4 sm:grid-cols-2";
+/** Pasangan isian pendek yang tetap dua kolom di mobile
+ *  (putaran 468): Type/Ratio dan Latitude/Longitude drawer
+ *  Splitter serta Latitude/Longitude drawer Zone. Bertumpuk
+ *  satu kolom lewat formGrid2 menambah 82px per pasangan ke
+ *  drawer yang sudah harus digulir di 390x844, pola trio angka
+ *  ONU Types putaran 467; nilai pasangan ini pendek sehingga
+ *  kolom sekitar 163px cukup. */
+export const formGrid2Always = "grid grid-cols-2 gap-x-4";
 
 /** Meta kartu mobile satu ritme (putaran 238, ritme putaran
  *  92): meta pertama berjarak 8px dari judul kartu, meta
@@ -665,6 +687,12 @@ export const signalGrid = "mt-4 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-co
  *  menyimpang antar halaman pengaturan. */
 export const kpiGrid4 = "mb-6 grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-4 lg:gap-4";
 
+/** Grid ubin KPI lima kolom (putaran 317): ritme celah yang
+ *  sama dengan kpiGrid4, lima kolom mulai lg untuk baris KPI
+ *  yang ubin kelimanya bersyarat (KPI Unknown VPN hanya
+ *  tampil bila hitungannya di atas nol). */
+export const kpiGrid5 = "mb-6 grid grid-cols-2 gap-x-4 gap-y-6 lg:grid-cols-5 lg:gap-4";
+
 /** Grid ubin KPI empat kolom bercelah rata (putaran 242):
  *  dua kolom di ponsel, empat mulai lg, celah 16px rata
  *  dua arah untuk baris KPI Dashboard beserta cermin
@@ -851,8 +879,17 @@ export function InlineSettingCard({ title, label, value, onChange, placeholder, 
             14px Field membuat tombol duduk lebih rendah dari isian. */}
         <div className="min-w-64 flex-1 [&>div]:mb-0">
           <Field label={label}>
-            <input className={monoInput} value={value} placeholder={placeholder} spellCheck={false} autoComplete="off" inputMode="url"
-                   disabled={disabled} aria-describedby={inputDescribedBy} onChange={(e) => onChange(e.target.value)} />
+            {/* aria-busy selagi simpan berjalan (putaran 330,
+                pola select retensi Graph Data putaran 328):
+                isian tetap bisa diketik, tetapi keadaan
+                simpannya dinyatakan ke pembaca layar, bukan
+                hanya spinner di tombol Simpan. */}
+            {/* autoCapitalize/autoCorrect mati setoken isian URL
+                drawer TR-069 dan host drawer OLT: kapital awal
+                dan koreksi ponsel tidak boleh mengubah host
+                atau URL yang diketik (putaran 348). */}
+            <input className={monoInput} value={value} placeholder={placeholder} spellCheck={false} autoComplete="off" autoCapitalize="none" autoCorrect="off" inputMode="url"
+                   disabled={disabled} aria-busy={busy || undefined} aria-describedby={inputDescribedBy} onChange={(e) => onChange(e.target.value)} />
           </Field>
         </div>
         {canWrite && (
@@ -867,7 +904,13 @@ export function InlineSettingCard({ title, label, value, onChange, placeholder, 
       {/* Sebab mati dan penanda Tersimpan adalah petunjuk di bawah
           isian: mt-1.5 setoken petunjuk Field, bukan mt-2 (putaran 173). */}
       {showReason && <p id={reasonId} className="mt-1.5 text-xs text-muted">{saveReason}</p>}
-      {saved && !error && <p aria-live="polite" className="mt-1.5 text-xs text-up">Saved</p>}
+      {saved && !error && <p className="mt-1.5 text-xs text-up">Saved</p>}
+      {/* Wilayah status selalu ter-render kosong lalu terisi,
+          pola status salin (putaran 332): aria-live yang baru
+          disisipkan bersama isinya tidak selalu diumumkan
+          pembaca layar, jadi penanda Saved visual lama bisa
+          lewat tanpa pengumuman. */}
+      <span className="sr-only" role="status">{saved && !error ? "Saved" : ""}</span>
       {/* Galat simpan diumumkan: tanpa peran, pembaca layar hanya
           menemukan kegagalan ini bila menjelajah ulang sesudah Simpan.
           Bentuknya keluarga banner halaman yang sama: teks merah
@@ -905,9 +948,13 @@ export function Field({ label, error, required, hint, className = "", children }
      (injectFieldAria di ModalShell, putaran 205): salinan suntikan
      di sini dan di Row dulu menyimpang (Row tidak menghubungkan
      petunjuknya dan menimpa aria-describedby anak saat galat). */
-  const control = injectFieldAria(children, {
+  /* Galat menggantikan petunjuk, pola Row ModalShell dan Field
+     Login (putaran 431): petunjuk interval Advanced OLT tampil
+     persis di atas galat rentangnya (putaran 434), dan id
+     petunjuk hanya masuk aria-describedby selagi petunjuk tampil. */
+  const { node: control, controlId } = injectFieldAria(children, {
     id, label, error, errorId, required,
-    hintId: hint ? hintId : undefined,
+    hintId: hint && !error ? hintId : undefined,
   });
   return (
     <div className={`mb-3.5 ${className}`} data-field-invalid={error ? "true" : undefined}>
@@ -916,7 +963,7 @@ export function Field({ label, error, required, hint, className = "", children }
           isian 6px, jarak antar isian 14px (DESIGN §16.4). Label kecil
           muted lama membuat drawer settings terasa beda keluarga dari
           popup ONU padahal kerangka dialognya sama. */}
-      <label htmlFor={id} className={fieldLabel}>
+      <label htmlFor={controlId} className={fieldLabel}>
         {label}
         {required && <span aria-hidden className="text-down"> *</span>}
       </label>
@@ -928,7 +975,7 @@ export function Field({ label, error, required, hint, className = "", children }
           ReactNode seperti Row ModalShell (putaran 100): petunjuk yang
           menyebut kode device (tipe terdeteksi Authorize) bisa
           memono-kan kodenya tanpa paragraf lepas di luar Field. */}
-      {hint && <span id={hintId} className={fieldHint}>{hint}</span>}
+      {hint && !error && <span id={hintId} className={fieldHint}>{hint}</span>}
       {/* role=alert sama seperti galat PasswordField dan Row modal:
           galat yang muncul sesudah kirim diumumkan, bukan hanya
           terbaca lewat aria-describedby saat isian difokuskan. */}
@@ -948,7 +995,10 @@ export function FieldGroup({ label, error, required, hint, className = "", child
      setoken petunjuk Field (putaran 204): span lepas di dalam grup
      (daftar centang OLT drawer Users) hanya terbaca visual dan
      tidak pernah menyatu dengan nama grupnya. */
-  const describedBy = [hint ? hintId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
+  /* Galat menggantikan petunjuk seperti Field di atas (putaran
+     434): id petunjuk hanya masuk aria-describedby selagi
+     petunjuk itu tampil. */
+  const describedBy = [hint && !error ? hintId : undefined, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
   return (
     <fieldset className={`mb-3.5 min-w-0 ${className}`} data-field-invalid={error ? "true" : undefined}
               aria-required={required || undefined}
@@ -959,7 +1009,7 @@ export function FieldGroup({ label, error, required, hint, className = "", child
         {required && <span aria-hidden className="text-down"> *</span>}
       </legend>
       {children}
-      {hint && <span id={hintId} className={fieldHint}>{hint}</span>}
+      {hint && !error && <span id={hintId} className={fieldHint}>{hint}</span>}
       {error && <span id={errorId} className={fieldError} role="alert">{error}</span>}
     </fieldset>
   );
@@ -969,26 +1019,57 @@ export function FieldGroup({ label, error, required, hint, className = "", child
  *  sebaris dalam satu target sentuh 44px (label di atas kotak sendirian
  *  membuat target kecil dan ruang vertikal terbuang). Anak = input checkbox
  *  pemanggil (register/checked tetap milik pemanggil). */
-export function CheckField({ label, children }: { label: string; children: ReactNode }) {
+export function CheckField({ label, hint, error, inset = false, children }: {
+  label: string; hint?: ReactNode; error?: string;
+  /* Baris di dalam kartu sisipan bg-subtle (sakelar Advanced
+     Detail OLT): hover bg-sunken bawaan tidak terlihat karena
+     --bg-sunken alias --bg-subtle yang sama dengan latar
+     kartunya, dan bantalan px-2 label membuat kotak centang
+     menjorok 8px dari tepi isian dan teks di bawahnya.
+     Varian inset menggeser label -mx-2 supaya kotak centang
+     rata tepi kartu dan hover-nya bg-surface yang kontras
+     di kedua tema (putaran 436). */
+  inset?: boolean; children: ReactNode;
+}) {
+  /* Hint/error sekeluarga Field (putaran 407): checkbox yang
+     keadaannya terikat aturan pasangan (Active profil TR-069
+     default) butuh petunjuk dan galat yang sama terbacanya
+     dengan isian lain, bukan paragraf lepas di luar label. */
+  const id = useId();
+  const errorId = useId();
+  const hintId = useId();
+  /* Galat menggantikan petunjuk seperti Field di atas (putaran
+     434): id petunjuk hanya masuk aria-describedby selagi
+     petunjuk itu tampil. */
+  const { node: control } = injectFieldAria(children, {
+    id, label, error, errorId, hintId: hint && !error ? hintId : undefined,
+  });
   return (
-    <div className="mb-1.5">
-      <label className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm text-ink ${hoverTransition} motion-reduce:transition-none hover:bg-sunken active:scale-[0.99]`}>
-        {children}
+    <div className="mb-1.5" data-field-invalid={error ? "true" : undefined}>
+      <label className={`flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm text-ink ${hoverTransition} motion-reduce:transition-none active:scale-[0.99] ${inset ? "-mx-2 hover:bg-surface" : "hover:bg-sunken"}`}>
+        {control}
         <span>{label}</span>
       </label>
+      {hint && !error && <span id={hintId} className={fieldHint}>{hint}</span>}
+      {error && <span id={errorId} className={fieldError} role="alert">{error}</span>}
     </div>
   );
 }
 
-export function Drawer({ title, onClose, onSubmit, busy, error, dirty, disabled, disabledReason, children, submitDescribedBy }: {
+export function Drawer({ title, onClose, onSubmit, busy, busyLabel, error, dirty, disabled, disabledReason, children, submitDescribedBy }: {
   title: string; onClose: () => void; onSubmit: () => void; busy?: boolean; error?: string;
   dirty?: boolean; disabled?: boolean; disabledReason?: string; children: ReactNode;
+  /** Label tombol utama selagi sibuk, diteruskan ke DrawerShell:
+      pemanggil yang sibuknya bukan simpan (mis. deteksi community
+      drawer OLT) menyebut fase yang benar, bukan Saving bawaan
+      (putaran 387). */
+  busyLabel?: string;
   /** Id paragraf akibat Simpan di badan drawer, diteruskan ke
       tombol Simpan DrawerShell (putaran 205). */
   submitDescribedBy?: string;
 }) {
   return (
-    <DrawerShell title={title} onClose={onClose} onSubmit={onSubmit} busy={busy} error={error} dirty={dirty} disabled={disabled} disabledReason={disabledReason} submitDescribedBy={submitDescribedBy}>
+    <DrawerShell title={title} onClose={onClose} onSubmit={onSubmit} busy={busy} busyLabel={busyLabel} error={error} dirty={dirty} disabled={disabled} disabledReason={disabledReason} submitDescribedBy={submitDescribedBy}>
       {children}
     </DrawerShell>
   );
@@ -1080,15 +1161,28 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
             (putaran 230). */}
         <p className={`${wrapCenterRow} text-down`} role="alert">
           Job #{jobId} status could not be read{error?.message ? `: ${error.message}` : ""}.
-          <Button size="sm" variant="secondary" aria-label={`Try again reading job #${jobId} status`} onClick={() => refetch()} busy={isFetching}>Try Again</Button>
+          {/* Try Again yang berhasil melepas kotak galat jejak
+              job ini dari DOM bersama tombol terfokusnya, jadi
+              fokus jatuh ke body tepat saat status job pulih di
+              semua pemakai JobTrace (modal dan halaman); pulihkan
+              lewat helper bersama ke kontrol aktif pertama yang
+              terlihat di section, main, form, atau dialog
+              terdekat, hanya bila fokus sudah di body, sedangkan
+              Try Again yang gagal lagi masih tampil dan tetap
+              dipulihkan Button ke tombolnya sendiri (putaran 520). */}
+          <Button size="sm" variant="secondary" aria-label={`Try Again reading job #${jobId} status`} onClick={(e) => void retryRestoringFocus(() => refetch(), e.currentTarget.closest('section, main, form, [role="dialog"]'))} busy={isFetching}>Try Again</Button>
         </p>
       </div>
     );
   }
   const trace = (job?.result as { debug_log?: { command?: string; output?: string } } | null)
     ?.debug_log;
-  const done = job ? DONE.has(job.status) : false;
-  const failed = job?.status === "failed";
+  const done = job ? jobIsDone(job.status) : false;
+  const failed = jobStatusIs(job?.status, "failed");
+  /* Dibatalkan bukan selesai berhasil: centang hijau lama
+     mengaku job tuntas padahal ia berhenti sebelum selesai
+     (putaran 287). */
+  const cancelled = jobStatusIs(job?.status, "cancelled");
   return (
     /* De-boxing §6: tanpa border sendiri (sudah di dalam modal berborder) —
        latar sunken; status gagal tetap terbaca lewat teks text-down.
@@ -1101,8 +1195,8 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
            saat job selesai, jadi tanpa peran di sini hasil akhir
            hanya terbaca bila operator menjelajah ulang. Gagal memakai
            alert, sama seperti toast hasil job. */
-        <p role={failed ? "alert" : "status"} className={`flex items-center gap-1.5 ${failed ? "text-down" : "text-muted"}`}>
-          {failed
+        <p role={failed ? "alert" : "status"} className={`flex items-center gap-1.5 ${failed ? "text-down" : cancelled ? "text-warn" : "text-muted"}`}>
+          {failed || cancelled
             ? <XCircle size={14} aria-hidden className="shrink-0" />
             : <CheckCircle size={14} aria-hidden className="shrink-0 text-up" />}
           <span>
@@ -1119,7 +1213,7 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
           {/* Satu-satunya summary aplikasi: warna hovernya
               memudar setoken permukaan hover lain, bukan
               menyentak (putaran 188). */}
-          <summary className={`flex min-h-11 origin-left cursor-pointer items-center text-muted ${hoverTransition} hover:text-ink motion-reduce:transition-none active:scale-[0.99] active:text-ink`}>CLI trace</summary>
+          <summary className={`flex min-h-11 origin-left cursor-pointer items-center text-muted ${hoverTransition} hover:text-ink motion-reduce:transition-none active:scale-[0.99] active:text-ink`}>CLI trace<span className="sr-only"> for job #{jobId}</span></summary>
           {/* Daerah gulir harus bisa difokus keyboard supaya isinya
               bisa digulir tanpa mouse. */}
           {/* text-xs + font-mono-num setoken blok pre lain
@@ -1132,7 +1226,10 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
               yang mentok merambat alami ke halaman/badan dialog
               (contain penuh menahan gulir tegak, keluhan pemilik
               2026-12-09). */}
-          <pre tabIndex={0} aria-label="CLI trace" className="mt-1.5 max-h-48 overflow-auto overscroll-x-contain bg-surface p-3.5 font-mono-num text-xs whitespace-pre-wrap break-words">
+          {/* role=region + nomor job (putaran 331): pre generik
+              tidak mengekspos aria-label, dan beberapa jejak
+              sehalaman bernama CLI trace yang sama persis. */}
+          <pre tabIndex={0} role="region" aria-label={`CLI trace for job #${jobId}`} className="mt-1.5 max-h-48 overflow-auto overscroll-x-contain bg-surface p-3.5 font-mono-num text-xs whitespace-pre-wrap break-words">
             {`$ ${trace.command ?? "—"}\n${trace.output ?? ""}`.trim()}
           </pre>
         </details>
@@ -1151,33 +1248,22 @@ export function JobTrace({ jobId }: { jobId: number | null }) {
  *  (divide-y), dengan napas vertikal py-3. Pola yang sama dipakai semua
  *  `card` di bawah supaya daftar HP tidak ditulis ulang per halaman
  *  dengan struktur berbeda-beda. */
-export function MobileCard({ children, onClick, className = "", ariaLabel }: { children: ReactNode; onClick?: () => void; className?: string; ariaLabel?: string }) {
+export function MobileCard({ children, onClick, className = "" }: { children: ReactNode; onClick?: () => void; className?: string }) {
   /* Kartu mandiri (desain ulang 2026-12-01): tiap baris mobile adalah kartu
      putih berborder di atas tray bg-subtle TableCard, bukan baris divide-y
      dalam satu lembar — daftar terasa seperti aplikasi. `className` untuk
      aksen status (border-l berwarna) dari pemakai. */
   const cls = `rounded-xl border border-subtle bg-surface p-5 shadow-card ${className}`;
-  /* Bukan <button>: satu-satunya MobileCard yang bisa diklik (Configured) berisi
-   *  checkbox di dalamnya, jadi <button> akan menelankan konten interaktif dan
-   *  berisiko merusak checkbox itu. Sebagai gantinya: role + tabIndex + keyboard
-   *  Enter/Space, dengan tampilan dan press yang sama persis. */
-  const onKeyDown = onClick
-    ? (e: React.KeyboardEvent) => {
-        /* Kontrak lipat (adopsi vibekoding §3): interaksi keyboard pada konten
-         *  interaktif di dalam kartu (mis. checkbox pilih di kartu Configured)
-         *  tidak boleh memicu aksi baris — tanpa pengecualian ini, Space saat
-         *  fokus di checkbox malah menavigasi ke halaman detail. */
-        const t = e.target as HTMLElement | null;
-        if (t && t.closest("input, select, textarea, button, a, [contenteditable]")) return;
-        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick(); }
-      }
-    : undefined;
-  /* Kartu klik bernama barisnya (putaran 74): tanpa aria-label, pembaca
-     layar mengumumkan seluruh isi kartu sebagai nama tombolnya. Isi
-     kartu tetap terbaca lewat mode jelajah; nama tombolnya saja yang
-     diringkas ke identitas baris. */
+  /* Klik kartu hanya kemudahan mouse/sentuh (putaran 335): kartu klik
+   *  lama role="button" tabIndex 0, padahal kartu Configured dan daftar
+   *  OLT berisi kontrol interaktif sendiri (checkbox, chevron, tombol
+   *  Edit/Check/Delete) — keturunan role button bersifat presentasional
+   *  bagi teknologi bantu, jadi kontrol di dalamnya tidak terekspos
+   *  sebagaimana mestinya (nested-interactive). Pembuka aslinya kini
+   *  tautan/tombol judul berkualifikasi di tiap pemanggil; article ini
+   *  tidak lagi perhentian Tab dan isinya terbaca utuh mode jelajah. */
   return onClick ? (
-    <article onClick={onClick} onKeyDown={onKeyDown} role="button" tabIndex={0} aria-label={ariaLabel} className={`${cls} cursor-pointer ${hoverTransition} motion-reduce:transition-none active:scale-[0.99] active:bg-subtle`}>{children}</article>
+    <article onClick={onClick} className={`${cls} cursor-pointer ${hoverTransition} motion-reduce:transition-none active:scale-[0.99] active:bg-subtle`}>{children}</article>
   ) : (
     <article className={cls}>{children}</article>
   );
@@ -1213,7 +1299,7 @@ export type TableColumn = string | { label: string; className?: string; header?:
 const TABLE_WINDOW_AT = 100;
 const TABLE_CHUNK = 50;
 
-export function TableCard<T>({ query, columns, caption, empty, emptyAction, emptyIcon, errorAction, row, card, loadingText, cardPageSize, tallRows = false, skeletonRowClass, skeletonHeadClass = "h-[43px]", cardSkeletonHeight, resetKey }: {
+export function TableCard<T>({ query, columns, caption, empty, emptyAction, emptyIcon, errorAction, errorRetry = true, row, card, loadingText, cardPageSize, cardPage: cardPageProp, onCardPageChange, tallRows = false, skeletonRowClass, skeletonHeadClass = "h-[43px]", cardSkeletonHeight, cardSkeletonClass, resetKey }: {
   query: { isPending: boolean; isError: boolean; isFetching?: boolean; isPlaceholderData?: boolean; error: Error | null; data?: T[]; dataUpdatedAt?: number; refetch: () => void };
   columns: TableColumn[];
   /** Nama tabel untuk pembaca layar (caption sr-only): tanpa ini
@@ -1229,6 +1315,10 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
    *  mencoba lagi, jadi halaman berfilter meneruskan Reset filters
    *  ke sini; tampil di ErrorState dan di banner basi. */
   errorAction?: ReactNode;
+  /** false menyembunyikan Try Again keadaan galat (putaran 300):
+   *  galat yang tidak pernah sembuh dengan mencoba lagi (filter
+   *  404) hanya menawarkan aksi pemulihannya. */
+  errorRetry?: boolean;
   row: (item: T) => ReactNode;
   card?: (item: T) => ReactNode;
   loadingText: string;
@@ -1236,6 +1326,14 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
    *  kartu panjang (48 port PON = halaman 13.005px di ponsel, probe
    *  putaran 67) terpaginasi seperti grafik per ONU Graph Data. */
   cardPageSize?: number;
+  /** Halaman kartu terkendali alamat (putaran 285): pemanggil
+   *  yang menulis halaman kartu ke URL meneruskan pasangan
+   *  ini; tanpa itu halaman kartu state internal seperti
+   *  sebelumnya. Mode terkendali: resetKey tidak lagi
+   *  mereset halaman kartu (pemanggil mereset lewat alamat
+   *  saat pencarian/halaman berubah). */
+  cardPage?: number;
+  onCardPageChange?: (page: number) => void;
   /** Baris tabel dua baris (identitas + subbaris): skeleton meniru
    *  pitch 63px barisnya, bukan 47px baris satu baris. */
   tallRows?: boolean;
@@ -1251,6 +1349,10 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
    *  tombol aksi kartu hanya tampil untuk peran itu. Tanpa ini
    *  skeleton memakai 112px kartu pendek (putaran 119). */
   cardSkeletonHeight?: number;
+  /** Kelas tinggi skeleton kartu per rentang lebar bila tinggi
+   *  kartu aslinya berubah mengikuti lebar: diteruskan ke Skeleton
+   *  sebagai mobileCardClass (putaran 543, kartu Unconfigured). */
+  cardSkeletonClass?: string;
   /** Kunci reset halaman kartu dan windowing saat filter/halaman
    *  server berubah, tanpa remount: key remount lama memutar
    *  ulang animasi entrance section tiap ketikan pencarian
@@ -1273,9 +1375,16 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
   const shownRows = windowing ? rows.slice(0, shown) : rows;
   // Paginasi kartu: halaman dijepit ke rentang sah supaya penyegaran
   // data yang menyusut tidak menyisakan halaman kartu kosong.
-  const [cardPage, setCardPage] = useState(1);
+  const [cardPageState, setCardPageState] = useState(1);
+  const controlled = cardPageProp !== undefined && onCardPageChange !== undefined;
+  const cardPage = controlled ? cardPageProp : cardPageState;
+  const setCardPage = (p: number) => { if (controlled) onCardPageChange(p); else setCardPageState(p); };
   const cardPages = cardPageSize ? Math.max(1, Math.ceil(rows.length / cardPageSize)) : 1;
   const safeCardPage = Math.min(cardPage, cardPages);
+  /* State halaman kartu ikut dijepit: render saja yang dijepit
+     lama membuat halaman lama hidup lagi saat baris menyusut
+     lalu membesar tanpa resetKey berubah (putaran 282). */
+  useEffect(() => { if (cardPage > cardPages) setCardPage(cardPages); }, [cardPage, cardPages]); // eslint-disable-line react-hooks/exhaustive-deps
   const cardRows = cardPageSize
     ? rows.slice((safeCardPage - 1) * cardPageSize, safeCardPage * cardPageSize)
     : shownRows;
@@ -1283,8 +1392,9 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
      windowing kembali ke awal lewat effect, bukan remount,
      supaya animasi entrance section tidak berputar ulang. */
   useEffect(() => {
-    setCardPage(1);
+    if (!controlled) setCardPageState(1);
     setShown(TABLE_CHUNK);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey]);
   /* Data lama yang tampil selagi query kunci baru berjalan
      (keepPreviousData sesudah filter berubah) dinyatakan
@@ -1325,7 +1435,7 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
     <section aria-busy={staleFetch || undefined} className={`${showSkeleton ? "" : "entrance"} ${tableCardShell}`}>
       {staleError && (
         <div className="p-4 pb-0 max-lg:px-0">
-          <StaleBanner onRetry={() => query.refetch()} busy={query.isFetching} action={errorAction} />
+          <StaleBanner onRetry={errorRetry ? () => query.refetch() : undefined} busy={query.isFetching} action={errorAction} />
         </div>
       )}
       {showSkeleton ? (
@@ -1336,10 +1446,10 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
               saat data menggantikan skeleton. Hanya desktop:
               di bawah lg daftar berwujud kartu tanpa kepala. */}
           <div aria-hidden className={`hidden ${skeletonHeadClass} border-b border-strong bg-subtle lg:block`} />
-          <Skeleton text={loadingText} rows={4} tall={tallRows} rowClass={skeletonRowClass} mobileCards={!!card} mobileCardHeight={cardSkeletonHeight} />
+          <Skeleton text={loadingText} rows={4} tall={tallRows} rowClass={skeletonRowClass} mobileCards={!!card} mobileCardHeight={cardSkeletonHeight} mobileCardClass={cardSkeletonClass} />
         </>
       ) : query.isError && !hasData ? (
-        <ErrorState message={query.error?.message ?? "Failed to load"} onRetry={() => query.refetch()} retryBusy={query.isFetching} action={errorAction} />
+        <ErrorState message={query.error?.message ?? "Failed to load"} onRetry={errorRetry ? () => query.refetch() : undefined} retryBusy={query.isFetching} action={errorAction} />
       ) : rows.length === 0 ? (
         /* Keadaan kosong satu bentuk dengan tab OLT: pesan di atas, satu
            aksi di bawahnya, rata tengah. Bentuk lama menaruh tombol
@@ -1372,14 +1482,23 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
                di bawahnya (putaran 234 menyamakan ritme bungkus
                footer/pager ke 16px): hitungan kartu yang membungkus
                ke atas pager ringkasnya berjarak sama dengan
-               tumpukan hitungan-pager footer servernya. */
-            <div className="mt-4 flex flex-wrap items-center justify-between gap-x-3 gap-y-4 lg:hidden">
+               tumpukan hitungan-pager footer servernya. Di ponsel
+               hitungan + pager ringkas tidak muat sebaris (terukur
+               476: pager menempel tepi kiri x20 di atas footer
+               server yang terpusat), jadi tumpukannya terpusat
+               seperti PageFooter mobile; mulai sm keduanya muat
+               sebaris dan kembali ke dua tepi. */
+            <div className="mt-4 flex flex-wrap items-center justify-center gap-x-3 gap-y-4 sm:justify-between lg:hidden">
               {/* Satu bahasa hitungan dengan PageFooter (putaran 100):
                   angka mono, satuan "kartu" menyebut yang dihitung
                   adalah halaman kartu di dalam daftar ini (bukan
                   total server PageFooter di bawahnya), titik akhir. */}
+              {/* "on this page": angka kartu adalah potongan halaman
+                  server yang sedang tampil, bukan total daftar di
+                  footer bawahnya; tanpa kualifikasi itu "50 cards"
+                  terbaca total daftar (putaran 329). */}
               <p className="text-xs text-muted" aria-live="polite">
-                Showing <span className="font-mono-num">{nf.format((safeCardPage - 1) * cardPageSize + 1)}</span> to <span className="font-mono-num">{nf.format((safeCardPage - 1) * cardPageSize + cardRows.length)}</span> of <span className="font-mono-num">{nf.format(rows.length)}</span> {pluralUnit("card", rows.length)}.
+                Showing <span className="font-mono-num">{nf.format((safeCardPage - 1) * cardPageSize + 1)}</span> to <span className="font-mono-num">{nf.format((safeCardPage - 1) * cardPageSize + cardRows.length)}</span> of <span className="font-mono-num">{nf.format(rows.length)}</span> {pluralUnit("card", rows.length)} on this page.
               </p>
               {/* Pager kartu ringkas (putaran 104): potongan lokal di
                   dalam halaman server tidak tampil setara pager
@@ -1387,7 +1506,7 @@ export function TableCard<T>({ query, columns, caption, empty, emptyAction, empt
                   identik bertumpuk terbaca duplikasi (tangkapan
                   Configured mobile); panah + "Halaman X dari Y"
                   menyatakan pager ini sekunder. */}
-              <Pagination compact page={safeCardPage} pages={cardPages} onPage={setCardPage} label={`Pagination ${caption}`} />
+              <Pagination compact page={safeCardPage} pages={cardPages} onPage={setCardPage} label={`Pagination ${caption} cards`} />
             </div>
           )}
           {/* overscroll-x-contain: geser tabel mendatar yang
@@ -1522,14 +1641,23 @@ export function focusFirstVisible(selector: string) {
   visible?.focus();
 }
 
-export function FilterStateNote({ loading, error, onRetry, retryBusy, label, className = "", id }: {
+export function FilterStateNote({ loading, error, onRetry, retryBusy, label, truncated, className = "", id }: {
   loading?: boolean;
   error?: string | null;
-  onRetry?: () => void;
+  /** Promise retry dikembalikan pemanggil supaya bisa ditunggu
+      pemulihan fokus di bawah (putaran 516). */
+  onRetry?: () => Promise<unknown> | unknown;
   /** Refresh pilihan sedang berjalan: Coba lagi berpola busy. */
   retryBusy?: boolean;
   /** Nama pilihan yang dimuat, untuk nama tombol Coba lagi. */
   label?: string;
+  /** Daftar pilihan terpotong plafon master backend
+      (putaran 286): pilihan yang tampil bukan seluruhnya,
+      jadi select tidak boleh mengaku memuat semua pilihan.
+      Boolean true untuk sumber yang hanya mengirim penanda
+      terpotong tanpa total (config-options putaran 296):
+      notanya tanpa angka karangan (putaran 303). */
+  truncated?: { shown: number; total: number } | boolean | null;
   /** Penjajaran tambahan konteks berbingkai (popover MultiFilter px-2). */
   className?: string;
   /** Id nota supaya kontrol yang mati karenanya bisa menunjuk nota
@@ -1551,15 +1679,44 @@ export function FilterStateNote({ loading, error, onRetry, retryBusy, label, cla
       <p id={id} className={`mt-1.5 ${wrapCenterRow} ${errorText} ${className}`} role="alert">
         Options failed to load.
         {onRetry && (
-          <Button size="sm" variant="quiet" aria-label={label ? `Try again loading ${label} options` : "Try again loading options"} onClick={onRetry} busy={retryBusy}>Try Again</Button>
+          /* Try Again yang berhasil melepas nota galat ini dari
+             DOM bersama tombol yang terfokus, jadi fokus jatuh ke
+             body tepat saat pilihannya pulih, di semua modal ONU,
+             drawer, dan popover MultiFilter pemakai nota bersama
+             ini (kelas cacat putaran 499-515, sisa terakhirnya).
+             Wadahnya div pembungkus terdekat: di formulir itu
+             bungkus Field/ModalRow berisi kontrol pilihannya
+             sendiri, di popover itu badan popovernya. Fokus hanya
+             pindah bila sungguh sudah di body sesudah retry
+             selesai; Try Again yang gagal lagi masih tampil dan
+             tetap dipulihkan Button ke tombolnya sendiri
+             (putaran 516). */
+          <Button size="sm" variant="quiet" aria-label={label ? `Try Again loading ${label} options` : "Try Again loading options"} busy={retryBusy}
+                  onClick={(e) => void retryRestoringFocus(onRetry, e.currentTarget.closest("div, form, section"))}>Try Again</Button>
         )}
+      </p>
+    );
+  }
+  /* Terpotong hanya dinilai sesudah memuat dan galat: data
+     lama yang terpotong tidak menutupi galat refresh-nya. */
+  if (truncated === true) {
+    return (
+      <p id={id} className={`mt-1.5 ${mutedTextXs} ${className}`} role="status">
+        Only the first options are loaded; the full list is incomplete.
+      </p>
+    );
+  }
+  if (truncated && truncated.total > truncated.shown) {
+    return (
+      <p id={id} className={`mt-1.5 ${mutedTextXs} ${className}`} role="status">
+        Only the first {nf.format(truncated.shown)} of {nf.format(truncated.total)} options are loaded.
       </p>
     );
   }
   return null;
 }
 
-export function MultiFilter({ label, options, value, onChange, loading, error, onRetry, retryBusy }: {
+export function MultiFilter({ label, options, value, onChange, loading, error, onRetry, retryBusy, truncated }: {
   label: string;
   options: { value: string; label: string }[];
   value: string[];
@@ -1568,8 +1725,10 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
   loading?: boolean;
   /** Query opsi gagal: tampilkan galat kecil dengan Coba lagi. */
   error?: string | null;
-  onRetry?: () => void;
+  onRetry?: () => Promise<unknown> | unknown;
   retryBusy?: boolean;
+  /** Opsi terpotong plafon master backend (putaran 286). */
+  truncated?: { shown: number; total: number } | null;
 }) {
   const [q, setQ] = useState("");
   const toggle = (v: string) =>
@@ -1597,7 +1756,7 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
         {/* Jumlah terpilih ikut di nama aksesibel: aria-label polos
             menimpa teks terlihat "Status · 2", sehingga pembaca layar
             mendengar filter yang sama persis baik kosong maupun aktif. */}
-        <Button size="md" variant={value.length ? "brandSoft" : "secondary"} aria-label={value.length ? `Filter ${label}, ${nf.format(value.length)} selected` : `Filter ${label}`}>
+        <Button size="md" variant={value.length ? "brandSoft" : "secondary"} aria-label={value.length ? `${label} · ${value.length}: filter, ${nf.format(value.length)} selected` : `${label}: filter`}>
           {value.length ? `${label} · ${value.length}` : label}
           <CaretDown size={12} aria-hidden />
         </Button>
@@ -1618,24 +1777,28 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
             <input
               className={`${input} mb-2`}
               placeholder="Search…"
-              aria-label={`Search ${label}`}
-              autoComplete="off" spellCheck={false} autoCapitalize="none"
+              aria-label={`Search…: Search ${label}`}
+              autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" enterKeyHint="search"
               value={q}
               onChange={(e) => setQ(e.target.value)}
             />
           )}
-          {(loading || error) && allOptions.length > 0 && (
+          {(loading || error || truncated) && allOptions.length > 0 && (
             /* px-2: di popover nota rata tepi baris opsi (px-2),
                bukan rata tepi bantalan popover; di formulir nota
-               yang sama rata tepi isian (putaran 177). */
-            <FilterStateNote loading={loading} error={error} onRetry={onRetry} retryBusy={retryBusy} label={label} className="px-2" />
+               yang sama rata tepi isian (putaran 177). Terpotong
+               ikut dirender tanpa memuat/galat (putaran 302):
+               nota lama hanya tampil saat memuat atau gagal,
+               jadi popover daftar terpotong yang sudah termuat
+               mengaku memuat semua pilihan. */
+            <FilterStateNote loading={loading} error={error} onRetry={onRetry} retryBusy={retryBusy} label={label} truncated={truncated} className="px-2" />
           )}
           {/* Daftar opsi bisa discroll sendiri; overscroll-contain menahan rambatan
               scroll ke halaman di belakang popover (aturan sentral index.css
               hanya menutup badan modal + popover-nya, bukan daftar di dalam). */}
           <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
             {(loading || error) && allOptions.length === 0 ? (
-              <FilterStateNote loading={loading} error={error} onRetry={onRetry} retryBusy={retryBusy} label={label} className="px-2" />
+              <FilterStateNote loading={loading} error={error} onRetry={onRetry} retryBusy={retryBusy} label={label} truncated={truncated} className="px-2" />
             ) : shown.length === 0 && (
               /* text-sm setoken FilterStateNote di popover yang
                  sama: tanpa ukuran, teks kosong warisan 14px
@@ -1644,7 +1807,12 @@ export function MultiFilter({ label, options, value, onChange, loading, error, o
                  tepi baris opsi seperti nota popover di atasnya,
                  p-1 lama menjorok 4px dari keduanya
                  (putaran 177). */
-              <p className={`px-2 py-1 ${mutedText}`}>{allOptions.length === 0 ? "No options yet" : "No matches"}</p>
+              /* Pencarian popover menyaring opsi termuat saja:
+                 daftar terpotong tidak boleh memvonis tidak ada
+                 yang cocok di server (putaran 302). */
+              <p className={`px-2 py-1 ${mutedText}`}>{allOptions.length === 0
+                ? truncated ? "No options among the loaded rows." : "No options yet"
+                : truncated ? "No matches among the loaded options." : "No matches"}</p>
             )}
             {shown.map((o) => (
               /* gap-2.5 + text-sm setoken baris centang lain
@@ -1689,7 +1857,11 @@ export function FilterChip({ label, onRemove }: { label: string; onRemove: () =>
     });
   };
   return (
-    <button type="button" onClick={handleRemove} aria-label={`Remove filter ${label}`}
+    /* Nama diawali label chip yang terlihat, tindakan sesudahnya:
+       "Remove filter ..." lama tidak diawali teks terlihatnya
+       sehingga perintah suara menyebut label chip yang tidak
+       membuka nama aksesibelnya (putaran 359). */
+    <button type="button" onClick={handleRemove} aria-label={`${label}: remove filter`}
             /* transition (semua properti) + umpan tekan scale 0.98
                setoken Button: chip ini tombol penuh 44px yang
                umpan tekannya hanya berganti latar tanpa skala
@@ -1716,7 +1888,13 @@ export const DEFAULT_PAGE_SIZE = 50;
 export function PageSizeSelect({ value, onChange }: { value: number; onChange: (size: number) => void }) {
   return (
     <label className={`flex items-center gap-2.5 ${mutedText}`}>
-      <select aria-label="Items per page" className={filterInput} value={value}
+      {/* Nama aksesibel diawali label terlihatnya "per page"
+          (putaran 365, pola placeholder cari putaran 363/364):
+          "Items per page" lama diawali kata yang tidak terlihat
+          dan frasa terlihatnya hanya di tengah nama, sehingga
+          perintah suara menyebut "per page" tidak cocok di awal
+          nama; makna utuhnya tetap ikut sesudah titik dua. */}
+      <select aria-label="per page: items per page" className={filterInput} value={value}
               onChange={(e) => onChange(Number(e.target.value))}>
         {PAGE_SIZES.map((s) => <option key={s} value={s}>{s}</option>)}
       </select>

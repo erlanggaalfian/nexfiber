@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { stripShell } from "../ui/Card";
 import { MetaSegments, monoNowrap, mutedText, titleSm } from "../crud";
-import { LOAD_DOWN_PCT, LOAD_WARN_PCT, PctValue, fmtAgo, fmtDateTime, fmtPct, nf, pluralUnit, ponLabel } from "../data";
+import { LOAD_DOWN_PCT, LOAD_WARN_PCT, PctValue, cardStatusKind, fmtAgo, fmtDateTime, fmtPct, nf, oltDownAdjective, oltLastErrorTone, pluralUnit, ponLabel, normalizedCounts, oltStatusIs, ponStateIs } from "../data";
 import type { OltDetail as Detail } from "../../lib/api";
 
 /** Health Strip Detail OLT (AUDIT §5 Tahap 3, UX-04): ringkasan anomali di atas
@@ -12,7 +12,7 @@ import type { OltDetail as Detail } from "../../lib/api";
  *  Ambang yang dipakai (semuanya sudah ada di kode, bukan karangan):
  *  - CPU/RAM: LOAD_DOWN_PCT/LOAD_WARN_PCT dari components/data, ambang
  *    yang sama dengan bar metrik Monitoring dan sel persen kartu OLT.
- *  - Port PON down: hanya `oper_state === "down"`. Nilai null berarti
+ *  - Port PON down: hanya oper_state down (dinilai ponStateIs, putaran 673). Nilai null berarti
  *    SNMP belum terbaca (bukan port mati): dihitung terpisah sebagai
  *    peringatan "status port belum terbaca", tidak pernah diklaim down.
  *  - Kartu offline: `cards[].status === "offline"` saja. Status kartu adalah
@@ -22,8 +22,9 @@ import type { OltDetail as Detail } from "../../lib/api";
  *  - ONU bermasalah: jumlah `onu_by_status` berkunci down menurut
  *    `ONU_STATUS` di components/data.tsx (offline, los, dying_gasp,
  *    power_off, unreachable). `disabled`/`unknown` bukan anomali.
- *  - `last_error` terisi dan `status !== "online"` (aturan yang sama dengan
- *    pengurutan Dashboard: bukan "online" = tidak online) tampil apa adanya.
+ *  - `last_error` terisi tampil apa adanya; severitasnya mengikuti status
+ *    (oltLastErrorTone, putaran 319): down saat tidak online, peringatan
+ *    saat online parsial (satu protokol test_connection gagal).
  *  - `last_sync_at` null = belum pernah tersinkron; tanpa ambang kedaluwarsa
  *    karena tidak ada ambang staleness yang ditetapkan di mana pun.
  *
@@ -94,17 +95,71 @@ function collectItems(d: Detail): Item[] {
   const down: Item[] = [];
   const warn: Item[] = [];
   /* OLT nonaktif: status beku bukan keadaan kini dan strip
-     tidak boleh mengaku All healthy (putaran 273). */
-  if (!d.is_active) warn.push({ severity: "warn", title: "OLT inactive", detail: "current status unknown; showing last synced data" });
-  if (d.status !== "online") down.push({ severity: "down", title: "OLT offline" });
+     tidak boleh mengaku All healthy (putaran 273). Status
+     beku itu disebut sebagai status terakhir di item
+     inactive, bukan item down tersendiri yang mengaku
+     keadaan kini; OLT aktif memakai kata sifat jujur
+     oltDownAdjective (offline dan unreachable beda sebab,
+     putaran 285). */
+  if (!d.is_active) warn.push({ severity: "warn", title: "OLT inactive", detail: `current status unknown; last status ${oltDownAdjective(d.status)}; showing last synced data` });
+  /* Item tak terjangkau menyebut cakupan datanya seperti item
+     nonaktif di atasnya (putaran 319): item turunan sesudahnya
+     (CPU, port, kartu, ONU) menilai potret sinkron terakhir,
+     dan strip ini terbaca sendiri oleh pembaca layar tanpa
+     banner halaman di atasnya. */
+  else if (!oltStatusIs(d.status, "online")) down.push({ severity: "down", title: `OLT ${oltDownAdjective(d.status)}`, detail: "showing last synced data" });
   const cpu = loadItem("CPU", d.cpu_pct);
   const ram = loadItem("RAM", d.ram_pct);
   for (const it of [cpu, ram]) if (it) (it.severity === "down" ? down : warn).push(it);
+  /* Bacaan kesehatan belum pernah tiba bukan "sehat"
+     (putaran 287): CPU/RAM null dan kedua cap kesehatan
+     kosong selagi OLT online lama jatuh ke "All healthy"
+     padahal tab Monitoring untuk data yang sama jujur
+     menulis belum terbaca. */
+  if (d.is_active && oltStatusIs(d.status, "online") && d.cpu_pct === null && d.ram_pct === null
+      && !d.health_cli_at && !d.health_snmp_at) {
+    warn.push({ severity: "warn", title: "Health metrics not read yet", detail: "CPU and RAM have not been read from the device" });
+  } else if (d.is_active && oltStatusIs(d.status, "online") && (d.cpu_pct === null || d.ram_pct === null)) {
+    /* Satu metrik belum terbaca bukan sehat (putaran 289):
+       syarat F287-17 menuntut keduanya null dan cap kosong,
+       jadi CPU null ber-RAM terbaca lolos ke All healthy. */
+    const missing = [d.cpu_pct === null ? "CPU" : null, d.ram_pct === null ? "RAM" : null].filter(Boolean).join(" and ");
+    warn.push({ severity: "warn", title: `${missing} not read yet`, detail: `${missing} was not returned at the last metrics sync` });
+  }
+  /* Bacaan lain yang belum pernah tiba bukan "sehat"
+     (putaran 315, kelas F287-17/F289): temperature null,
+     daftar kartu kosong, dan port PON belum terdeteksi lama
+     lolos ke "All healthy" padahal KPI Temperature, tab
+     Kartu, dan tab Port PON untuk data yang sama jujur
+     menulis belum terbaca. Backend hanya menulis nilai
+     yang benar-benar terbaca, jadi kosong berarti bacaan
+     itu belum pernah berhasil, bukan keadaan sehat. */
+  if (d.is_active && oltStatusIs(d.status, "online") && d.temperature_c === null) {
+    warn.push({ severity: "warn", title: "Temperature not read yet", detail: "temperature was not returned at the last metrics sync" });
+  }
+  if (d.is_active && oltStatusIs(d.status, "online") && d.cards.length === 0) {
+    warn.push({ severity: "warn", title: "Card list not read yet", detail: "no cards were read at the last sync" });
+  }
+  if (d.is_active && oltStatusIs(d.status, "online") && d.pon_ports.length === 0) {
+    warn.push({ severity: "warn", title: "PON ports not detected yet", detail: "no PON ports were read at the last sync" });
+  }
+  /* ONU berstatus unknown bukan sehat (putaran 289): strip
+     lama hanya menghitung status down, jadi armada yang
+     belum terbaca statusnya mengaku All healthy. */
+  const onuCounts = normalizedCounts(d.onu_by_status);
+  const onuUnknown = onuCounts.unknown ?? 0;
+  if (onuUnknown > 0) {
+    warn.push({
+      severity: "warn",
+      title: `Status of ${nf.format(onuUnknown)} ${pluralUnit("ONU", onuUnknown)} not read yet`,
+      titleNode: <>Status of <span className="font-mono-num">{nf.format(onuUnknown)}</span> {pluralUnit("ONU", onuUnknown)} not read yet</>,
+    });
+  }
   // Port kosong (belum ada ONU terpasang) memang down secara fisik dan
   // bukan gangguan: enumerasi port kini lengkap dari device, jadi
   // hanya port down yang punya ONU yang layak jadi peringatan. Port
   // kosong tetap tampil apa adanya di tab Port PON.
-  const ponDown = d.pon_ports.filter((p) => p.oper_state === "down" && p.onu_count > 0);
+  const ponDown = d.pon_ports.filter((p) => ponStateIs(p.oper_state, "down") && p.onu_count > 0);
   if (ponDown.length > 0) {
     const names = ponDown.slice(0, 3).map((p) => ponLabel(p.slot, p.port));
     down.push({
@@ -120,7 +175,7 @@ function collectItems(d: Detail): Item[] {
       detailNode: <>{pluralUnit("port", ponDown.length)} {nameList(names, ponDown.length > 3 ? ponDown.length - 3 : undefined)}</>,
     });
   }
-  const ponUnknown = d.pon_ports.filter((p) => p.oper_state !== "up" && p.oper_state !== "down" && p.onu_count > 0);
+  const ponUnknown = d.pon_ports.filter((p) => !ponStateIs(p.oper_state, "up") && !ponStateIs(p.oper_state, "down") && p.onu_count > 0);
   if (ponUnknown.length > 0) {
     const names = ponUnknown.slice(0, 3).map((p) => ponLabel(p.slot, p.port));
     warn.push({
@@ -131,7 +186,21 @@ function collectItems(d: Detail): Item[] {
       detailNode: <>{pluralUnit("port", ponUnknown.length)} {nameList(names, ponUnknown.length > 3 ? ponUnknown.length - 3 : undefined)}</>,
     });
   }
-  const cardsDown = d.cards.filter((c) => (c.status ?? "").toLowerCase().includes("offline"));
+  const cardsDown = d.cards.filter((c) => cardStatusKind(c.status) === "offline");
+  /* Kartu berstatus di luar kosakata dikenal bukan sehat
+     (putaran 287): tab Kartu menampilkannya "Unknown",
+     strip lama melewatkannya diam-diam. */
+  const cardsUnknown = d.cards.filter((c) => cardStatusKind(c.status) === "unknown");
+  if (cardsUnknown.length > 0) {
+    const slots = cardsUnknown.map((c) => String(c.slot));
+    warn.push({
+      severity: "warn",
+      title: `Status of ${nf.format(cardsUnknown.length)} ${pluralUnit("card", cardsUnknown.length)} not known yet`,
+      titleNode: <>Status of <span className="font-mono-num">{nf.format(cardsUnknown.length)}</span> {pluralUnit("card", cardsUnknown.length)} not known yet</>,
+      detail: `${pluralUnit("slot", cardsUnknown.length)} ${slots.join(", ")}`,
+      detailNode: <>{pluralUnit("slot", cardsUnknown.length)} {nameList(slots)}</>,
+    });
+  }
   if (cardsDown.length > 0) {
     const slots = cardsDown.map((c) => String(c.slot));
     down.push({
@@ -144,12 +213,20 @@ function collectItems(d: Detail): Item[] {
       detailNode: <>{pluralUnit("slot", cardsDown.length)} {nameList(slots)}</>,
     });
   }
-  if (d.last_error) {
+  /* Spasi-saja bukan galat (putaran 621): strip tidak boleh
+     mengumumkan Last error berdetail kosong. */
+  if (d.last_error?.trim()) {
     const msg = d.last_error;
-    down.push({
-      severity: "down",
+    /* Severitas mengikuti status (putaran 319, helper
+       oltLastErrorTone): OLT online ber-last_error adalah
+       test_connection parsial — terjangkau tetapi satu
+       protokol gagal — jadi peringatan, bukan down yang
+       bertabrakan dengan lencana Online di kepala halaman. */
+    const severity = oltLastErrorTone(d.status);
+    (severity === "down" ? down : warn).push({
+      severity,
       title: "Last error",
-      detail: msg.length > 100 ? `${msg.slice(0, 100)}…` : msg,
+      detail: msg,
       full: msg,
     });
   }
@@ -157,13 +234,13 @@ function collectItems(d: Detail): Item[] {
   // kunci objek dari backend yang berubah antar muat: strip pernah terbaca
   // "LOS 1 · Dying Gasp 22" lalu "Dying Gasp 22 · LOS 1" pada data sama.
   const onuDown = ["los", "dying_gasp", "power_off", "offline", "unreachable"]
-    .filter((k) => (d.onu_by_status[k] ?? 0) > 0)
-    .map((k) => ({ label: ONU_DOWN_LABELS[k], n: d.onu_by_status[k] }));
+    .filter((k) => (onuCounts[k] ?? 0) > 0)
+    .map((k) => ({ label: ONU_DOWN_LABELS[k], n: onuCounts[k] }));
   const onuDownTotal = onuDown.reduce((s, e) => s + e.n, 0);
   if (onuDownTotal > 0) {
     // LOS berarti serat putus: severitas down (titik merah), sejajar
     // banner LOS di Dashboard. Tanpa LOS cukup peringatan.
-    const hasLos = (d.onu_by_status.los ?? 0) > 0;
+    const hasLos = (onuCounts.los ?? 0) > 0;
     (hasLos ? down : warn).push({
       severity: hasLos ? "down" : "warn",
       title: `${nf.format(onuDownTotal)} ${pluralUnit("ONU", onuDownTotal)} with issues`,
@@ -196,7 +273,7 @@ function collectItems(d: Detail): Item[] {
 
 export function OltHealthStrip({ d }: { d: Detail }) {
   const items = collectItems(d);
-  const online = d.onu_by_status.online ?? 0;
+  const online = normalizedCounts(d.onu_by_status).online ?? 0;
   if (items.length === 0) {
     return (
       /* gap-x-1.5 gap-y-0.5 setoken klaster titik-judul-rincian
@@ -204,7 +281,7 @@ export function OltHealthStrip({ d }: { d: Detail }) {
          titik sehat 8px dari judulnya dan hitungan 8px dari
          judul, padahal pasangan yang sama di strip bermasalah
          berjarak 6px (putaran 231). */
-      <div className={`entrance mb-6 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 ${stripShell}`} role="status">
+      <div className={`entrance mb-6 flex flex-wrap items-center gap-x-1.5 gap-y-2 ${stripShell}`} role="status">
         <span className="size-2 shrink-0 rounded-full bg-up" aria-hidden />
         <span className={titleSm}>All healthy</span>
         <span className={mutedText}>

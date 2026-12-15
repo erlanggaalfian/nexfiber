@@ -1,11 +1,11 @@
 import { ChartLine } from "@phosphor-icons/react";
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router";
 import { ChartDot, ChartLiveRegion, ChartPopup, useChartHover } from "../../components/chartHover";
-import { Confirm, Field, FilterStateNote, MetaItem, MetaSegments, cardGrid2, dashSr, filterInput, formGrid2, input, onuCardNameLink, skeletonField, monoInput, skeletonTitle, blockBreak, errorText, legendRow, mutedText, mutedTextXs, strongInk, titleSm } from "../../components/crud";
+import { Confirm, Field, FilterStateNote, MetaItem, MetaSegments, cardGrid2, dashSr, orDashSr, filterInput, focusFirstVisible, formGrid2, input, onuCardNameLink, skeletonField, monoInput, skeletonTitle, blockBreak, errorText, legendRow, mutedText, mutedTextXs, strongInk, titleSm } from "../../components/crud";
 import { sectionTitle } from "../../components/ui/KpiCard";
-import { BytesText, ChartSkeleton, ErrorState, NoticeBanner, PageTitle, PairedTime, StaleBanner, dropLabel, dropWhen, fmt1, fmt2, fmtAgo, fmtDateTime, jakartaDayKey, nf, oltDownAdjective, onuDisplayName, onuStatusKey, pluralUnit, ponLabel, validRxDbm, vendorLabel } from "../../components/data";
+import { BytesText, ChartSkeleton, ErrorState, MasterListNote, NoticeBanner, PageTitle, PairedTime, StaleBanner, confirmedDownStatus, dropLabel, dropWhen, fmt1, fmtMbpsValue, fmtAgo, fmtDateTime, jakartaDayKey, nf, oltDownAdjective, oltLabelById, oltOptionLabel, oltTotalCapacity, onuDisplayName, onuStatusKey, pluralUnit, ponLabel, validRxDbm, vendorLabel, healthLatestAt, kindIs, normalizedCounts, roleIs, oltStatusIs } from "../../components/data";
 import { HISTORY_GAP_MS, HISTORY_RANGE_MS, HISTORY_RANGES, TimeAxis, YAxis, YAxisSpacer, areaPath, axisTick, axisTickLabels, niceTop, segPoints, signalDomain, trafficTickLabels, type HistoryRange } from "../../components/onu/detail/shared";
 import { Button } from "../../components/ui/button";
 import { detailCardShell, insetCardShell } from "../../components/ui/Card";
@@ -19,10 +19,12 @@ import { SectionHeader } from "../../components/ui/SectionHeader";
 import { SegmentedControl } from "../../components/ui/SegmentedControl";
 import { buttonClass } from "../../components/ui/button";
 import {
-  ApiError, api, qs, type Olt, type OltDetail, type OnuRow, type Page,
+  ApiError, api, apiList, listTruncation, qs, type Olt, type OltDetail, type OnuRow, type Page,
   type TrafficHistoryPoint,
 } from "../../lib/api";
 import { useAuth } from "../../lib/auth";
+import { withinCodePoints } from "../../lib/formSchemas";
+import { canonicalIdParam, canonicalPageParam } from "../../lib/pagination";
 
 type Kind = "traffic" | "signal";
 type Retention = { traffic: number; signal: number };
@@ -30,6 +32,25 @@ type Stat = { kind: Kind; rows: number; oldest_at: string | null; newest_at: str
 type DeleteByOlt = { olt_id: number; olt_name: string | null; deleted: Record<string, number>; total: number };
 type DeleteResult = { deleted: Record<string, number>; total: number; by_olt?: DeleteByOlt[] };
 type DeleteForm = { date_from: string; date_to: string; olt_id: string; deleted_olt_id: string; onu_serial: string };
+/** Keadaan kartu hapus manual per jenis, diangkat ke halaman
+ *  induk: tabpanel kondisional melepas GraphCard saat tab
+ *  Charts aktif, jadi state lokal lama membuang tanggal,
+ *  lingkup, dan hasil pratinjau yang diketik operator pada
+ *  perjalanan Delete → Charts → Delete (putaran 285). */
+type DeleteCardState = { form: DeleteForm; preview: DeleteResult | null; deleted: DeleteResult | null };
+/* Identitas ONU berkualifikasi serial untuk nama aksesibel
+   kartu grafik (putaran 328, pola pickLabelOf Configured):
+   nama ONU boleh berulang antar-pelanggan, jadi tautan,
+   grafik, dan tombol Coba lagi yang hanya menyebut nama
+   tidak bisa dibedakan pembaca layar; serial tampil
+   terlihat di subbaris kartu untuk mata. */
+const onuLabelOf = (o: OnuRow) =>
+  onuDisplayName(o) === o.serial_number ? o.serial_number : `${onuDisplayName(o)} (${o.serial_number})`;
+
+const EMPTY_DELETE_STATE: DeleteCardState = {
+  form: { date_from: "", date_to: "", olt_id: "", deleted_olt_id: "", onu_serial: "" },
+  preview: null, deleted: null,
+};
 
 const DAYS = [0, 7, 14, 30, 60, 90, 180];
 const META = {
@@ -62,7 +83,7 @@ type Series = { label: string; line: string; dot: string; swatch: string; points
  *  Skala rapi memakai niceTop/axisTick bersama Detail ONU. Popup hover
  *  memakai hook bersama chartHover: waktu dan nilai tiap seri pada
  *  sampel terpilih, titik HTML bulat, dan pengumuman aria-live. */
-function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, dropT, dropText, loading = false, domain, resetKey, label, band }: {
+function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTick, emptyText, nullText, dropT, dropText, loading = false, domain, resetKey, label, band, compactTime = false }: {
   series: Series[]; unit: string; lo: number; hi: number; gapMs: number;
   /** Pita acuan nilai (mis. zone Baik signal -8 s/d -25 dBm dari
    *  bucket DECISIONS.md): digambar di belakang garis dan disebut di
@@ -75,6 +96,12 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
    *  sedang difokuskan. */
   label?: string;
   height?: string; fmtY?: (v: number) => string; emptyText: string;
+  /** Titik ada di dalam jendela tetapi semua nilainya null
+   *  (sampel tersimpan, lajunya belum diketahui: sampel
+   *  pertama, counter reset, sampler berhenti): keadaan itu
+   *  beda sebab dari belum ada sampel sama sekali, jadi
+   *  teksnya beda (putaran 285). */
+  nullText?: string;
   /** Cap waktu putus terakhir: garis penanda bertanggal (prototipe 16-17). */
   dropT?: number | null;
   /** Teks penanda putus yang sama dengan catatan di bawah kartu
@@ -92,6 +119,10 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
   /** Identitas data atau rentang dari pemanggil: berubah berarti
    *  pilihan hover lama dibuang. */
   resetKey?: string;
+  /** Grafik kecil per ONU: sumbu waktu compact (tick ganjil
+   *  disembunyikan) supaya label bertanggal tidak bertabrakan
+   *  di lebar plot kartu (putaran 279). */
+  compactTime?: boolean;
 }) {
   const unionTimesAll = [...new Set(series.flatMap((s) => s.points.map((p) => p.t)).filter(Number.isFinite))].sort((a, b) => a - b);
   const tStart = domain?.start ?? unionTimesAll[0] ?? 0;
@@ -110,7 +141,9 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
     if (loading) {
       return (
         <div>
-          <span className="sr-only">Loading chart</span>
+          {/* Pengumuman memuatnya milik ChartSkeleton
+              (role=status, putaran 324): salinan sr-only
+              ganda di sini hanya mengulang teks yang sama. */}
           {/* Legenda signal ber-band membungkus dua baris di
               ponsel: skeletonnya ikut (putaran 151). */}
           <ChartSkeleton height={height} legendWrapMobile={!!band} />
@@ -125,7 +158,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
        kosongnya ikut lebih tinggi di bawah lg (putaran 151). */
     return (
       <div className={`flex ${height === "h-28" ? "min-h-[9.75rem]" : band ? "min-h-[13.75rem] max-lg:min-h-[15rem]" : "min-h-[13.75rem]"} items-center justify-center px-2 text-center`}>
-        <p className={mutedText}>{emptyText}</p>
+        <p className={mutedText}>{unionTimes.length > 0 && nullText ? nullText : emptyText}</p>
       </div>
     );
   }
@@ -170,7 +203,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
   const selectedT = hover.idx !== null ? unionTimes[hover.idx] : null;
   const fmtValue = (v: number) => unit === "dBm"
     ? `${fmt1(v)} dBm`
-    : `${v < 1 ? fmt2(v) : fmt1(v)} ${unit}`;
+    : `${fmtMbpsValue(v, v < 1 ? 2 : 1)} ${unit}`;
   const hoverRows = selectedT === null ? [] : series.map((s) => {
     const point = s.points.find((p) => p.t === selectedT);
     return {
@@ -206,7 +239,12 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
      all yang menjumlahkan titik semua seri: grafik traffic 48
      bucket dua seri terumumkan "96 points" padahal sampelnya 48
      (putaran 253). */
-  const chartLabel = `Chart ${unit}, ${fmtDateTime(new Date(tStart).toISOString())} to ${fmtDateTime(new Date(tEnd).toISOString())}, ${chartSummary}, ${nf.format(unionTimes.length)} ${pluralUnit("point", unionTimes.length)}, ${chartBreaks > 0 ? `line broken ${nf.format(chartBreaks)} ${pluralUnit("time", chartBreaks)} due to data gaps` : "no data gaps"}${band ? `, ${band.label} marked with a band on the chart` : ""}${dropText && dropT !== null && dropT !== undefined && dropT > tStart && dropT < tEnd ? `, drop marker: ${dropText}` : ""}`;
+  /* Nama svg ikut menyebut pemilik grafiknya (putaran 330):
+     wadah hover memang berlabel pemilik, tetapi svg role=img
+     di dalamnya adalah simpul tersendiri di pohon aksesibel,
+     dan belasan kartu per ONU semuanya mengumumkan "Chart
+     Mbps" yang sama tanpa menyebut ONU mana. */
+  const chartLabel = `${label ?? `Chart ${unit}`}, ${fmtDateTime(new Date(tStart).toISOString())} to ${fmtDateTime(new Date(tEnd).toISOString())}, ${chartSummary}, ${nf.format(unionTimes.length)} ${pluralUnit("point", unionTimes.length)}, ${chartBreaks > 0 ? `line broken ${nf.format(chartBreaks)} ${pluralUnit("time", chartBreaks)} due to data gaps` : "no data gaps"}${band ? `, ${band.label} marked with a band on the chart` : ""}${dropText && dropT !== null && dropT !== undefined && dropT > tStart && dropT < tEnd ? `, drop marker: ${dropText}` : ""}`;
   /* Pita dijepit ke domain sumbu: zone Baik -8 s/d -25 pada domain
      -30 s/d -20 hanya sebagian yang terlihat, dan rect di luar
      viewBox tidak boleh menggeser skala. */
@@ -279,7 +317,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
             )}
             </div>
           </div>
-          <TimeAxis tStart={tStart} tEnd={tEnd} />
+          <TimeAxis tStart={tStart} tEnd={tEnd} compact={compactTime} />
         </div>
       </div>
       {/* Penanda legenda berupa segmen garis seperti ChartLegend Detail
@@ -288,9 +326,23 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
       {/* Legenda menyebut maks tiap seri seperti legenda Detail ONU:
           nama seri saja memaksa mata menebak puncak dari sumbu,
           padahal angka persisnya sudah dihitung ringkasan grafik. */}
-      <div className={`mt-2 flex flex-wrap gap-x-4 gap-y-1 ${mutedTextXs}`}>
+      {/* Item legenda boleh membungkus di dalam dirinya
+          (flex-wrap, putaran 538): span nama dan maks nowrap
+          membuat min-content item legenda signal sekitar
+          216px, dan inset agregat sebagai item grid tanpa
+          min-w-0 menolak menyusut di bawah itu sehingga di
+          lebar 390 inset 316px meluber 8px dari isi kartu,
+          di 360 meluber 17px keluar kartu, dan di 320
+          terpotong 37px di tepi layar. Inset agregat kini
+          min-w-0 dan item legenda membungkus, jadi grafik
+          menyusut mengikuti kartu di semua lebar ponsel. */}
+      {/* Jarak baris legenda 6px setoken ChartLegend Detail ONU:
+          4px lama satu-satunya legenda grafik rute fokus di
+          bawah ritme saudaranya saat membungkus di ponsel
+          (putaran 285). */}
+      <div className={`mt-2 flex flex-wrap gap-x-4 gap-y-1.5 ${mutedTextXs}`}>
         {bandVisible && band && (
-          <span className="inline-flex items-center gap-1.5">
+          <span className="inline-flex flex-wrap items-center gap-1.5">
             <span aria-hidden className="inline-block h-2.5 w-4 shrink-0 rounded-sm border border-up/50 bg-up/10" />
             {/* Kata dan satuan sans, angka mono: label band utuh
                 mono lama memono-kan Zone Baik dan s/d (putaran
@@ -301,7 +353,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
         {series.map((s) => {
           const vals = drawnVals(s);
           return (
-            <span key={s.label} className="inline-flex items-center gap-1.5">
+            <span key={s.label} className="inline-flex flex-wrap items-center gap-1.5">
               <span aria-hidden className={`inline-block h-0.5 w-4 shrink-0 rounded ${s.swatch}`} />
               {/* Kerning mati pada nama seri: pasangan gg semibold
                   12px ("Upload") bertabrakan glifnya di tangkapan
@@ -315,7 +367,7 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
                    satuan sans, angka mono. */
                 <span className="whitespace-nowrap">max <span className="font-mono-num">{fmt1(Math.max(...vals))}</span> · min <span className="font-mono-num">{fmt1(Math.min(...vals))}</span> dBm</span>
               ) : (
-                <span className="whitespace-nowrap">max <span className="font-mono-num">{Math.max(...vals) < 1 ? fmt2(Math.max(...vals)) : fmt1(Math.max(...vals))}</span> {unit}</span>
+                <span className="whitespace-nowrap">max <span className="font-mono-num">{fmtMbpsValue(Math.max(...vals), Math.max(...vals) < 1 ? 2 : 1)}</span> {unit}</span>
               ))}
             </span>
           );
@@ -329,7 +381,10 @@ function LineChart({ series, unit, lo, hi, gapMs, height = "h-44", fmtY = axisTi
  * graph_data_service: 1d 30 menit, 2d 60 menit, 1w 240 menit, 1m 720
  * menit). Ambang celah garis harus mengikuti lebar itu; ambang tetap
  * 5/15 menit membuat garis 1 bulan putus di setiap titik menjadi
- * deretan titik. */
+ * deretan titik. Pengali 1,5 (putaran 285): bucket selaras epoch
+ * berjarak persis satu bucket, jadi satu bucket hilang berjarak
+ * dua bucket dan harus memutus garis; pengali 2,5 lama
+ * menjembataninya diam-diam. */
 const AGG_BUCKET_MS: Record<ChartRange, number> = {
   "24h": 30 * 60 * 1000,
   "48h": 60 * 60 * 1000,
@@ -439,7 +494,10 @@ function OnuGridSkeleton() {
     <div className="grid gap-6 sm:grid-cols-2 xl:grid-cols-3" aria-hidden>
       {Array.from({ length: 3 }, (_, i) => (
         <div key={i} className={detailCardShell}>
-          <div className="mb-3">
+          {/* mb-4 mencerminkan kepala kartu asli (mb-4): mb-3 lama
+              membuat kartu skeleton 4px lebih pendek sehingga grid
+              bergeser naik saat sampel tiba (putaran 305). */}
+          <div className="mb-4">
             <div className="flex min-h-11 items-center">
               <div className={skeletonTitle} />
             </div>
@@ -513,8 +571,24 @@ function DeleteTabSkeleton({ isSuperadmin }: { isSuperadmin: boolean }) {
                 Isian ID OLT terhapus berpetunjuk "Hanya
                 Superadmin." (mt-1.5 + 16px) ikut dicerminkan. */}
             {/* mt-4 mengikuti h3 "Hapus manual" mb-4 aslinya
-                (putaran 169): mt-3 lama 4px lebih rapat. */}
-            <div className={`mt-4 ${formGrid2}`}>
+                (putaran 169): mt-3 lama 4px lebih rapat.
+                pb-3.5 mencerminkan margin bawah Field
+                terakhir form asli (setiap Field mb-3.5,
+                termasuk isian penutup): tanpa itu baris
+                status skeleton hanya berjarak mt-4 dari
+                isian terakhir, sedangkan aslinya 14 + 16px,
+                jadi kartu skeleton 14px lebih pendek dan
+                melompat turun saat data tiba di desktop
+                maupun mobile (putaran 562). Bantalan,
+                bukan margin: mb-3.5 di sini menyatu dengan
+                mt-4 baris status di bawahnya (margin
+                collapse) menjadi 16px saja, jadi kartu
+                skeleton tetap 14px lebih pendek dari
+                aslinya, terukur live putaran 584 desktop
+                756 lawan 770px dan mobile 842 lawan
+                856px, baris status y939 lawan y953 dan
+                y998 lawan y1012. */}
+            <div className={`mt-4 pb-3.5 ${formGrid2}`}>
               {Array.from({ length: 2 }, (_, j) => (
                 <div key={j} className="max-sm:mt-3.5 first:max-sm:mt-0">
                   <div className="mb-1.5 h-[18px] w-24 bg-sunken" />
@@ -545,29 +619,82 @@ function DeleteTabSkeleton({ isSuperadmin }: { isSuperadmin: boolean }) {
   );
 }
 
-function GraphCharts({ olts }: { olts: Olt[] }) {
-  const [oltId, setOltId] = useState<number | null>(null);
-  const [range, setRange] = useState<ChartRange>("24h");
-  const [onuPage, setOnuPage] = useState(1);
+function GraphCharts({ olts, oltsTruncated }: { olts: Olt[]; oltsTruncated: boolean }) {
+  /* OLT, rentang, dan halaman hidup di alamat (whitelist
+     {tab, olt, range, page} di induk): state lokal lama
+     hilang pada refresh dan pulang dari tab Delete
+     karena komponen ini terlepas pasang (putaran 283).
+     Bawaan tetap OLT online pertama dan rentang 24h
+     tanpa parameter. */
+  const [params, setParams] = useSearchParams();
+  const oltParamRaw = canonicalIdParam(params.get("olt"));
+  const oltParam = oltParamRaw === "" ? null : Number(oltParamRaw);
+  const rangeParam = params.get("range");
+  const range: ChartRange = RANGES.some((r) => r.value === rangeParam) ? (rangeParam as ChartRange) : "24h";
+  const rawPage = Number(params.get("page"));
+  const onuPage = Number.isFinite(rawPage) && rawPage >= 1 ? Math.min(10000, Math.floor(rawPage)) : 1;
+  /* Alamat dibangun dari whitelist {tab, olt, range,
+     page} saja, bukan salinan parameter mentah: kunci
+     asing tidak ikut terbawa penulisan berikutnya
+     (putaran 283, semangat whitelist putaran 275). */
+  const writeParams = (mutate: (p: URLSearchParams) => void) => {
+    const p = new URLSearchParams();
+    const tabRaw = params.get("tab");
+    if (tabRaw === "delete" || tabRaw === "hapus") p.set("tab", "delete");
+    if (oltParamRaw !== "") p.set("olt", oltParamRaw);
+    if (range !== "24h") p.set("range", range);
+    if (onuPage > 1) p.set("page", String(onuPage));
+    mutate(p);
+    setParams(p, { replace: true });
+  };
+  const setOltId = (v: number) => writeParams((p) => { p.set("olt", String(v)); p.delete("page"); });
+  const setRange = (v: ChartRange) => writeParams((p) => { if (v === "24h") p.delete("range"); else p.set("range", v); });
+  const setOnuPage = (v: number) => writeParams((p) => { if (v > 1) p.set("page", String(v)); else p.delete("page"); });
+  // Bawaan OLT online pertama: membuka OLT tak terjangkau (urutan nama
+  // menempatkannya pertama) menyambut operator dengan banner galat dan
+  // grafik kosong padahal OLT sehat ada di daftar yang sama.
+  /* OLT alamat di luar baris termuat daftar terpotong belum
+     tentu hilang: vonisnya hanya dari daftar utuh (pola
+     staleOlt tab Delete putaran 286). Daftar terpotong
+     mempertahankan parameter alamatnya dan opsi cadangan
+     select di bawah menampilkannya; OLT yang sungguh
+     terhapus atau keluar cakupan dijawab galat jujur
+     query detail, bukan diganti diam-diam ke OLT lain
+     (putaran 323). */
+  const oltId = oltParam !== null && (olts.some((o) => o.id === oltParam) || oltsTruncated)
+    ? oltParam
+    : olts.find((o) => oltStatusIs(o.status, "online"))?.id ?? olts[0]?.id ?? null;
+  /* OLT di alamat yang tak lagi ada di daftar (terhapus
+     atau cakupan dicabut) dikanonisasi ke OLT yang
+     benar-benar tampil: alamat tidak boleh mengaku OLT
+     lain dari grafiknya (putaran 283). */
   useEffect(() => {
-    // Bawaan OLT online pertama: membuka OLT tak terjangkau (urutan nama
-    // menempatkannya pertama) menyambut operator dengan banner galat dan
-    // grafik kosong padahal OLT sehat ada di daftar yang sama.
-    if (oltId === null && olts.length > 0) {
-      setOltId(olts.find((o) => o.status === "online")?.id ?? olts[0].id);
+    if (olts.length > 0 && oltParam !== null && oltId !== null && oltParam !== oltId) {
+      writeParams((p) => { p.set("olt", String(oltId)); p.delete("page"); });
     }
-  }, [olts, oltId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [olts, oltParam, oltId]);
 
+  /* Tab Charts menyegar berkala semenit seperti halaman
+     VPN dan TR-069: tanpa ini halaman NOC yang dibiarkan
+     terbuka membekukan KPI, status ONU, dan ujung jendela
+     grafik sehingga celah ekor sampler berhenti tidak
+     pernah muncul (putaran 281). */
   const detail = useQuery({
     queryKey: ["olts", oltId, "detail"],
     queryFn: () => api<OltDetail>(`/api/olts/${oltId}/detail`),
     enabled: oltId !== null,
+    refetchInterval: 60_000,
   });
   const onus = useQuery({
     queryKey: ["onus", { olt_id: oltId, graph: true, page: onuPage }],
     queryFn: () => api<Page<OnuRow>>(`/api/onus${qs({ olt_id: oltId ?? "", page: onuPage, size: 12 })}`),
     enabled: oltId !== null,
-    placeholderData: keepPreviousData,
+    /* Placeholder hanya dari OLT yang sama: daftar ONU OLT lama
+       tidak boleh tampil di bawah judul OLT baru (putaran 289,
+       pola F287-5). Ganti halaman dalam OLT sama tetap mulus. */
+    placeholderData: (prev, prevQuery) => (prevQuery?.queryKey[1] as { olt_id?: number | null } | undefined)?.olt_id === oltId ? prev : undefined,
+    refetchInterval: 60_000,
   });
   const rows = onus.data?.items ?? [];
   /* Halaman lama yang kosong selagi OLT atau halaman baru dimuat
@@ -575,14 +702,28 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
      skeleton sampai data barunya tiba (pola TableCard
      putaran 133). */
   const onusPendingEmpty = onus.isPlaceholderData && rows.length === 0 && !onus.isError;
+  /* Halaman di luar jangkauan (deep-link ?page=9999 atau total
+     menyusut saat refetch) menjawab baris kosong ber-total >0:
+     itu bukan OLT tanpa ONU. Selagi efek jepit di bawah
+     memindahkan halaman, gridnya skeleton dan footer ditahan
+     supaya tidak mengaku "Showing 0 to 24 of 30"
+     (putaran 285). */
+  const onusOutOfRange = rows.length === 0 && (onus.data?.total ?? 0) > 0 && !onus.isError;
+  const onusLoading = onus.isPending || onusPendingEmpty || onusOutOfRange;
   // Total menyusut (ONU terhapus) tidak boleh meninggalkan halaman
   // kosong di luar halaman terakhir: jepit ke halaman terakhir dan
   // refresh halaman itu.
   const totalPages = Math.max(1, Math.ceil((onus.data?.total ?? 0) / 12));
   const page = Math.min(onuPage, totalPages);
+  /* Placeholder adalah halaman sebelumnya pada OLT yang sama:
+     totalnya bisa lebih kecil dari total kini (ONU baru
+     terdaftar), jadi vonis jepit halaman tidak boleh menilai
+     daftar basi itu, pola Speed Profile putaran 486. Tanpa
+     penjaga ini tautan halaman terakhir yang sah dijepit
+     mundur sebelum data kini tiba. */
   useEffect(() => {
-    if (onus.data && onuPage > totalPages) setOnuPage(totalPages);
-  }, [onus.data, onuPage, totalPages]);
+    if (onus.data && !onus.isPlaceholderData && onuPage > totalPages) setOnuPage(totalPages);
+  }, [onus.data, onus.isPlaceholderData, onuPage, totalPages]);
   // 404/403 tidak akan berubah dengan pengulangan (pola oltSync.ts):
   // retry global hanya memperpanjang skeleton dan memperbanyak 404.
   // Satu penjaga untuk histori per ONU dan seri agregat.
@@ -602,10 +743,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
     enabled: serials.length > 0,
     retry: retryHistori,
     placeholderData: keepPreviousData,
-    // Histori tersimpan berubah paling cepat per sampel berkala:
-    // 5 menit segar supaya pindah halaman/rentang tidak membaca
-    // ulang histori yang sama.
-    staleTime: 300_000,
+    // Segar semenit seirama penyegaran berkala tab ini:
+    // pindah halaman/rentang di dalam menit yang sama
+    // tetap memakai cache (putaran 281).
+    staleTime: 60_000,
+    refetchInterval: 60_000,
   });
   const traffic = rows.map((o) => ({
     data: trafficBatch.data?.find((x) => x.serial_number === o.serial_number)?.points,
@@ -621,16 +763,20 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
     queryFn: () => api<GraphSeries>(`/api/settings/graph-data/series${qs({ kind: "traffic", range: seriesRange, olt_id: oltId ?? "" })}`),
     enabled: oltId !== null,
     retry: retryHistori,
-    staleTime: 300_000,
-    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    /* Seri agregat OLT lama tidak menjadi placeholder kartu
+       berjudul OLT baru (putaran 289). */
+    placeholderData: (prev, prevQuery) => prevQuery?.queryKey[2] === oltId ? prev : undefined,
   });
   const oltSignal = useQuery({
     queryKey: ["graph-series", "signal", oltId, seriesRange],
     queryFn: () => api<GraphSeries>(`/api/settings/graph-data/series${qs({ kind: "signal", range: seriesRange, olt_id: oltId ?? "" })}`),
     enabled: oltId !== null,
     retry: retryHistori,
-    staleTime: 300_000,
-    placeholderData: keepPreviousData,
+    staleTime: 60_000,
+    refetchInterval: 60_000,
+    placeholderData: (prev, prevQuery) => prevQuery?.queryKey[2] === oltId ? prev : undefined,
   });
   const aggTraffic = useMemo(() => ({
     down: (oltTraffic.data?.points ?? []).map((p) => ({ t: Date.parse(p.sampled_at), v: p.download_bps === null ? null : p.download_bps / 1e6 })),
@@ -644,25 +790,17 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   );
   /* Puncak skala dihitung sesudah jendela waktu di bawah, dari
      titik di dalam jendela itu saja (putaran 207). */
-  // Cakupan rata-rata signal pada seluruh rentang terpilih: bila hanya
-  // sebagian ONU yang terbaca, rata-ratanya tidak mewakili seluruh OLT
-  // dan rentang cakupannya disebut apa adanya. Server lama tanpa field
-  // ini tidak menampilkan apa pun (undefined bukan angka).
-  const coveragePoints = (oltSignal.data?.points ?? []).filter((p) =>
-    validRxDbm(p.rx_dbm)
-    && typeof p.onu_measured === "number"
-    && typeof p.onu_total === "number"
-    && p.onu_total > 0);
-  const partialCoverage = coveragePoints.filter((p) => (p.onu_measured as number) < (p.onu_total as number));
-  const signalPartial = partialCoverage.length
-    ? {
-        low: partialCoverage.reduce((a, p) => ((p.onu_measured as number) < (a.onu_measured as number) ? p : a)),
-        high: partialCoverage.reduce((a, p) => ((p.onu_measured as number) > (a.onu_measured as number) ? p : a)),
-      }
-    : null;
   const d = detail.data;
-  const online = d?.onu_by_status.online ?? 0;
-  const los = d?.onu_by_status.los ?? 0;
+  /* Label tampil OLT berhost bila senama (putaran 319,
+     kelas F318-1): pemilih di atas sudah membedakan OLT
+     senama lewat oltOptionLabel, tetapi banner, judul
+     kartu, dan label grafik di bawahnya lama memakai
+     nama polos sehingga dua OLT senama tidak bisa
+     dibedakan sesudah dipilih. */
+  const oltDisplay = d ? oltLabelById(olts, d.id, d.name, oltsTruncated) : "";
+  const onuCounts = normalizedCounts(d?.onu_by_status);
+  const online = onuCounts.online ?? 0;
+  const los = onuCounts.los ?? 0;
   // Jendela waktu bersama: ujungnya SEKARANG (atau titik terakhir bila jam
   // klien tertinggal), awalnya ujung dikurangi rentang terpilih. Ujung di
   // titik terakhir membuat data lama menempel di tepi kanan dan terbaca
@@ -678,6 +816,33 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
      tepat sebelum awal jendela tidak ikut menentukan puncak
      sumbu, sama seperti maks legenda (putaran 207). */
   const inDomain = (t: number) => !chartDomain || (t >= chartDomain.start && t <= chartDomain.end);
+  // Cakupan rata-rata signal pada seluruh rentang terpilih: bila hanya
+  // sebagian ONU yang terbaca, rata-ratanya tidak mewakili seluruh OLT
+  // dan rentang cakupannya disebut apa adanya. Server lama tanpa field
+  // ini tidak menampilkan apa pun (undefined bukan angka).
+  /* Ekstrem cakupan hanya dari bucket di dalam jendela terdraw,
+     sama seperti puncak dan domain (putaran 289): bucket tepat
+     sebelum awal jendela tidak ikut menentukan catatan kaki. */
+  const coveragePoints = (oltSignal.data?.points ?? []).filter((p) =>
+    inDomain(Date.parse(p.sampled_at))
+    && validRxDbm(p.rx_dbm)
+    && typeof p.onu_measured === "number"
+    && typeof p.onu_total === "number"
+    && p.onu_total > 0);
+  const partialCoverage = coveragePoints.filter((p) => (p.onu_measured as number) < (p.onu_total as number));
+  /* Ekstrem cakupan dinilai dari rasio terukur/total,
+     bukan jumlah mutlak: penyebut berubah antar-bucket
+     (armada masa bucket), jadi 9 dari 10 adalah cakupan
+     lebih tinggi dari 50 dari 100. Tertinggi dihitung
+     dari seluruh titik termasuk bucket penuh, terendah
+     dari bucket parsial (putaran 281). */
+  const coverageRatio = (p: (typeof coveragePoints)[number]) => (p.onu_measured as number) / (p.onu_total as number);
+  const signalPartial = partialCoverage.length
+    ? {
+        low: partialCoverage.reduce((a, p) => (coverageRatio(p) < coverageRatio(a) ? p : a)),
+        high: coveragePoints.reduce((a, p) => (coverageRatio(p) > coverageRatio(a) ? p : a)),
+      }
+    : null;
   const trafficPeak = Math.max(0,
     ...aggTraffic.down.filter((p) => inDomain(p.t)).map((p) => p.v ?? 0),
     ...aggTraffic.up.filter((p) => inDomain(p.t)).map((p) => p.v ?? 0));
@@ -690,6 +855,35 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   const [signalLo, signalHi] = signalValues.length
     ? signalDomain(Math.min(Math.min(...signalValues) - 2.5, -27.25), Math.max(Math.max(...signalValues) + 2.5, -24.75))
     : [-30, -20];
+  /* Try Again bagian dalam tab Charts yang berhasil melepas
+     keadaan galat atau banner basi dari DOM bersama tombol
+     yang terfokus, jadi fokus jatuh ke body tepat saat
+     bagiannya pulih (kelas cacat tab Charts putaran 507 dan
+     tab Hapus putaran 512); pindah ke kontrol aktif pertama
+     yang masuk akal di bagian itu, ditunda satu frame, dan
+     hanya bila fokus sungguh sudah di body: Try Again yang
+     gagal lagi masih tampil dan dipulihkan Button ke
+     tombolnya sendiri sehingga tidak diganggu di sini.
+     Bagian grafik agregat tidak punya kontrol sendiri
+     sesudah pulih, jadi tujuannya pemilih OLT; bagian per
+     ONU tujuannya tautan nama ONU pertama (atau ONU itu
+     sendiri dari kartunya), dengan pemilih OLT sebagai
+     cadangan bila gridnya kosong sesudah pulih
+     (putaran 513). */
+  const retryChartsSection = async (refetch: () => Promise<unknown>, selector: string) => {
+    await refetch();
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        focusFirstVisible(selector);
+        if (document.activeElement === document.body) focusFirstVisible("main select");
+      }
+    });
+  };
+  const retryDetail = () => retryChartsSection(() => detail.refetch(), "main select");
+  const retryOltTraffic = () => retryChartsSection(() => oltTraffic.refetch(), "main select");
+  const retryOltSignal = () => retryChartsSection(() => oltSignal.refetch(), "main select");
+  const retryOnus = () => retryChartsSection(() => onus.refetch(), 'main article a[href^="/onu/"]');
+  const retryTrafficBatch = () => retryChartsSection(() => trafficBatch.refetch(), 'main article a[href^="/onu/"]');
 
   if (olts.length === 0) {
     /* Keadaan kosong setingkat halaman: sebab plus satu aksi menuju
@@ -719,7 +913,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
       <div className="mb-5 flex flex-wrap items-end gap-x-3 gap-y-4">
         <div className="w-full sm:w-auto [&>div]:mb-0">
           <Field label="OLT">
-            <select value={oltId ?? ""} onChange={(e) => { setOltId(Number(e.target.value)); setOnuPage(1); }}
+            <select value={oltId ?? ""} onChange={(e) => setOltId(Number(e.target.value))}
                     className={`${filterInput} w-full sm:min-w-56`}>
               {/* OLT terpilih yang hilang dari daftar (terhapus atau
                   cakupan berubah selagi halaman terbuka) tampil
@@ -730,7 +924,12 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
               {oltId !== null && !olts.some((o) => o.id === oltId) && (
                 <option value={oltId}>OLT #{oltId}</option>
               )}
-              {olts.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+              {/* Label senama berhost seperti pemilih OLT lain
+                  (putaran 312): nama polos lama membuat dua OLT
+                  senama tidak bisa dibedakan di pemilih grafik
+                  ini, dan daftar terpotong tidak bisa membuktikan
+                  nama unik (putaran 313). */}
+              {olts.map((o) => <option key={o.id} value={o.id}>{oltOptionLabel(olts, o, oltsTruncated)}</option>)}
             </select>
           </Field>
         </div>
@@ -743,7 +942,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
         <GraphTabSkeleton withToolbar={false} />
       ) : !d ? (
         <ErrorState message={`Failed to load charts: ${detail.error?.message ?? ""}`}
-                    onRetry={() => detail.refetch()} retryBusy={detail.isFetching} />
+                    onRetry={retryDetail} retryBusy={detail.isFetching} />
       ) : (
         <>
           {/* Banner setingkat bagian berjarak 24px (mb-6, ritme
@@ -752,10 +951,22 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
               keluarga banner bersama (rounded-xl, semibold,
               sm:px-5): bentuk lama mb-4 tanpa semibold terbaca
               catatan kaki di atas kartu grafik (putaran 111). */}
-          {detail.isError && <StaleBanner className="mb-6" onRetry={() => detail.refetch()} busy={detail.isFetching} />}
-          {d.status !== "online" && (
+          {detail.isError && <StaleBanner className="mb-6" onRetry={retryDetail} busy={detail.isFetching} />}
+          {/* OLT nonaktif: status online-nya beku pada bacaan
+              terakhir, bukan sambungan kini (putaran 315, pola
+              Detail OLT putaran 272-273). Banner dan KPI di
+              bawah menilai keadaan kini dari statusCurrent,
+              bukan status beku itu. */}
+          {!d.is_active ? (
+            <NoticeBanner tone="neutral" role="status" className="mb-6">
+              OLT {oltDisplay} is inactive.{" "}
+              {d.last_sync_at
+                ? `The charts below show stored history up to the last sync ${fmtDateTime(d.last_sync_at)} (${fmtAgo(d.last_sync_at)}); current ONU status is not known yet.`
+                : "It has never synced. Current ONU status is not known yet."}
+            </NoticeBanner>
+          ) : !oltStatusIs(d.status, "online") && (
             <NoticeBanner tone="down" className="mb-6">
-              OLT {d.name} is {oltDownAdjective(d.status)}.{" "}
+              OLT {oltDisplay} is {oltDownAdjective(d.status)}.{" "}
               {d.last_sync_at
                 ? `The charts below show stored history up to the last sync ${fmtDateTime(d.last_sync_at)} (${fmtAgo(d.last_sync_at)}); current ONU status is not known yet.`
                 : "It has never synced. Current ONU status is not known yet."}
@@ -764,8 +975,12 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
           <section className={`entrance ${detailCardShell}`}>
             <h2 className={`mb-4 ${sectionTitle}`}>
               <MetaSegments segments={[
-                <span key="n" className="break-words">OLT {d.name}</span>,
-                <span key="v" className="whitespace-nowrap">{vendorLabel(d.vendor)} <span className="font-mono-num">{d.model}</span></span>,
+                <span key="n" className="break-words">OLT {oltDisplay}</span>,
+                /* Model kosong/spasi-saja dinyatakan strip
+                   bersalinan sr-only seperti Dashboard dan OLT
+                   Management, bukan segmen vendor berujung ruang
+                   kosong (putaran 647). */
+                <span key="v" className="whitespace-nowrap">{vendorLabel(d.vendor)} <span className="font-mono-num">{orDashSr(d.model, "model not read yet")}</span></span>,
               ]} />
             </h2>
             {/* Bantalan inset grafik p-5 sm:p-6 setoken ChartCard
@@ -773,7 +988,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 inset grafik yang 4px lebih sempit dari saudaranya
                 di kedalaman sarang yang sama (putaran 135). */}
             <div className={cardGrid2}>
-              <div className={insetCardShell}>
+              <div className={`${insetCardShell} min-w-0`}>
                 {/* Nama OLT sudah di h2 kartu dan aria-label grafik:
                     h3 inset cukup "Traffic" supaya nama yang sama
                     tidak berulang empat kali di satu kartu
@@ -794,11 +1009,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                      grafik di halaman ini). */
                   <div className="flex min-h-[13.75rem] flex-col items-center justify-center gap-3 px-2 text-center">
                     <p className={errorText} role="alert">Failed to load OLT traffic history: {oltTraffic.error.message}</p>
-                    <Button size="sm" aria-label={`Try Again loading OLT traffic history for ${d.name}`} onClick={() => oltTraffic.refetch()} busy={oltTraffic.isFetching}>Try Again</Button>
+                    <Button size="sm" aria-label={`Try Again loading OLT traffic history for ${oltDisplay}`} onClick={() => void retryOltTraffic()} busy={oltTraffic.isFetching}>Try Again</Button>
                   </div>
                 ) : (
                   <>
-                    {oltTraffic.isError && <StaleBanner onRetry={() => oltTraffic.refetch()} busy={oltTraffic.isFetching} />}
+                    {oltTraffic.isError && <StaleBanner onRetry={retryOltTraffic} busy={oltTraffic.isFetching} />}
                     {/* Data rentang lama selagi rentang baru dimuat
                         meredup seperti data lama TableCard: tanpa
                         penanda, garis lama terbaca sebagai rentang
@@ -806,7 +1021,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                     <div aria-busy={oltTraffic.isPlaceholderData || undefined}
                          className={oltTraffic.isPlaceholderData ? "opacity-60 transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none" : "transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none"}>
                       {oltTraffic.isPlaceholderData && <span className="sr-only" role="status">Loading latest data…</span>}
-                      {trafficPeak === 0 && (aggTraffic.down.some((p) => p.v !== null && inDomain(p.t)) || aggTraffic.up.some((p) => p.v !== null && inDomain(p.t))) ? (
+                      {trafficPeak === 0 && !oltTraffic.isPlaceholderData && (aggTraffic.down.some((p) => p.v !== null && inDomain(p.t)) || aggTraffic.up.some((p) => p.v !== null && inDomain(p.t))) ? (
                         /* Semua sampel nol: garis rata menyatu sumbu
                            terbaca sebagai sumbu itu sendiri; keadaan
                            eksplisit yang sama dengan grafik kecil
@@ -826,11 +1041,12 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                            teks kosong yang menilai rentang baru
                            (putaran 133). */
                         <LineChart
-                          label={`OLT traffic chart for ${d.name}`}
-                          unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={AGG_BUCKET_MS[range] * 2.5}
+                          label={`OLT traffic chart for ${oltDisplay}`}
+                          unit="Mbps" lo={0} hi={niceTop(trafficPeak)} gapMs={AGG_BUCKET_MS[range] * 1.5}
                           loading={oltTraffic.isPending || oltTraffic.isPlaceholderData} domain={chartDomain}
                           resetKey={`olt-traffic:${oltId}:${range}`}
                           emptyText="No traffic samples yet. Wait for the next sync."
+                          nullText="Traffic samples are stored but their rates are not known yet in this range."
                           series={[
                             { label: "Download", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggTraffic.down },
                             { label: "Upload", line: "text-chart-up", dot: "fill-chart-up", swatch: "bg-chart-up", points: aggTraffic.up },
@@ -841,7 +1057,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                   </>
                 )}
               </div>
-              <div className={insetCardShell}>
+              <div className={`${insetCardShell} min-w-0`}>
                 <h3 className={`mb-3 ${titleSm}`}>Signal</h3>
                 {oltSignal.isError && !oltSignal.data ? (
                   /* Setinggi blok grafik signal utuh: legenda
@@ -849,21 +1065,22 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                      (+20px) (putaran 151). */
                   <div className="flex min-h-[13.75rem] flex-col items-center justify-center gap-3 px-2 text-center max-lg:min-h-[15rem]">
                     <p className={errorText} role="alert">Failed to load OLT signal history: {oltSignal.error.message}</p>
-                    <Button size="sm" aria-label={`Try Again loading OLT signal history for ${d.name}`} onClick={() => oltSignal.refetch()} busy={oltSignal.isFetching}>Try Again</Button>
+                    <Button size="sm" aria-label={`Try Again loading OLT signal history for ${oltDisplay}`} onClick={() => void retryOltSignal()} busy={oltSignal.isFetching}>Try Again</Button>
                   </div>
                 ) : (
                   <>
-                    {oltSignal.isError && <StaleBanner onRetry={() => oltSignal.refetch()} busy={oltSignal.isFetching} />}
+                    {oltSignal.isError && <StaleBanner onRetry={retryOltSignal} busy={oltSignal.isFetching} />}
                     <div aria-busy={oltSignal.isPlaceholderData || undefined}
                          className={oltSignal.isPlaceholderData ? "opacity-60 transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none" : "transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none"}>
                       {oltSignal.isPlaceholderData && <span className="sr-only" role="status">Loading latest data…</span>}
                       <LineChart
-                        label={`OLT signal chart for ${d.name}`}
+                        label={`OLT signal chart for ${oltDisplay}`}
                         band={{ lo: -25, hi: -8, label: "Good Zone -8 to -25 dBm" }}
-                        unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 2.5}
+                        unit="dBm" lo={signalLo} hi={signalHi} gapMs={AGG_BUCKET_MS[range] * 1.5}
                         loading={oltSignal.isPending || oltSignal.isPlaceholderData} domain={chartDomain}
                         resetKey={`olt-signal:${oltId}:${range}`}
                         emptyText="No Rx samples yet. Wait for the next sync."
+                        nullText="Rx samples are stored but no value is known yet in this range."
                         series={[
                           { label: "Average ONU Rx", line: "text-brand", dot: "fill-brand", swatch: "bg-brand", points: aggSignal },
                         ]}
@@ -882,7 +1099,11 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             <p className={`mt-4 ${mutedTextXs}`}>
               The aggregate is calculated by the server from all ONUs on this OLT: traffic is the average rate per time bucket, and signal is the average Rx per time bucket. The small charts below show all ONUs on this OLT per page.
               {/* Penyebut onu_total adalah armada ONU terdaftar pada masa bucket itu (backend _fleet_by_bucket: dibuat sebelum akhir bucket dan belum terhapus pada awal bucket), bukan total aktif hari ini di ubin TOTAL ONU: GBB terbaca 269 melawan ubin 264 karena ONU yang terhapus sesudah bucket itu tetap terhitung di masanya. Keterangan "registered at the time" menyebut makna itu apa adanya tanpa mengubah angka backend (putaran 251). */}
-              {signalPartial && (
+              {/* Cakupan dari data placeholder adalah cakupan
+                  rentang lama: catatan kaki ini di luar wadah
+                  redup inset, jadi ia ditahan selagi rentang
+                  baru belum tiba (putaran 285). */}
+              {signalPartial && !oltSignal.isPlaceholderData && (
                 <>
                   {" "}
                   {signalPartial.low.onu_measured === signalPartial.high.onu_measured && signalPartial.low.onu_total === signalPartial.high.onu_total
@@ -893,18 +1114,24 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
             </p>
             {/* Baris KPI OLT bersama Detail OLT (OltKpiRow): konteks
                 jujur satu bahasa, flat karena ubin di dalam kartu OLT
-                tidak membawa shadow sendiri (putaran 57). */}
+                tidak membawa shadow sendiri (putaran 57). Kapasitas
+                satu sumber oltTotalCapacity seperti Detail OLT
+                (putaran 287): perkalian port kali default lama
+                mengabaikan override max_onus per PON sehingga
+                angka kapasitas di sini berbeda dari Detail OLT
+                untuk OLT yang sama (putaran 311). */}
             <OltKpiRow
               className="mt-4"
               flat
               onuCount={d.onu_count}
-              capacity={d.pon_port_count * d.max_onu_per_port}
+              capacity={oltTotalCapacity(d)}
               online={online}
               los={los}
-              unknown={d.onu_by_status.unknown ?? 0}
-              statusOnline={d.status === "online"}
+              unknown={normalizedCounts(d.onu_by_status).unknown ?? 0}
+              statusOnline={d.is_active && oltStatusIs(d.status, "online")}
               temperatureC={d.temperature_c}
               lastSyncAt={d.last_sync_at}
+              healthSyncAt={healthLatestAt(d.health_cli_at, d.health_snmp_at)}
             />
           </section>
 
@@ -915,12 +1142,19 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 yang tidak memakai komponen itu (putaran 111).
                 Distance ke grid 16px (mb-4) setoken kepala bagian
                 lain sejak putaran 167. */}
-            <SectionHeader title={`Charts per ONU on OLT ${d.name}`} className="mb-4"
-                           description={onus.data && !onusPendingEmpty ? "Open ONU Detail for its full history." : "Loading ONU list…"} />
-            {onus.isError && onus.data && <StaleBanner className="mb-6" onRetry={() => onus.refetch()} busy={onus.isFetching} />}
+            <SectionHeader title={`Charts per ONU on OLT ${oltDisplay}`} className="mb-4"
+                           description={onus.isError && !onus.data ? "ONU list could not be loaded." : onus.data && !onusLoading ? "Open ONU Detail for its full history." : "Loading ONU list…"} />
+            {onus.isError && onus.data && <StaleBanner className="mb-6" onRetry={retryOnus} busy={onus.isFetching} />}
+            {/* Batch histori gagal menyegarkan tetapi data lama
+                masih ada: satu banner basi di atas grid, grafik
+                per ONU tetap tampil seperti grafik agregat.
+                Bentuk lama mengganti 12 grafik dengan galat
+                penuh pada kegagalan refetch sesaat
+                (putaran 283). */}
+            {trafficBatch.isError && trafficBatch.data && <StaleBanner className="mb-6" message="Traffic history refresh failed. The charts shown are the latest available." onRetry={retryTrafficBatch} busy={trafficBatch.isFetching} />}
             {onus.isError && !onus.data ? (
-              <ErrorState message={`Failed to load ONU list: ${onus.error.message}`} onRetry={() => onus.refetch()} retryBusy={onus.isFetching} />
-            ) : onus.isPending || onusPendingEmpty ? (
+              <ErrorState message={`Failed to load ONU list: ${onus.error.message}`} onRetry={retryOnus} retryBusy={onus.isFetching} />
+            ) : onusLoading ? (
               <>
                 {/* Keterangan kepala bagian di atas sudah berbunyi
                     "Loading ONU list…" selama pending, jadi status
@@ -954,8 +1188,13 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                      rentang baru padahal datanya belum tiba
                      (putaran 133). */
                   const chartLoading = !!traffic[i]?.isPending || (!!traffic[i]?.isPlaceholderData && !pts.some((p) => p.in_bps !== null || p.out_bps !== null));
-                  const dropped = o.status !== "online" && o.last_down_at;
-                  const dropT = dropped ? Date.parse(o.last_down_at as string) : null;
+                  /* Penanda putus hanya untuk putus terkonfirmasi
+                     (putaran 317): status unknown/asing dengan
+                     last_down_at lama bukan bukti ONU kini
+                     putus sejak cap itu, jadi penanda dan
+                     catatan merahnya tidak lahir darinya. */
+                  const dropped = confirmedDownStatus(o.status) && o.last_down_at ? o.last_down_at : null;
+                  const dropT = dropped ? Date.parse(dropped) : null;
                   return (
                     <article key={o.id} className={detailCardShell}>
                       {/* mb-4: kepala kartu ke isi 16px setoken
@@ -975,7 +1214,7 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                               text-sm lama membuat nama ONU di kartu
                               grafik ini satu-satunya judul kartu ONU
                               yang 14px (putaran 111). */}
-                          <Link to={`/onu/${o.id}`}
+                          <Link to={`/onu/${o.id}`} aria-label={`${onuLabelOf(o)}: ONU details`}
                                 className={onuCardNameLink}>
                             {/* Nama membungkus utuh, tidak terpotong
                                 elipsis: clamp dua baris + title lama
@@ -1000,36 +1239,46 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                         </div>
                         <StatusBadge status={onuStatusKey(o)} reason={o.last_down_reason} withLabel={false} />
                       </div>
-                      {traffic[i]?.isError ? (
-                        /* Galat histori bukan "belum ada sampel": keadaan
-                           jujurnya teks galat + coba lagi (pola kartu
-                           optik Detail ONU), setinggi area grafik supaya
-                           kartu tetap sejajar. */
+                      {traffic[i]?.isError && !traffic[i]?.data ? (
+                        /* Galat histori tanpa data bukan "belum ada
+                           sampel": keadaan jujurnya teks galat + coba
+                           lagi (pola kartu optik Detail ONU), setinggi
+                           area grafik supaya kartu tetap sejajar.
+                           Galat dengan data lama tampil sebagai
+                           grafik + banner basi di atas grid
+                           (putaran 283). */
                         <div className="flex h-[9.75rem] flex-col items-center justify-center gap-3 px-2 text-center">
                           <p className={errorText} role="alert">Failed to load traffic history.</p>
-                          <Button size="sm" aria-label={`Try Again loading traffic history for ${onuDisplayName(o)}`} onClick={() => traffic[i]?.refetch()} busy={traffic[i]?.isFetching}>Try Again</Button>
+                          <Button size="sm" aria-label={`Try Again loading traffic history for ${onuLabelOf(o)}`} onClick={() => void retryChartsSection(() => traffic[i]?.refetch() ?? Promise.resolve(), `main article a[href="/onu/${o.id}"]`)} busy={traffic[i]?.isFetching}>Try Again</Button>
                         </div>
-                      ) : peak === 0 && !chartLoading && pts.some((p) => (p.in_bps !== null || p.out_bps !== null) && inDomain(Date.parse(p.sampled_at))) ? (
+                      ) : peak === 0 && !chartLoading && !chartStale && pts.some((p) => (p.in_bps !== null || p.out_bps !== null) && inDomain(Date.parse(p.sampled_at))) ? (
                         /* Semua sampel nol: garis rata di dasar sumbu terbaca
                            seperti sumbu itu sendiri. Keadaan jujurnya teks,
                            setinggi area grafik supaya kartu tetap sejajar. */
-                        <div aria-busy={chartStale || undefined} className={`flex h-[9.75rem] flex-col items-center justify-center gap-3 px-2 text-center ${chartStale ? "opacity-60" : ""}`}>
+                        <div aria-busy={chartStale || undefined} className={`relative flex h-[9.75rem] flex-col items-center justify-center gap-3 px-2 text-center ${chartStale ? "opacity-60" : ""}`}>
                           <ChartLine size={22} aria-hidden className="text-faint" />
                           <p className={mutedText}>All samples are 0 Mbps in this range.</p>
                           {/* Garis dasar sumbu: area grafik tetap terbaca
-                              sebagai grafik bernilai nol, bukan kartu rusak. */}
-                          <div aria-hidden className="mt-1 w-full max-w-56 border-b border-line" />
+                              sebagai grafik bernilai nol, bukan kartu rusak.
+                              Dipaku ke dasar area grafik seperti sumbu X
+                              kartu bergrafik (putaran 470): sebagai baris
+                              tengah kelompok terpusat ia mengambang dan
+                              menyisakan ±43px ruang mati di bawahnya
+                              sebelum catatan putus, terbaca isi hilang
+                              di tangkapan mobile. */}
+                          <div aria-hidden className="absolute bottom-0 left-1/2 w-full max-w-56 -translate-x-1/2 border-b border-line" />
                         </div>
                       ) : (
                         <div aria-busy={chartStale || undefined}
                              className={chartStale ? "opacity-60 transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none" : "transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none"}>
                           {chartStale && <span className="sr-only" role="status">Loading latest data…</span>}
                           <LineChart
-                            label={`Traffic chart for ${onuDisplayName(o)}`}
-                            unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={HISTORY_GAP_MS[range]} height="h-28"
+                            label={`Traffic chart for ${onuLabelOf(o)}`}
+                            unit="Mbps" lo={0} hi={niceTop(peak)} gapMs={HISTORY_GAP_MS[range]} height="h-28" compactTime
                             loading={chartLoading}
                             resetKey={`onu-traffic:${o.serial_number}:${range}`}
                             emptyText="No traffic samples yet."
+                            nullText="Samples are stored but their rates are not known yet."
                             series={trafficSeries(pts)} dropT={dropT} dropText={dropped ? `${dropLabel(o.status)} ${dropWhen(o.last_down_at as string)}` : undefined} domain={chartDomain}
                           />
                         </div>
@@ -1046,11 +1295,14 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                         {dropped ? (
                           <MetaSegments segments={[
                             <span key="d" className="whitespace-nowrap">{dropLabel(o.status)} <span className="font-mono-num">{dropWhen(o.last_down_at as string)}</span></span>,
-                            /* Status unknown berarti keadaan kini
-                               belum diketahui: klaim traffic kini
-                               0 Mbps hanya untuk putus terkonfirmasi
-                               (putaran 253). */
-                            ...(o.status !== "unknown" ? [<span key="t" className="whitespace-nowrap">current traffic <span className="font-mono-num">0</span> Mbps</span>] : []),
+                            /* Status unknown dan nilai asing berarti
+                               keadaan kini belum diketahui: klaim
+                               traffic kini 0 Mbps hanya untuk putus
+                               terkonfirmasi atau ONU yang
+                               dinonaktifkan operator (putaran 253,
+                               disapu ke confirmedDownStatus bersama
+                               putaran 315). */
+                            ...(confirmedDownStatus(o.status) || kindIs(o.admin_state, "disabled") ? [<span key="t" className="whitespace-nowrap">current traffic <span className="font-mono-num">0</span> Mbps</span>] : []),
                           ]} />
                         ) : ""}
                       </p>
@@ -1066,14 +1318,21 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
                 })}
               </div>
             )}
-            {onus.data && (
+            {onus.data && !onusOutOfRange && (
               /* Hitungan mengikuti halaman yang sedang tampil:
                  selagi halaman baru dimuat grid masih baris
                  halaman lama, jadi from/to memakai halaman
-                 placeholder, bukan halaman tujuan (putaran 125). */
+                 placeholder, bukan halaman tujuan (putaran 125).
+                 Halaman di luar jangkauan tidak punya baris
+                 tampil, jadi hitungannya mustahil dan footer
+                 ditahan sampai jepitan mendarat (putaran 285).
+                 Footer ikut meredup selagi halaman baru dimuat
+                 (putaran 319): grid di atasnya sudah ber-aria-busy,
+                 hitungan placeholder di sini lama mengaku hasil
+                 halaman tujuan. */
               <PageFooter from={rows.length ? ((onus.isPlaceholderData ? onus.data.page : page) - 1) * 12 + 1 : 0}
                           to={((onus.isPlaceholderData ? onus.data.page : page) - 1) * 12 + rows.length}
-                          total={onus.data.total} unit="ONU">
+                          total={onus.data.total} unit="ONU" busy={onus.isPlaceholderData}>
                 {totalPages > 1 && <Pagination page={page} pages={totalPages} onPage={setOnuPage} label="Per-ONU chart pagination" />}
               </PageFooter>
             )}
@@ -1084,21 +1343,40 @@ function GraphCharts({ olts }: { olts: Olt[] }) {
   );
 }
 
-function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFetching, isSuperadmin }: {
+function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFetching, oltsTruncated, isSuperadmin, state, setState }: {
   kind: Kind; stat: Stat | undefined; retention: Retention; olts: Olt[]; isSuperadmin: boolean;
+  state: DeleteCardState;
+  setState: (fn: (s: DeleteCardState) => DeleteCardState) => void;
   /** Daftar OLT gagal dimuat tanpa data: select OLT terdegradasi,
    *  kartu tetap bisa dipakai (hapus per tanggal/serial), pola
    *  FilterStateNote putaran 124 (putaran 125). */
   oltsError?: string | null; onRetryOlts?: () => void; oltsFetching?: boolean;
+  /** Daftar OLT terpotong plafon master (putaran 286). */
+  oltsTruncated?: { shown: number; total: number } | null;
 }) {
   const qc = useQueryClient();
-  const [form, setForm] = useState<DeleteForm>({ date_from: "", date_to: "", olt_id: "", deleted_olt_id: "", onu_serial: "" });
-  const [preview, setPreview] = useState<DeleteResult | null>(null);
-  const [deleted, setDeleted] = useState<DeleteResult | null>(null);
+  const { form, preview, deleted } = state;
+  const setPreview = (v: DeleteResult | null) => setState((s) => ({ ...s, preview: v }));
+  const setDeleted = (v: DeleteResult | null) => setState((s) => ({ ...s, deleted: v }));
   const [confirm, setConfirm] = useState(false);
   // Retensi yang dipersingkat menunggu konfirmasi (DESIGN 13: aksi destruktif
   // wajib konfirmasi) sebelum disimpan; 0 = nonaktif, bukan pemersingkat.
   const [retentionConfirm, setRetentionConfirm] = useState<number | null>(null);
+  /* Nilai retensi saat dialog konfirmasi dibuka (putaran
+     291): dialog menilai perubahan bersamaan dari nilai
+     server kini, bukan membisu menimpa nilai yang baru
+     dipasang operator lain. */
+  const [retentionBase, setRetentionBase] = useState<number | null>(null);
+  /* Selagi dialog konfirmasi retensi terbuka, nilai retensi
+     server disegar 15 detik: penilaian konflik dialog
+     terhadap nilai 60 detik lama bisa melewatkan perubahan
+     operator lain yang baru mendarat (putaran 295). */
+  useEffect(() => {
+    if (retentionConfirm === null) return;
+    const iv = setInterval(() => { void qc.invalidateQueries({ queryKey: ["graph-data", "retention"] }); }, 15_000);
+    return () => clearInterval(iv);
+  }, [retentionConfirm, qc]);
+  const [savedRetentionDays, setSavedRetentionDays] = useState<number | null>(null);
   const meta = META[kind];
   // Nilai retensi berjalan dari server bisa di luar daftar DAYS (mis.
   // diatur lewat API): opsi dinamis supaya select tidak tampil seolah
@@ -1109,13 +1387,37 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
   // ID OLT terhapus (Superadmin) mengalahkan dropdown: dropdown tidak pernah
   // menampilkan OLT yang sudah dihapus, jadi tanpa ini historinya tidak bisa
   // dibersihkan manual.
+  /* Lingkup hapus dalam kata untuk dialog konfirmasi
+     (putaran 325): badan dialog lama hanya menyebut jumlah
+     pratinjau, jadi lingkup yang akan terhapus (rentang
+     tanggal, OLT atau semua OLT, serial ONU bila diisi)
+     hanya terbaca dari form di belakang dialog. Nama OLT
+     berkualifikasi host bila senama, pola label grafik tab
+     sebelahnya; ID OLT terhapus disebut sebagai ID karena
+     OLT-nya sudah tidak ada di daftar. */
+  const deleteScope = `${form.date_from} to ${form.date_to}, ${
+    form.deleted_olt_id
+      ? `deleted OLT ID ${form.deleted_olt_id}`
+      : form.olt_id
+        /* Fallback cukup #id: awalan OLT di luar sudah ada,
+           fallback OLT #id lama terbaca OLT OLT #id saat OLT
+           terpilih di luar daftar termuat (putaran 647). */
+        ? `OLT ${oltLabelById(olts, Number(form.olt_id), `#${form.olt_id}`, !!oltsTruncated)}`
+        : "all OLTs in scope"
+  }${form.onu_serial.trim() ? `, ONU serial ${form.onu_serial.trim()}` : ""}`;
   const payload = {
     kinds: [kind], date_from: form.date_from, date_to: form.date_to,
     olt_id: form.deleted_olt_id ? Number(form.deleted_olt_id)
       : form.olt_id ? Number(form.olt_id) : null,
     onu_serial: form.onu_serial.trim() || null,
   };
+  /* Kedua kartu retensi berbagi satu kunci mutasi:
+     selagi satu jenis menyimpan, select jenis lain ikut
+     mati supaya PUT gabungannya tidak menimpa perubahan
+     yang baru mendarat (putaran 281). */
+  const retentionSaving = useIsMutating({ mutationKey: ["graph-retention"] }) > 0;
   const saveRetention = useMutation({
+    mutationKey: ["graph-retention"],
     /* Baca ulang tepat sebelum PUT lalu gabungkan jenis ini
        ke nilai segar: potret render lama menimpa perubahan
        jenis lain dari tab lain diam-diam (putaran 273). */
@@ -1127,25 +1429,50 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
     },
     onSuccess: (data) => {
       qc.setQueryData(["graph-data", "retention"], data);
+      /* Penanda Saved hanya untuk nilai yang benar-benar hasil
+         simpan ini (putaran 289, pola savedHost VPN putaran 287):
+         perubahan dari tab lain sesudahnya tidak ikut mengaku. */
+      setSavedRetentionDays(data[kind]);
       // Dialog konfirmasi retensi menutup sesudah simpan sukses, sama
       // seperti Confirm lain; selama berjalan busy dan galat tampil di
       // dalam dialog.
       setRetentionConfirm(null);
     },
   });
+  /* Payload berjalan untuk penjaga hasil basi: isian form tetap
+     bisa diubah selagi pratinjau berjalan, dan reset() pada
+     change() tidak menghentikan onSuccess mutasi yang sedang
+     terbang (Mutation.execute tetap memanggilnya sesudah
+     retryer selesai). Tanpa penjaga ini pratinjau lingkup lama
+     mendarat di form lingkup baru: tombol Hapus aktif dengan
+     jumlah lama sementara eksekusinya menghapus lingkup baru
+     (putaran 285). */
+  const payloadRef = useRef(payload);
+  payloadRef.current = payload;
+  const samePayload = (a: typeof payload, b: typeof payload) =>
+    a.date_from === b.date_from && a.date_to === b.date_to
+    && a.olt_id === b.olt_id && a.onu_serial === b.onu_serial;
   const previewDelete = useMutation({
-    mutationFn: () => api<DeleteResult>("/api/settings/graph-data/preview-delete", {
-      method: "POST", json: payload,
+    mutationFn: (p: typeof payload) => api<DeleteResult>("/api/settings/graph-data/preview-delete", {
+      method: "POST", json: p,
     }),
     // Hasil hapus lama dikosongkan: kalau tidak, baris status menampilkan
     // "N baris ditemukanM rows deleted." menempel tanpa pemisah.
-    onSuccess: (result) => { setPreview(result); setDeleted(null); },
+    // Hasil pratinjau yang payload-nya sudah bukan payload form
+    // sekarang dibuang: ia menilai lingkup yang sudah ditinggalkan.
+    onSuccess: (result, p) => {
+      if (!samePayload(p, payloadRef.current)) return;
+      setPreview(result); setDeleted(null);
+    },
   });
   const remove = useMutation({
     // confirm=true wajib di server: mutation ini hanya jalan dari dialog
     // konfirmasi sesudah pratinjau, jadi konfirmasinya eksplisit di sini.
-    mutationFn: () => api<DeleteResult>("/api/settings/graph-data/delete", {
-      method: "POST", json: { ...payload, confirm: true },
+    // Payload dikirim sebagai variabel mutasi (potret saat konfirmasi
+    // ditekan), bukan closure render, supaya eksekusi selalu sama
+    // persis dengan lingkup yang dipratinjau (putaran 285).
+    mutationFn: (p: typeof payload) => api<DeleteResult>("/api/settings/graph-data/delete", {
+      method: "POST", json: { ...p, confirm: true },
     }),
     onSuccess: (result) => {
       setConfirm(false);
@@ -1155,6 +1482,12 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
       setPreview(null);
       setDeleted(result);
       qc.invalidateQueries({ queryKey: ["graph-data", "stats"] });
+      /* Grafik tab Charts ikut dibatalkan: seri agregat
+         dan batch histori yang masih segar di cache lama
+         menampilkan sampel yang baru dihapus seolah
+         masih ada (putaran 281). */
+      qc.invalidateQueries({ queryKey: ["graph-series"] });
+      qc.invalidateQueries({ queryKey: ["onu-traffic-history-batch"] });
       // Tombol Hapus ikut hilang bersama pratinjau yang dikosongkan:
       // tanpa ini pemulihan fokus dialog menunjuk tombol yang sudah
       // tidak ada dan fokus jatuh ke body. Pratinjau tetap ada.
@@ -1162,9 +1495,7 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
     },
   });
   const change = (key: keyof DeleteForm, value: string) => {
-    setForm((old) => ({ ...old, [key]: value }));
-    setPreview(null);
-    setDeleted(null);
+    setState((s) => ({ form: { ...s.form, [key]: value }, preview: null, deleted: null }));
     // Banner galat pratinjau/hapus lama tidak boleh menetap
     // selagi form dikoreksi: ia terbaca sebagai penilaian atas
     // nilai yang baru diubah (putaran 125).
@@ -1218,7 +1549,7 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
      untuk semua ONU dalam cakupan (putaran 267). */
   const serialError = form.onu_serial !== "" && form.onu_serial.trim() === ""
     ? "Enter a Serial Number or clear the field: spaces alone do not limit the delete to one ONU."
-    : form.onu_serial.trim().length > 50
+    : !withinCodePoints(50)(form.onu_serial.trim())
       ? "Serial Number must be at most 50 characters."
       : /[\u0000-\u001f\u007f]/.test(form.onu_serial)
         ? "Serial Number must not contain control characters."
@@ -1229,7 +1560,9 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
      isiannya. Superadmin tetap boleh menyentuh histori OLT
      terhapus lewat id itu, dan Deleted OLT ID mengalahkan
      select ini (putaran 273). */
-  const staleOlt = !isSuperadmin && !oltsError && form.deleted_olt_id === "" && form.olt_id !== ""
+  /* OLT di luar baris termuat daftar terpotong belum tentu
+     basi (putaran 286): vonisnya hanya dari daftar utuh. */
+  const staleOlt = !isSuperadmin && !oltsError && !oltsTruncated && form.deleted_olt_id === "" && form.olt_id !== ""
     && !olts.some((olt) => String(olt.id) === form.olt_id);
   const staleOltError = staleOlt
     ? "This OLT is no longer available. Select another OLT or All OLTs in scope."
@@ -1251,10 +1584,11 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
     // dialog konfirmasi terbaca seolah pilihan baru sudah
     // tersimpan (putaran 125).
     saveRetention.reset();
+    setSavedRetentionDays(null);
     // Mempersingkat = data lama ikut terhapus: retensi baru > 0 dan lebih
     // ketat dari yang berjalan (termasuk dari nonaktif ke jumlah hari).
     const stricter = days > 0 && (retention[kind] === 0 || days < retention[kind]);
-    if (stricter) setRetentionConfirm(days);
+    if (stricter) { setRetentionBase(retention[kind]); setRetentionConfirm(days); }
     else saveRetention.mutate(days);
   };
 
@@ -1307,16 +1641,26 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
                  : legacyOther !== null ? `${META[otherKind].title} retention is set to ${legacyOther} ${pluralUnit("day", legacyOther)}, outside the supported list, so retention cannot be saved here until that value is corrected.`
                  : undefined}>
           <select
-            aria-label={`${meta.title} retention`}
+            aria-label={`Automatic delete retention for ${meta.title}`}
             className={input}
             value={retention[kind]}
-            disabled={saveRetention.isPending || !isSuperadmin || legacyOther !== null}
+            /* Select mati selagi simpan retensi berjalan
+               menyebut keadaan sibuknya (putaran 328): mati
+               tanpa penanda terbaca terkunci permanen seperti
+               cabang bukan-Superadmin di hint-nya. */
+            aria-busy={retentionSaving || undefined}
+            disabled={retentionSaving || !isSuperadmin || legacyOther !== null}
             onChange={(e) => changeRetention(Number(e.target.value))}
           >
             {retentionDays.map((days) => <option key={days} value={days}>{days === 0 ? "Inactive" : `${days} ${pluralUnit("day", days)}`}</option>)}
           </select>
         </Field>
-        {saveRetention.isSuccess && <p aria-live="polite" className="mt-1.5 text-xs text-up">Saved</p>}
+        {savedRetentionDays !== null && savedRetentionDays === retention[kind] && <p className="mt-1.5 text-xs text-up">Saved</p>}
+        {/* Wilayah status selalu ter-render kosong lalu terisi,
+            pola status salin dan InlineSettingCard (putaran
+            332): aria-live yang disisipkan bersama isinya
+            tidak selalu diumumkan pembaca layar. */}
+        <span className="sr-only" role="status">{savedRetentionDays !== null && savedRetentionDays === retention[kind] ? "Saved" : ""}</span>
         {/* Galat simpan memakai keluarga banner yang sama: text-xs
             lama seukuran galat isian padahal seluruh simpanan
             retensi gagal (putaran 115). */}
@@ -1334,20 +1678,25 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
           kelas cacat yang sama dengan drawer ONU Types putaran 108). */}
       <div className={formGrid2}>
         <Field label="From date" required>
-          <input ref={dateFromRef} aria-label={`From date for ${meta.title}`} className={monoInput} type="date" lang="en-GB" max={today}
+          {/* Batas silang pemilih tanggal (putaran 336): Dari
+              tidak melewati Sampai dan Sampai tidak mendahului
+              Dari, jadi rentang terbalik tidak bisa dipilih dari
+              kalender native; galat rentang tetap menjaga ketikan
+              manual yang melewati batas itu. */}
+          <input ref={dateFromRef} aria-label={`From date for ${meta.title}`} className={monoInput} type="date" lang="en-GB" max={form.date_to || today}
                  value={form.date_from} onChange={(e) => change("date_from", e.target.value)} />
         </Field>
         {/* Galat rentang menempel ke isian Sampai tanggal lewat
             Field (aria-invalid + aria-describedby), bukan paragraf
             lepas yang tidak terhubung ke isian mana pun. */}
         <Field label="To date" required error={dateError || undefined}>
-          <input ref={dateToRef} aria-label={`To date for ${meta.title}`} className={monoInput} type="date" lang="en-GB" max={today}
+          <input ref={dateToRef} aria-label={`To date for ${meta.title}`} className={monoInput} type="date" lang="en-GB" min={form.date_from || undefined} max={today}
                  value={form.date_to} onChange={(e) => change("date_to", e.target.value)} />
         </Field>
         <div className="sm:col-span-2">
           <Field label="OLT" error={staleOltError || undefined} hint={!staleOltError && form.deleted_olt_id !== "" ? "Ignored while Deleted OLT ID is filled." : undefined}>
             <select id={`graph-olt-${kind}`} aria-label={`OLT ${meta.title}`} className={input} value={form.olt_id}
-                    disabled={!!oltsError} aria-describedby={oltsError ? `graph-olt-note-${kind}` : undefined}
+                    disabled={!!oltsError} aria-describedby={oltsError || oltsTruncated ? `graph-olt-note-${kind}` : undefined}
                     onChange={(e) => change("olt_id", e.target.value)}>
               <option value="">All OLTs in scope</option>
               {/* Nilai terpilih yang tidak ada di daftar (OLT
@@ -1359,15 +1708,18 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
               {form.olt_id !== "" && !olts.some((olt) => String(olt.id) === form.olt_id) && (
                 <option value={form.olt_id} disabled={staleOlt}>OLT #{form.olt_id}{staleOlt ? " (no longer available)" : ""}</option>
               )}
-              {olts.map((olt) => <option key={olt.id} value={olt.id}>{olt.name}</option>)}
+              {/* Label senama berhost seperti pemilih OLT lain
+                  (putaran 312/313): lingkup hapus manual tidak
+                  boleh salah OLT karena dua nama yang sama. */}
+              {olts.map((olt) => <option key={olt.id} value={olt.id}>{oltOptionLabel(olts, olt, !!oltsTruncated)}</option>)}
             </select>
           </Field>
-          <FilterStateNote id={`graph-olt-note-${kind}`} error={oltsError} onRetry={onRetryOlts} retryBusy={oltsFetching} label="OLT" />
+          <FilterStateNote id={`graph-olt-note-${kind}`} error={oltsError} onRetry={onRetryOlts} retryBusy={oltsFetching} label="OLT" truncated={oltsTruncated} />
         </div>
         <div className="sm:col-span-2">
           <Field label="ONU Serial Number (this ONU only)" error={serialError || undefined}>
-            <input id={`graph-serial-${kind}`} aria-label={`Serial Number ONU ${meta.title}`} className={monoInput}
-                   placeholder="Example: ZTEGCF02AD72" autoComplete="off" spellCheck={false}
+            <input id={`graph-serial-${kind}`} aria-label={`ONU Serial Number (this ONU only) for ${meta.title}`} className={monoInput}
+                   placeholder="Example: ZTEGCF02AD72" autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off"
                    value={form.onu_serial} onChange={(e) => change("onu_serial", e.target.value)} />
           </Field>
         </div>
@@ -1399,7 +1751,15 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
               baris status di sampingnya sebelumnya paragraf
               lepas; sebab rentang tidak sah sudah terhubung ke
               isian Sampai tanggal. */}
-          <Button id={`graph-preview-${kind}`} variant="primary" busy={previewDelete.isPending} aria-label={`Preview delete for ${meta.title}`}
+          {/* Sesudah pratinjau menemukan baris, aksi komit kartu
+              ini Delete di sebelahnya: Preview cobalt penuh lama
+              tetap paling menonjol dan mengundang klik ulang
+              pratinjau, bersaing dengan Delete bergaris merah.
+              Preview turun ke secondary hanya selama pratinjau
+              berbaris itu tampil; mengubah isian membuang
+              pratinjau (change) dan Preview kembali primary
+              (putaran 442). */}
+          <Button id={`graph-preview-${kind}`} variant={preview && preview.total > 0 ? "secondary" : "primary"} busy={previewDelete.isPending} aria-label={`Preview delete for ${meta.title}`}
                   blocked={!form.date_from || !form.date_to || !!dateError || !!deletedOltError || !!serialError || staleOlt}
                   aria-describedby={!preview && !deleted && (!form.date_from || !form.date_to) ? `graph-preview-hint-${kind}` : undefined}
                   disabled={previewDelete.isPending}
@@ -1409,10 +1769,10 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
                     if (staleOlt) { document.getElementById(`graph-olt-${kind}`)?.focus(); return; }
                     if (deletedOltError) { document.getElementById(`graph-deleted-olt-${kind}`)?.focus(); return; }
                     if (serialError) { document.getElementById(`graph-serial-${kind}`)?.focus(); return; }
-                    previewDelete.mutate();
+                    previewDelete.mutate(payload);
                   }}>Preview</Button>
           {preview && preview.total > 0 && (
-            <Button variant="danger" aria-label={`Delete ${meta.title}`} onClick={() => setConfirm(true)}>Delete</Button>
+            <Button variant="danger" aria-label={`Delete ${meta.title}`} aria-haspopup="dialog" aria-expanded={confirm} onClick={() => setConfirm(true)}>Delete</Button>
           )}
         </div>
       </div>
@@ -1435,7 +1795,7 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
             <li className={`pt-1 ${strongInk}`}>Per OLT:</li>
           )}
           {(preview.by_olt ?? []).map((o) => (
-            <li key={o.olt_id}>{o.olt_name ?? <>OLT #<span className="font-mono-num">{o.olt_id}</span></>}: <span className="font-mono-num">{nf.format(o.total)}</span> {pluralUnit("row", o.total)}</li>
+            <li key={o.olt_id}>{o.olt_name ? oltLabelById(olts, o.olt_id, o.olt_name, !!oltsTruncated) : <>OLT #<span className="font-mono-num">{o.olt_id}</span></>}: <span className="font-mono-num">{nf.format(o.total)}</span> {pluralUnit("row", o.total)}</li>
           ))}
         </ul>
       )}
@@ -1443,7 +1803,7 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
         <ul className={`mt-4 space-y-1.5 ${mutedTextXs}`}>
           <li className={strongInk}>Deleted by OLT:</li>
           {deleted.by_olt!.map((o) => (
-            <li key={o.olt_id}>{o.olt_name ?? <>OLT #<span className="font-mono-num">{o.olt_id}</span></>}: <span className="font-mono-num">{nf.format(o.total)}</span> {pluralUnit("row", o.total)}</li>
+            <li key={o.olt_id}>{o.olt_name ? oltLabelById(olts, o.olt_id, o.olt_name, !!oltsTruncated) : <>OLT #<span className="font-mono-num">{o.olt_id}</span></>}: <span className="font-mono-num">{nf.format(o.total)}</span> {pluralUnit("row", o.total)}</li>
           ))}
         </ul>
       )}
@@ -1454,7 +1814,9 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
       {retentionConfirm !== null && (
         <Confirm
           title={`Change retention to ${retentionConfirm} ${pluralUnit("day", retentionConfirm)}?`}
-          body="Data older than that will be deleted."
+          body={retentionBase !== null && retention[kind] !== retentionBase && retention[kind] !== retentionConfirm
+            ? `Retention changed on the server while this dialog was open (now ${retention[kind] === 0 ? "Inactive" : `${retention[kind]} ${pluralUnit("day", retention[kind])}`}). Saving overwrites it. Data older than ${retentionConfirm} ${pluralUnit("day", retentionConfirm)} will be deleted.`
+            : "Data older than that will be deleted."}
           action="Save"
           /* Simpan BUKAN aksi destruktif: tombol aksi primary cobalt, bukan
              rose (default danger Confirm adalah true untuk Hapus). */
@@ -1473,12 +1835,17 @@ function GraphCard({ kind, stat, retention, olts, oltsError, onRetryOlts, oltsFe
              backend menghitung ulang saat eksekusi dan baris
              bisa bertambah atau berkurang di antaranya
              (putaran 273). */
-          body={`The preview found ${nf.format(preview.total)} ${pluralUnit("row", preview.total)}. Deleting permanently removes the rows in this range; the final count can differ if new rows arrive or rows are deleted before you confirm.`}
+          body={staleOlt
+            ? "The selected OLT is no longer available, so this delete cannot run from here. Close this dialog and select another OLT or All OLTs in scope."
+            : `The preview found ${nf.format(preview.total)} ${pluralUnit("row", preview.total)} for ${deleteScope}. Deleting permanently removes the rows in this scope; the final count can differ if new rows arrive or rows are deleted before you confirm.`}
           action="Delete data"
           busy={remove.isPending}
+          /* OLT hilang sudah kalimat badan di atas, sebab kaki
+             yang sama dibuang (putaran 594). */
+          disabled={staleOlt}
           error={remove.error?.message}
           onClose={() => { setConfirm(false); remove.reset(); }}
-          onConfirm={() => remove.mutate()}
+          onConfirm={() => { if (!staleOlt) remove.mutate(payload); }}
         />
       )}
     </section>
@@ -1496,33 +1863,79 @@ export function GraphData() {
   const tabParam = params.get("tab");
   const tab = tabParam === "delete" || tabParam === "hapus" ? "delete" : "charts";
   const setTab = (t: "charts" | "delete") => {
-    const p = new URLSearchParams(params);
-    if (t === "charts") p.delete("tab"); else p.set("tab", t);
+    /* Konteks grafik (olt/range/page) ikut terbawa
+       menyeberangi tab: pulang dari tab Delete lama
+       mereset OLT, rentang, dan halaman (putaran 283).
+       Alamat dibangun dari whitelist yang sama dengan
+       efek kanonis di bawah. */
+    const p = new URLSearchParams();
+    if (t !== "charts") p.set("tab", t);
+    const oltCanon = canonicalIdParam(params.get("olt"));
+    if (oltCanon !== "") p.set("olt", oltCanon);
+    const rangeRaw = params.get("range");
+    if (rangeRaw !== null && rangeRaw !== "24h" && RANGES.some((r) => r.value === rangeRaw)) p.set("range", rangeRaw);
+    /* Halaman 1 ditulis sebagai ketiadaan parameter, satu
+       bentuk kanonis dengan setOnuPage: page=1 eksplisit lama
+       hidup berdampingan dengan bentuk tanpa parameter untuk
+       keadaan yang sama (putaran 285). */
+    const canonPage = canonicalPageParam(params.get("page"));
+    if (canonPage > 1) p.set("page", String(canonPage));
     setParams(p, { replace: true });
   };
   /* Nilai tab lama "hapus" dan nilai tak dikenal
      dikanonisasi ke bentuk yang tampil (delete / tanpa
      parameter): alamat tidak boleh mengaku tab lain dari
-     yang dibuka (putaran 271). */
+     yang dibuka (putaran 271). Kunci asing ikut dibuang
+     (whitelist seperti Detail OLT putaran 273).
+     Whitelist kini {tab, olt, range, page}: konteks
+     grafik hidup di alamat supaya refresh dan pulang
+     dari tab Delete tidak membuangnya (putaran 283,
+     memperluas putaran 275 yang hanya mematok tab).
+     olt dinilai bentuk kanonis id, range anggota
+     HISTORY_RANGES (24h = tanpa parameter), page
+     1..10000 seperti daftar OLT. */
   useEffect(() => {
     const canonical = tab === "delete" ? "delete" : null;
-    if (tabParam !== canonical) {
-      const p = new URLSearchParams(params);
-      if (canonical === null) p.delete("tab"); else p.set("tab", canonical);
+    const p = new URLSearchParams();
+    if (canonical !== null) p.set("tab", canonical);
+    const oltCanon = canonicalIdParam(params.get("olt"));
+    if (oltCanon !== "") p.set("olt", oltCanon);
+    const rangeRaw = params.get("range");
+    if (rangeRaw !== null && rangeRaw !== "24h" && RANGES.some((r) => r.value === rangeRaw)) p.set("range", rangeRaw);
+    const canonPage = canonicalPageParam(params.get("page"));
+    if (canonPage > 1) p.set("page", String(canonPage));
+    if (params.toString() !== p.toString()) {
       setParams(p, { replace: true });
     }
   }, [params, tab, tabParam, setParams]);
+  /* Keadaan form hapus manual hidup di halaman, bukan di
+     GraphCard: pindah tab tidak lagi membuangnya
+     (putaran 285). */
+  const [deleteStates, setDeleteStates] = useState<Record<Kind, DeleteCardState>>({
+    traffic: EMPTY_DELETE_STATE, signal: EMPTY_DELETE_STATE,
+  });
   const stats = useQuery({
     queryKey: ["graph-data", "stats"],
     queryFn: () => api<Stat[]>("/api/settings/graph-data/stats"),
     enabled: tab === "delete",
+    /* Statistik dan retensi menyegar semenit seperti tab
+       Charts (putaran 291): angka baris dan nilai retensi
+       yang membeku terbaca sebagai keadaan kini padahal
+       sampler dan operator lain terus mengubahnya. */
+    refetchInterval: 60_000,
   });
   const retention = useQuery({
     queryKey: ["graph-data", "retention"],
     queryFn: () => api<Retention>("/api/settings/graph-data/retention"),
     enabled: tab === "delete",
+    refetchInterval: 60_000,
   });
-  const olts = useQuery({ queryKey: ["olts"], queryFn: () => api<Olt[]>("/api/olts") });
+  /* Daftar OLT menyegar semenit seperti statistik dan
+     retensi (putaran 297): penilaian OLT basi di kartu
+     hapus dan pilihan select-nya lama membeku selagi tab
+     Hapus terbuka, jadi OLT yang terhapus operator lain
+     tetap tampil sebagai pilihan kini. */
+  const olts = useQuery({ queryKey: ["olts"], queryFn: () => apiList<Olt>("/api/olts"), refetchInterval: 60_000 });
   const failed = stats.error ?? retention.error ?? olts.error;
   // Galat penyegaran latar tidak menghapus data lama: ErrorState penuh
   // hanya bila query inti yang gagal belum pernah memberi data.
@@ -1533,6 +1946,50 @@ export function GraphData() {
   const failedWithoutData =
     (stats.isError && !stats.data) || (retention.isError && !retention.data);
   const stale = (stats.isError && !!stats.data) || (retention.isError && !!retention.data) || (olts.isError && !!olts.data);
+  /* Try Again daftar OLT tab Charts yang berhasil melepas
+     keadaan galat atau banner basi dari DOM bersama tombol
+     yang terfokus, jadi fokus jatuh ke body tepat saat
+     grafik pulih; pindah ke select OLT, kontrol pertama
+     tab Charts, ditunda satu frame; Try Again yang gagal
+     lagi tetap dipulihkan Button ke tombolnya sendiri
+     (pola Speed Profile putaran 506, putaran 507). */
+  const retryOlts = async () => {
+    const r = await olts.refetch();
+    if (!r.isError) requestAnimationFrame(() => focusFirstVisible("main select"));
+  };
+  /* Try Again tab Hapus yang berhasil melepas keadaan galat
+     atau banner basi dari DOM bersama tombol yang terfokus,
+     jadi fokus jatuh ke body tepat saat kartu pulih; pindah
+     ke kontrol aktif pertama tab Hapus (select retensi bagi
+     Superadmin, isian tanggal pertama bila select itu mati
+     untuk peran lain), ditunda satu frame. Tiga query dinilai
+     bersama: pemulihan sebagian yang melepas tombolnya
+     (statistik dan retensi pulih, daftar OLT masih gagal)
+     tetap memindahkan fokus, sedangkan Try Again yang masih
+     tampil dipulihkan Button ke tombolnya sendiri sehingga
+     fokus tidak lagi di body dan tidak diganggu di sini
+     (pola tab Charts putaran 507, putaran 512). */
+  const retryDeleteTab = async () => {
+    await Promise.all([stats.refetch(), retention.refetch(), olts.refetch()]);
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        focusFirstVisible("main select:not([disabled]), main input:not([disabled])");
+      }
+    });
+  };
+  /* Try Again catatan pilihan OLT di kartu hapus yang
+     berhasil melepas catatan itu dari DOM bersama tombol
+     yang terfokus, kelas cacat yang sama; tujuannya kontrol
+     aktif pertama tab Hapus seperti retryDeleteTab, dan
+     Try Again yang gagal lagi tidak diganggu (putaran 513). */
+  const retryDeleteOlts = async () => {
+    await olts.refetch();
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body) {
+        focusFirstVisible("main select:not([disabled]), main input:not([disabled])");
+      }
+    });
+  };
 
   return (
     <>
@@ -1555,29 +2012,30 @@ export function GraphData() {
         olts.isPending ? (
           <GraphTabSkeleton />
         ) : olts.isError && !olts.data ? (
-          <ErrorState page message={olts.error.message} onRetry={() => olts.refetch()} retryBusy={olts.isFetching} />
+          <ErrorState page message={olts.error.message} onRetry={retryOlts} retryBusy={olts.isFetching} />
         ) : (
           <>
-            {olts.isError && <StaleBanner className="mb-6" onRetry={() => olts.refetch()} busy={olts.isFetching} />}
-            <GraphCharts olts={olts.data ?? []} />
+            {olts.isError && <StaleBanner className="mb-6" onRetry={retryOlts} busy={olts.isFetching} />}
+            <MasterListNote list={olts.data} noun="OLTs" hint={null} className="mb-6" />
+            <GraphCharts olts={olts.data?.items ?? []} oltsTruncated={!!olts.data?.truncated} />
           </>
         )
       ) : stats.isPending || retention.isPending || olts.isPending ? (
-        <DeleteTabSkeleton isSuperadmin={me.role === "superadmin"} />
+        <DeleteTabSkeleton isSuperadmin={roleIs(me.role, "superadmin")} />
       ) : failedWithoutData || !retention.data || !stats.data ? (
-        <ErrorState page message={failed?.message ?? "Failed to load"} onRetry={() => {
-          stats.refetch(); retention.refetch(); olts.refetch();
-        }} retryBusy={stats.isFetching || retention.isFetching || olts.isFetching} />
+        <ErrorState page message={failed?.message ?? "Failed to load"} onRetry={retryDeleteTab} retryBusy={stats.isFetching || retention.isFetching || olts.isFetching} />
       ) : (
         <>
-          {stale && <StaleBanner className="mb-6" onRetry={() => { stats.refetch(); retention.refetch(); olts.refetch(); }} busy={stats.isFetching || retention.isFetching || olts.isFetching} />}
+          {stale && <StaleBanner className="mb-6" onRetry={retryDeleteTab} busy={stats.isFetching || retention.isFetching || olts.isFetching} />}
           <div data-graph-grid className={cardGrid2}>
             {(["traffic", "signal"] as Kind[]).map((kind) => (
               <GraphCard key={kind} kind={kind} retention={retention.data}
-                         stat={stats.data.find((row) => row.kind === kind)} olts={olts.data ?? []}
+                         state={deleteStates[kind]}
+                         setState={(fn) => setDeleteStates((all) => ({ ...all, [kind]: fn(all[kind]) }))}
+                         stat={stats.data.find((row) => row.kind === kind)} olts={olts.data?.items ?? []}
                          oltsError={olts.isError && !olts.data ? olts.error.message : null}
-                         onRetryOlts={() => olts.refetch()} oltsFetching={olts.isFetching}
-                         isSuperadmin={me.role === "superadmin"} />
+                         onRetryOlts={retryDeleteOlts} oltsFetching={olts.isFetching} oltsTruncated={listTruncation(olts.data)}
+                         isSuperadmin={roleIs(me.role, "superadmin")} />
             ))}
           </div>
         </>

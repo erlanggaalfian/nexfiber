@@ -2,13 +2,18 @@ import re
 import time
 from datetime import UTC, datetime
 
-from sqlalchemy import func, select, text
+from sqlalchemy import func, literal, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.exceptions import AppError, NotFoundError, ValidationAppError, UnauthorizedError, seconds_phrase
+from app.core.exceptions import AppError, NotFoundError, ValidationAppError, UnauthorizedError, db_safe_text, seconds_phrase
 from app.core.payload_int import safe_float
 from app.core.rbac import SUPERADMIN
-from app.core.security import create_access_token, hash_password, verify_password
+from app.core.serial import ascii_lower, ascii_lower_sql
+from app.core.security import (
+    create_access_token,
+    hash_password_async,
+    verify_password_async,
+)
 from app.models.setting import Setting
 from app.models.user import User
 from app.repositories.activity_log_repo import log_activity
@@ -179,33 +184,66 @@ async def is_token_jti_recorded(db: AsyncSession, key: str, jti: str) -> bool:
     return isinstance(exp, (int, float)) and exp > datetime.now(UTC).timestamp()
 
 
-def _revocation_from_values(values: dict, user_id: int,
-                            jti: str | None) -> tuple[bool, float | None]:
-    """(jti tercabut, epoch logout) dari nilai dua baris settings revokasi.
+def _revocation_from_scalars(exp, epoch_raw) -> tuple[bool, float | None]:
+    """(jti tercabut, epoch logout) dari dua skalar revokasi.
 
     Satu definisi parse untuk token_revocation_state dan
-    user_and_revocation_state. Nilai baris yang bukan dict (suntingan
-    manual/korupsi JSONB) diperlakukan sebagai tidak ada revokasi,
-    bukan meledakkan jalur autentikasi tiap request: bentuk lama
-    `(value or {}).get(...)` melempar AttributeError untuk nilai
-    list/string sehingga satu baris rusak membuat semua request
-    terautentikasi menjawab 500. jti hanya tercabut bila exp-nya
-    angka dan masih di masa depan; epoch hanya angka."""
-    revoked_raw = values.get(REVOKED_TOKENS_KEY)
-    revoked_map = revoked_raw if isinstance(revoked_raw, dict) else {}
-    revoked = False
-    if jti is not None:
-        exp = revoked_map.get(jti)
-        revoked = isinstance(exp, (int, float)) \
-            and exp > datetime.now(UTC).timestamp()
-    epoch_raw_map = values.get(REVOKED_BEFORE_KEY)
-    epoch_map = epoch_raw_map if isinstance(epoch_raw_map, dict) else {}
-    epoch_raw = epoch_map.get(str(user_id))
+    user_and_revocation_state, yang kini mengekstrak skalarnya di
+    SQL (putaran 459). jti hanya tercabut bila exp-nya angka dan
+    masih di masa depan; epoch hanya angka. Skalar bukan angka
+    (string/objek hasil suntingan manual, kunci absen) berarti
+    tidak ada revokasi, bukan galat jalur autentikasi."""
+    revoked = isinstance(exp, (int, float)) \
+        and exp > datetime.now(UTC).timestamp()
     # safe_float seperti revocation_epoch: epoch raksasa bukan
     # galat server di jalur autentikasi (putaran 148).
     epoch = safe_float(epoch_raw) \
         if isinstance(epoch_raw, (int, float)) else None
     return revoked, epoch
+
+
+def _revocation_from_values(values: dict, user_id: int,
+                            jti: str | None) -> tuple[bool, float | None]:
+    """(jti tercabut, epoch logout) dari nilai dua baris settings revokasi.
+
+    Nilai baris yang bukan dict (suntingan manual/korupsi JSONB)
+    diperlakukan sebagai tidak ada revokasi, bukan meledakkan
+    jalur autentikasi tiap request: bentuk lama
+    `(value or {}).get(...)` melempar AttributeError untuk nilai
+    list/string sehingga satu baris rusak membuat semua request
+    terautentikasi menjawab 500."""
+    revoked_raw = values.get(REVOKED_TOKENS_KEY)
+    revoked_map = revoked_raw if isinstance(revoked_raw, dict) else {}
+    epoch_raw_map = values.get(REVOKED_BEFORE_KEY)
+    epoch_map = epoch_raw_map if isinstance(epoch_raw_map, dict) else {}
+    return _revocation_from_scalars(
+        revoked_map.get(jti) if jti is not None else None,
+        epoch_map.get(str(user_id)))
+
+
+def _revoked_exp_expr(jti: str):
+    """Subquery skalar exp jti tercabut: `value -> jti` saja.
+
+    Bentuk lama memilih seluruh dict JSONB baris revokasi pada
+    tiap request terautentikasi lalu membaca satu kunci di
+    Python (putaran 459): dict itu tumbuh mengikuti jumlah
+    logout dalam umur token 8 jam (prune hanya saat penulisan),
+    jadi transfer dan parse JSONB-nya dibayar semua pengguna
+    untuk dua kunci. Ekstraksi di SQL mengembalikan skalar
+    JSONB-nya saja (angka/string/objek apa adanya, kunci absen
+    atau baris absen = NULL), parse _revocation_from_scalars
+    tidak berubah."""
+    return (select(Setting.value.op("->")(jti))
+            .where(Setting.key == REVOKED_TOKENS_KEY)
+            .scalar_subquery())
+
+
+def _epoch_expr(user_id: int):
+    """Subquery skalar epoch logout pengguna: `value -> user_id`
+    saja, alasan yang sama dengan _revoked_exp_expr."""
+    return (select(Setting.value.op("->")(str(user_id)))
+            .where(Setting.key == REVOKED_BEFORE_KEY)
+            .scalar_subquery())
 
 
 async def token_revocation_state(
@@ -218,13 +256,12 @@ async def token_revocation_state(
     kunci memberi jawaban yang sama; semantik tiap bagian tidak berubah
     (jti hanya tercabut bila exp-nya masih di masa depan, epoch hanya
     angka). jti None berarti token tanpa klaim jti: bagian jti selalu
-    False, epoch tetap dibaca."""
-    rows = (await db.execute(
-        select(Setting.key, Setting.value).where(
-            Setting.key.in_([REVOKED_TOKENS_KEY, REVOKED_BEFORE_KEY]))
-    )).all()
-    return _revocation_from_values(
-        {key: value for key, value in rows}, user_id, jti)
+    False tanpa subquery barisnya, epoch tetap dibaca. Kedua nilai
+    diekstrak sebagai skalar di SQL (putaran 459), bukan dict utuh."""
+    exp_expr = _revoked_exp_expr(jti) if jti is not None else literal(None)
+    exp, epoch_raw = (await db.execute(
+        select(exp_expr, _epoch_expr(user_id)))).one()
+    return _revocation_from_scalars(exp, epoch_raw)
 
 
 async def user_and_revocation_state(
@@ -237,24 +274,20 @@ async def user_and_revocation_state(
     Keduanya selalu dibaca bersamaan dan tidak saling bergantung,
     jadi satu SELECT membawa entitas User plus dua subquery skalar
     PK settings revokasi; semantiknya sama persis dengan dua
-    pembacaan lama (pengguna hilang -> (None, False, None), parse
-    revokasi lewat _revocation_from_values yang sama). Urutan
+    pembacaan lama (pengguna hilang -> (None, False, None)).
+    Subquery itu mengekstrak satu kunci JSONB di SQL (putaran
+    459), bukan membawa dict revokasi utuh yang tumbuh mengikuti
+    jumlah logout; pemanggil tanpa jti (gerbang/revalidasi SSE)
+    tidak membayar subquery baris jti sama sekali. Urutan
     penilaian galat tetap milik pemanggil (deps)."""
-    revoked_value = (select(Setting.value)
-                     .where(Setting.key == REVOKED_TOKENS_KEY)
-                     .scalar_subquery())
-    epoch_value = (select(Setting.value)
-                   .where(Setting.key == REVOKED_BEFORE_KEY)
-                   .scalar_subquery())
+    exp_expr = _revoked_exp_expr(jti) if jti is not None else literal(None)
     row = (await db.execute(
-        select(User, revoked_value, epoch_value)
+        select(User, exp_expr, _epoch_expr(user_id))
         .where(User.id == user_id))).one_or_none()
     if row is None:
         return None, False, None
-    user, revoked_raw, epoch_raw = row
-    revoked, epoch = _revocation_from_values(
-        {REVOKED_TOKENS_KEY: revoked_raw, REVOKED_BEFORE_KEY: epoch_raw},
-        user_id, jti)
+    user, exp, epoch_raw = row
+    revoked, epoch = _revocation_from_scalars(exp, epoch_raw)
     return user, revoked, epoch
 
 MAX_FAILS = 5
@@ -272,8 +305,20 @@ _MAX_FAIL_KEYS = 5000
 # Hash argon2 format valid yang dipakai sebagai "pengganti" saat user tidak ada
 # atau nonaktif: verify_password tetap dijalankan dengan biaya yang sama,
 # supaya waktu respons tidak membocorkan ada/tidaknya akun (timing oracle).
-# Dibuat sekali saat import, bukan per login, dan bukan hash akun nyata mana pun.
-_DUMMY_HASH = hash_password("nexfiber-dummy-password-yang-bukan-akun-nyata")
+# Konstanta, bukan hash_password() saat import (putaran 468 E):
+# bentuk lama membayar satu argon2 penuh (self-time import
+# auth_service terukur sekitar 220 ms) pada tiap proses API dan
+# tiap koleksi tes untuk nilai yang tidak pernah berubah selama
+# proses hidup. Parameternya (m=65536, t=3, p=4) sama persis
+# dengan PasswordHasher aktif di core.security, jadi biaya
+# verify dummy tetap setara verify akun nyata; tes putaran 468
+# gagal bila default hasher berubah dan konstanta ini harus
+# dibuat ulang. Plaintext-nya acak dan tidak disimpan di mana
+# pun, jadi kandidat apa pun tidak pernah cocok dengannya dan
+# ini bukan hash akun nyata mana pun.
+_DUMMY_HASH = (
+    "$argon2id$v=19$m=65536,t=3,p=4$6uafjmU+V7VvNUQcnJStBQ"
+    "$VU+eEPURNzozaHOwTcgU9Aa1Kecu72xUGoA6qEXYId8")
 
 # ponytail: in-memory, valid for the single uvicorn process install.sh runs; move to a DB
 # table if the API ever runs multiple workers. Keterbatasan yang tersisa: lockout
@@ -281,6 +326,14 @@ _DUMMY_HASH = hash_password("nexfiber-dummy-password-yang-bukan-akun-nyata")
 # (kunci (ip, username) tetap membatasi per username, tapi penyerang bisa mengunci
 # akun korban yang berbagi IP egress). Ini bukan pengganti rate-limit per akun di DB.
 _fails: dict[tuple[str, str], list[float]] = {}
+# Percobaan yang sedang berjalan per kunci (putaran 626): cek
+# lockout yang hanya menghitung kegagalan tercatat dilalui
+# seluruh ledakan percobaan bersamaan sebelum satu pun
+# kegagalan tercatat sesudah await verify, jadi MAX_FAILS
+# tidak membatasi tebakan bersamaan sama sekali. Reservasi
+# ini dihitung pada cek yang sama dan dilepas di finally;
+# entri hanya hidup selama percobaannya berjalan.
+_pending_attempts: dict[tuple[str, str], int] = {}
 
 class TooManyAttempts(AppError):
     status_code = 429
@@ -341,9 +394,13 @@ def _lockout_error(key: tuple[str, str]) -> TooManyAttempts:
     dan tanpa Retry-After klien tidak punya cara menampilkan hitung
     mundur. Kontrak TooManyRequestsError mewajibkan header itu."""
     fails = _recent_fails(key)
-    sisa = WINDOW_S
-    if fails:
+    if len(fails) >= MAX_FAILS:
         sisa = max(1, int(WINDOW_S - (time.monotonic() - min(fails))) + 1)
+    else:
+        # Tertahan reservasi percobaan berjalan, bukan jendela
+        # kegagalan penuh: percobaan itu selesai hitungan detik,
+        # jadi Retry-After jendela penuh berbohong (626).
+        sisa = 1
     return TooManyAttempts(
         f"Too many failed attempts. Try again in {seconds_phrase(sisa)}",
         headers={"Retry-After": str(sisa)})
@@ -380,6 +437,28 @@ def _record_fail(key: tuple[str, str]) -> None:
             return
     _fails.setdefault(key, []).append(time.monotonic())
 
+
+def _reserve_attempt(key: tuple[str, str]) -> bool:
+    """Pesan satu slot percobaan, atau False bila lockout penuh.
+
+    Kegagalan tercatat plus percobaan berjalan dinilai bersama
+    (626): tanpa reservasi, ledakan bersamaan semuanya lolos
+    cek sebelum kegagalan pertama tercatat sesudah verify.
+    Pemanggil wajib _release_attempt di finally."""
+    if len(_recent_fails(key)) + _pending_attempts.get(key, 0) \
+            >= MAX_FAILS:
+        return False
+    _pending_attempts[key] = _pending_attempts.get(key, 0) + 1
+    return True
+
+
+def _release_attempt(key: tuple[str, str]) -> None:
+    sisa = _pending_attempts.get(key, 0) - 1
+    if sisa > 0:
+        _pending_attempts[key] = sisa
+    else:
+        _pending_attempts.pop(key, None)
+
 async def _log_login(db: AsyncSession, *, username: str, user: User | None,
                      success: bool, ip: str | None) -> None:
     """Login (berhasil/gagal) dicatat tanpa password. Commit dilakukan pemanggil
@@ -402,7 +481,9 @@ def _normalize_username(value: object) -> str:
     bukan teks menjadi string kosong (tidak pernah cocok akun mana pun),
     bukan AttributeError 500.
     """
-    return value.strip().lower() if isinstance(value, str) else ""
+    # ascii_lower, bukan str.lower() (putaran 669, pola skema
+    # login): K tidak boleh menjadi k pada lookup/lockout.
+    return ascii_lower(value.strip()) if isinstance(value, str) else ""
 
 
 async def login(db: AsyncSession, username: str, password: str, ip: str) -> str:
@@ -419,33 +500,54 @@ async def login(db: AsyncSession, username: str, password: str, ip: str) -> str:
         # dan login meledak TypeError 500 (putaran 139).
         ip = "-"
     key = (ip, username)
-    if len(_recent_fails(key)) >= MAX_FAILS:
+    if not _reserve_attempt(key):
         await _log_login(db, username=username, user=None, success=False, ip=ip)
         await db.commit()
         raise _lockout_error(key)
-    user = await db.scalar(
-        select(User).where(User.username == username, User.deleted_at.is_(None))
-    )
-    if user is None or not user.is_active:
-        # Timing oracle: jalankan verify_password dengan biaya argon2 yang sama
-        # terhadap hash dummy, supaya "user tidak ada / nonaktif" tidak lebih
-        # cepat dari "password salah". Pesan gagalnya pun sama persis.
-        verify_password(candidate, _DUMMY_HASH)
-        _record_fail(key)
-        await _log_login(db, username=username, user=user, success=False, ip=ip)
+    try:
+        # Lipatan ASCII cermin indeks unik parsial
+        # uq_users_username_active (putaran 526, bentuk ASCII
+        # putaran 670): baris warisan berhuruf besar dari setup lama
+        # yang menyimpan apa adanya tidak pernah cocok perbandingan
+        # persis melawan masukan yang sudah dinormalisasi huruf
+        # kecil, jadi pemiliknya terkunci di luar selamanya.
+        # Bukan func.lower: lower() Postgres memetakan K menjadi
+        # k sehingga baris warisan "Kadmin" cocok login "kadmin".
+        # Username ber-NUL/surogat tunggal (escape JSON \u0000
+        # lolos skema login) tidak mungkin cocok akun mana pun
+        # dan parameter teksnya ditolak Postgres (22021) atau
+        # gagal dikodekan driver: lookup-nya dilewati dan jalur
+        # user-tidak-ada di bawah menjawab 401 yang sama sesudah
+        # verify dummy, bukan 500 tanpa catatan lockout/audit
+        # (putaran 642; sisi log sudah dibersihkan putaran 287).
+        # db_safe_text mengembalikan objek yang sama hanya untuk
+        # teks yang pasti bisa disimpan/dicari di Postgres.
+        user = await db.scalar(
+            select(User).where(ascii_lower_sql(User.username) == username,
+                               User.deleted_at.is_(None))
+        ) if db_safe_text(username) is username else None
+        if user is None or not user.is_active:
+            # Timing oracle: jalankan verify_password dengan biaya argon2 yang sama
+            # terhadap hash dummy, supaya "user tidak ada / nonaktif" tidak lebih
+            # cepat dari "password salah". Pesan gagalnya pun sama persis.
+            await verify_password_async(candidate, _DUMMY_HASH)
+            _record_fail(key)
+            await _log_login(db, username=username, user=user, success=False, ip=ip)
+            await db.commit()
+            raise UnauthorizedError("Incorrect username or password")
+        verified = await verify_password_async(candidate, user.password_hash)
+        if not password_is_text or not verified:
+            _record_fail(key)
+            await _log_login(db, username=username, user=user, success=False, ip=ip)
+            await db.commit()
+            raise UnauthorizedError("Incorrect username or password")
+        _fails.pop(key, None)
+        user.last_login_at = datetime.now(UTC)
+        await _log_login(db, username=username, user=user, success=True, ip=ip)
         await db.commit()
-        raise UnauthorizedError("Incorrect username or password")
-    verified = verify_password(candidate, user.password_hash)
-    if not password_is_text or not verified:
-        _record_fail(key)
-        await _log_login(db, username=username, user=user, success=False, ip=ip)
-        await db.commit()
-        raise UnauthorizedError("Incorrect username or password")
-    _fails.pop(key, None)
-    user.last_login_at = datetime.now(UTC)
-    await _log_login(db, username=username, user=user, success=True, ip=ip)
-    await db.commit()
-    return create_access_token(user.id, user.role, user.password_hash)
+        return create_access_token(user.id, user.role, user.password_hash)
+    finally:
+        _release_attempt(key)
 
 async def _log_change_password_failure(db: AsyncSession, user: User,
                                        ip: str, reason: str) -> None:
@@ -499,51 +601,57 @@ async def change_password(db: AsyncSession, user: User, old_password: str,
         # nilai yang sama akan masuk kolom INET log audit
         # (putaran 145).
         ip = "-"
-    key = (ip, user.username)
-    if len(_recent_fails(key)) >= MAX_FAILS:
+    # Kunci lockout bentuk kanonis yang sama dengan login
+    # (putaran 526): username warisan berhuruf besar sebelumnya
+    # membagi penghitung gagal antara login dan ganti password.
+    key = (ip, _normalize_username(user.username))
+    if not _reserve_attempt(key):
         await _log_change_password_failure(db, user, ip, "lockout")
         await db.commit()
         raise _lockout_error(key)
-    # Kunci baris user FOR UPDATE sebelum verifikasi (putaran
-    # 274): reset kata sandi manager mengunci baris yang sama
-    # (_lock_user_rows), jadi tepat satu dari keduanya menang.
-    # Tanpa kunci, ganti kata sandi yang lolos verifikasi atas
-    # hash lama menulis hash barunya sesudah reset manager
-    # commit dan membatalkan kata sandi sementara manager
-    # diam-diam. populate_existing menyegarkan objek deps ke
-    # hash terkini sesudah kunci dipegang. Sesi non-Postgres
-    # (fake tes) memakai objek yang diteruskan.
-    bind = getattr(db, "bind", None)
-    if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
-        locked = await db.scalar(
-            select(User).where(User.id == user.id)
-            .with_for_update()
-            .execution_options(populate_existing=True))
-        if locked is None or locked.deleted_at is not None\
-                or not locked.is_active:
+    try:
+        # Kunci baris user FOR UPDATE sebelum verifikasi (putaran
+        # 274): reset kata sandi manager mengunci baris yang sama
+        # (_lock_user_rows), jadi tepat satu dari keduanya menang.
+        # Tanpa kunci, ganti kata sandi yang lolos verifikasi atas
+        # hash lama menulis hash barunya sesudah reset manager
+        # commit dan membatalkan kata sandi sementara manager
+        # diam-diam. populate_existing menyegarkan objek deps ke
+        # hash terkini sesudah kunci dipegang. Sesi non-Postgres
+        # (fake tes) memakai objek yang diteruskan.
+        bind = getattr(db, "bind", None)
+        if getattr(getattr(bind, "dialect", None), "name", None) == "postgresql":
+            locked = await db.scalar(
+                select(User).where(User.id == user.id)
+                .with_for_update()
+                .execution_options(populate_existing=True))
+            if locked is None or locked.deleted_at is not None\
+                    or not locked.is_active:
+                raise UnauthorizedError("Current password is incorrect")
+            user = locked
+        if not await verify_password_async(old_password, user.password_hash):
+            _record_fail(key)
+            await _log_change_password_failure(db, user, ip, "wrong_old_password")
+            await db.commit()
+            # A wrong current password is a credential failure, not a
+            # malformed request: 401 like login (UnauthorizedError),
+            # not 422 (round 247). The frontend exempts this endpoint
+            # from the 401 login redirect because the session is still
+            # valid; the form shows this message in place.
             raise UnauthorizedError("Current password is incorrect")
-        user = locked
-    if not verify_password(old_password, user.password_hash):
-        _record_fail(key)
-        await _log_change_password_failure(db, user, ip, "wrong_old_password")
+        if await verify_password_async(new_password, user.password_hash):
+            await _log_change_password_failure(db, user, ip, "same_password")
+            await db.commit()
+            raise ValidationAppError("New password must not be the same as the current password")
+        _fails.pop(key, None)
+        user.password_hash = await hash_password_async(new_password)
+        user.must_change_password = False
+        await log_activity(db, action="user.change_password", entity_type="user",
+                           entity_id=str(user.id), success=True, user_id=user.id,
+                           ip_address=ip if ip != "-" else None)
         await db.commit()
-        # A wrong current password is a credential failure, not a
-        # malformed request: 401 like login (UnauthorizedError),
-        # not 422 (round 247). The frontend exempts this endpoint
-        # from the 401 login redirect because the session is still
-        # valid; the form shows this message in place.
-        raise UnauthorizedError("Current password is incorrect")
-    if verify_password(new_password, user.password_hash):
-        await _log_change_password_failure(db, user, ip, "same_password")
-        await db.commit()
-        raise ValidationAppError("New password must not be the same as the current password")
-    _fails.pop(key, None)
-    user.password_hash = hash_password(new_password)
-    user.must_change_password = False
-    await log_activity(db, action="user.change_password", entity_type="user",
-                       entity_id=str(user.id), success=True, user_id=user.id,
-                       ip_address=ip if ip != "-" else None)
-    await db.commit()
+    finally:
+        _release_attempt(key)
 
 async def needs_setup(db: AsyncSession) -> bool:
     # Semua baris pengguna dihitung, termasuk yang ter-soft-delete
@@ -579,7 +687,7 @@ async def setup(db: AsyncSession, username: str, full_name: str, password: str) 
     await db.execute(text("SELECT pg_advisory_xact_lock(hashtext('nexfiber_setup'))"))
     if not await needs_setup(db):
         raise NotFoundError("Not found")
-    user = User(username=username, full_name=full_name, password_hash=hash_password(password),
+    user = User(username=username, full_name=full_name, password_hash=await hash_password_async(password),
                 role=SUPERADMIN, last_login_at=datetime.now(UTC))
     db.add(user)
     await db.flush()

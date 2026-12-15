@@ -34,8 +34,28 @@ async def get_current_user(
             or (method == "POST" and path == "/api/auth/logout")
     return await _user_from_token(db, token, enforce_must_change=not exempt)
 
+async def get_logout_user(
+    token: str = Depends(oauth2_scheme), db: AsyncSession = Depends(get_db),
+) -> User:
+    """Pengguna untuk POST /api/auth/logout (putaran 328 F328-1).
+
+    Logout idempoten: token yang sudah tercabut oleh logout
+    sebelumnya (jti tercatat / epoch pencabutan) tetap diterima
+    khusus di endpoint ini supaya klik ganda, retry jaringan,
+    dan tab kedua menjawab 204 seperti janji docstring logout,
+    bukan 401 dari gerbang revokasi yang baru saja dicatat
+    logout pertama. Yang tetap ditegakkan: tanda tangan dan
+    kedaluwarsa token (decode), pengguna ada dan aktif, dan
+    klaim ph cocok (token mati karena ganti password bukan
+    sesi yang bisa di-logout). Pencabutan yang dicatat ulang
+    oleh logout kedua tidak berbahaya: jti yang sama tercatat
+    lagi dan epoch hanya maju."""
+    return await _user_from_token(db, token, allow_revoked=True)
+
+
 async def _user_from_token(db: AsyncSession, token: str,
-                           enforce_must_change: bool = False) -> User:
+                           enforce_must_change: bool = False,
+                           allow_revoked: bool = False) -> User:
     try:
         payload = decode_access_token(token)
         user_id = token_user_id(payload)
@@ -76,10 +96,13 @@ async def _user_from_token(db: AsyncSession, token: str,
     # bukan hanya token yang persis di-logout.
     # Kedua baris settings itu sudah terbaca bersama baris User di
     # atas (satu statement), bukan lookup terpisah per request.
-    if jti_revoked:
+    # allow_revoked hanya untuk logout (get_logout_user):
+    # token tercabut oleh logout sebelumnya diterima di sana
+    # supaya pengulangan logout menjawab 204 (F328-1).
+    if jti_revoked and not allow_revoked:
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Token is no longer valid (logout)")
-    if auth_service.token_revoked_by_epoch(payload, epoch):
+    if not allow_revoked and auth_service.token_revoked_by_epoch(payload, epoch):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Token is no longer valid (logout)")
     if enforce_must_change and user.must_change_password:

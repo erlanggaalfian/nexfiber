@@ -43,8 +43,14 @@ REDACTED = "[REDACTED]"
 # persis dengan "?token=...": ejaan kunci sensitif menerima
 # bentuk percent-encoded per huruf supaya sensor tidak bisa
 # dilewati hanya dengan meng-encode satu huruf kunci
-# (putaran 268). Tanda "=" sendiri tidak ikut di-encode:
-# pemisah kunci-nilai pada penguraian query adalah "=" harfiah.
+# (putaran 268). Pemisah "=" yang ikut ter-encode
+# ("token%3D<nilai>", putaran 652) memang tidak mencapai
+# handler sebagai parameter token, tetapi nilai rahasianya
+# tetap tercatat utuh di log akses, jadi pemisah ter-encode
+# itu disensor sama seperti "=" harfiah. Jangkar [?&] dan
+# larangan "=" pada awalan kunci menjaga nilai parameter
+# lain yang kebetulan memuat teks "token%3D..." tidak ikut
+# tersensor.
 def _encoded_word(word: str) -> str:
     return "".join(
         f"(?:{re.escape(ch)}|%{ord(ch):02x})" for ch in word)
@@ -55,8 +61,8 @@ _TOKEN_PARAM = re.compile(
     + _encoded_word("_") + r")?" + _encoded_word("token")
     + r"|" + _encoded_word("details")
     + r"|" + _encoded_word("reason")
-    + r")=)[^&#]*", re.IGNORECASE)
-_VPN_CERT_PREFIX = "/api/vpn-cert/"
+    + r")(?:=|%3d))[^&#]*", re.IGNORECASE)
+_VPN_CERT_SEGMENT = "vpn-cert"
 
 
 def redact_path_with_query(path: str) -> str:
@@ -64,14 +70,51 @@ def redact_path_with_query(path: str) -> str:
     if not isinstance(path, str) or not path:
         return path
     redacted = _TOKEN_PARAM.sub(r"\g<1>" + REDACTED, path)
-    # Token sertifikat adalah segmen path terakhir sesudah nama
-    # berkas; nama berkas dipertahankan supaya log tetap berguna
-    # untuk operasi (berkas apa yang diunduh), tokennya tidak.
+    # Token sertifikat adalah segmen path sesudah nama berkas;
+    # nama berkas dipertahankan supaya log tetap berguna untuk
+    # operasi (berkas apa yang diunduh), tokennya tidak. Semua
+    # segmen sesudah nama berkas disensor (putaran 300):
+    # bentuk menyimpang ber-garis-miring-akhir atau segmen
+    # ekstra menjawab 404 routing tetapi tetap tercatat di log
+    # akses, dan menyensor hanya segmen terakhir membocorkan
+    # token pada bentuk itu. Bentuk satu segmen yang bukan
+    # nama berkas sertifikat (.crt/.key) dinilai token.
+    # Segmen vpn-cert dinilai di mana pun dan tanpa peka huruf
+    # (putaran 570): awalan persis "/api/vpn-cert/" melewatkan
+    # bentuk menyimpang yang sama-sama tercatat utuh, mis.
+    # "/API/VPN-CERT/...", garis miring ganda, segmen titik,
+    # dan awalan ekstra, sehingga token berumur panjang yang
+    # sama bocor ke journal hanya karena bentuk URL-nya.
+    # Penyensoran berlebih pada path lain ber-segmen vpn-cert
+    # hanya mengorbankan keterbacaan log, bukan fungsi.
+    # Segmen dinilai sesudah percent-decoding satu lapis
+    # (putaran 640): uvicorn mencatat raw_path sedangkan
+    # routing menilai path ter-decode, jadi "vpn%2Dcert",
+    # "%76pn-cert", dan "vpn-cert%2F<file>%2F<token>" mencapai
+    # handler unduh yang sama (200) tetapi segmen mentahnya
+    # tidak pernah sama dengan "vpn-cert" dan tokennya
+    # tercatat utuh. Pemisah ter-encode (%2F) ikut menjadi
+    # pemisah segmen sesudah decode, sama seperti routing;
+    # path tanpa segmen vpn-cert ter-decode tidak disentuh.
     base, sep, _query = redacted.partition("?")
-    if base.startswith(_VPN_CERT_PREFIX):
-        head, slash, _token = base.rpartition("/")
-        if slash and head != _VPN_CERT_PREFIX.rstrip("/"):
-            redacted = head + slash + REDACTED + (sep + _query if sep else "")
+    segments = [part for segment in base.split("/")
+                for part in unquote(segment).split("/")]
+    for index, segment in enumerate(segments):
+        if segment.lower() != _VPN_CERT_SEGMENT:
+            continue
+        rest = segments[index + 1:]
+        nonempty = [part for part in rest if part]
+        if not nonempty:
+            break
+        prefix = "/".join(segments[:index + 1])
+        if nonempty[0].lower().endswith((".crt", ".key")):
+            kept = nonempty[0]
+            if len(nonempty) > 1:
+                kept = kept + "/" + REDACTED
+        else:
+            kept = REDACTED
+        redacted = prefix + "/" + kept + (sep + _query if sep else "")
+        break
     return redacted
 
 

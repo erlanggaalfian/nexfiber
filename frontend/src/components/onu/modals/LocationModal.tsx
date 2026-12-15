@@ -5,24 +5,35 @@
  *  daftar splitter disaring ke zone terpilih bila splitter-nya memang punya zone. */
 import { useState, type ReactNode } from "react";
 import { decimalInRange, decimalPlaces, parseDecimal } from "../../../lib/decimal";
+import { withinCodePoints } from "../../../lib/formSchemas";
 import type { LocationBody, OnuConfigOptions } from "../../../lib/onuActions";
 import { FilterStateNote } from "../../crud";
+import { NoticeBanner, splitterNameOf, zoneNameOf } from "../../data";
 import { ModalShell, Row, Select, field, type OptionsState, monoField, type SupportErrProps } from "./ModalShell";
 import { Button } from "../../ui/button";
 
 type Form = {
   zone_id: string; splitter_id: string; splitter_port: string;
-  customer_name: string; address: string; contact: string; latitude: string; longitude: string;
+  customer_name: string; customer_id: string; address: string; contact: string; latitude: string; longitude: string;
 };
 
 const str = (v: unknown) => (v === null || v === undefined ? "" : String(v));
 
 export function LocationModal(
-  { options, optionsState, current, busy, error, onClose, onSubmit, icon, supported, supportError, onRetrySupport, supportRetryBusy }:
+  { options, optionsState, current, deviceName, descriptionMeta, busy, error, onClose, onSubmit, icon, supported, supportError, onRetrySupport, supportRetryBusy }:
   SupportErrProps & {
     options: OnuConfigOptions | undefined;
     optionsState?: OptionsState;
     current: Partial<Record<keyof Form, unknown>>;
+    /** Nama dari OLT (bukan customer_name): hanya petunjuk,
+     *  tidak ikut tersimpan sebagai nama master (putaran 283). */
+    deviceName?: string | null;
+    /** Nilai hasil parse description device: kartu identitas
+     *  menampilkannya saat master kosong, jadi modal memberi
+     *  petunjuk setara untuk Address/Zone/Splitter supaya
+     *  isian kosong tidak terbaca tidak ada nilai (putaran
+     *  285). */
+    descriptionMeta?: { zone?: string | null; address?: string | null; splitter?: string | null } | null;
     busy?: boolean;
     error?: string | null;
     icon?: ReactNode;
@@ -32,13 +43,17 @@ export function LocationModal(
     onSubmit: (body: LocationBody) => void;
   },
 ) {
-  const [f, setF] = useState<Form>({
+  /* Baseline dibekukan saat modal dibuka (putaran 283):
+     refetch latar tidak menggeser dirty lokasi ini. */
+  const [initial] = useState<Form>(() => ({
     zone_id: str(current.zone_id), splitter_id: str(current.splitter_id),
     splitter_port: str(current.splitter_port),
-    customer_name: str(current.customer_name), address: str(current.address),
+    customer_name: str(current.customer_name), customer_id: str(current.customer_id),
+    address: str(current.address),
     contact: str(current.contact),
     latitude: str(current.latitude), longitude: str(current.longitude),
-  });
+  }));
+  const [f, setF] = useState<Form>(initial);
   const [geoMsg, setGeoMsg] = useState("");
   const [geoBusy, setGeoBusy] = useState(false);
   const set = (k: keyof Form, v: string) => setF((p) => ({ ...p, [k]: v }));
@@ -72,14 +87,31 @@ export function LocationModal(
      zone splitter, dan splitter tersimpan yang tidak ada lagi di
      daftar pilihan sesudah daftar termuat (putaran 265). */
   const optionsLoaded = options !== undefined && !optionsState?.isPending && !optionsState?.error;
-  const splitterMissing = optionsLoaded && f.splitter_id !== "" && picked === undefined;
+  /* Daftar zone/splitter config-options terplafon
+     MASTER_LIST_MAX (backend putaran 296): nilai di luar
+     baris termuat belum tentu hilang, jadi vonis hilang
+     hanya dari daftar utuh dan keadaan terpotong menahan
+     dengan sebab belum terverifikasi (putaran 303, pola
+     profil TR-069 putaran 299). */
+  const zonesTruncated = options?.zones_truncated === true;
+  const splittersTruncated = options?.splitters_truncated === true;
+  const splitterMissing = optionsLoaded && !splittersTruncated && f.splitter_id !== "" && picked === undefined;
+  const splitterUnverified = optionsLoaded && splittersTruncated && f.splitter_id !== "" && picked === undefined;
+  /* Zone terpilih yang terhapus sesudah daftar termuat
+     (putaran 299, pasangan splitterMissing): opsi cadangan
+     menampilkannya, tetapi tanpa penjaga ini PUT mengirim
+     zone_id mati menjadi galat umum sesudah Simpan. */
+  const zoneMissing = optionsLoaded && !zonesTruncated && f.zone_id !== ""
+    && !(options?.zones ?? []).some((z) => String(z.id) === f.zone_id);
+  const zoneUnverified = optionsLoaded && zonesTruncated && f.zone_id !== ""
+    && !(options?.zones ?? []).some((z) => String(z.id) === f.zone_id);
   /* Tempelan baru ke splitter berkapasitas belum diatur ditolak
      backend termasuk tanpa port (putaran 268); ONU yang sudah
      menempel di splitter itu dari sinkron perangkat tetap bisa
      disimpan untuk field tak terkait selama portnya tidak
      berubah, jadi penahan ini hanya untuk pindah splitter atau
      port terisi. */
-  const savedSplitterId = str(current.splitter_id);
+  const savedSplitterId = initial.splitter_id;
   const newAttach = f.splitter_id !== "" && f.splitter_id !== savedSplitterId;
   const capacityUnset = picked !== undefined && picked.ports === null
     && (f.splitter_port.trim() !== "" || newAttach);
@@ -124,26 +156,62 @@ export function LocationModal(
           ? "This splitter's capacity has not been set yet; set the splitter ratio first or select another splitter."
           : "This splitter's capacity has not been set yet; set the splitter ratio first or clear the port.")
         : undefined;
-  const zoneError = zoneMissingWithSplitter
-    ? "Select a zone: a splitter is attached, so the zone cannot be left empty."
-    : undefined;
+  const zoneError = zoneMissing
+    ? "The selected zone is no longer available. Select another zone or remove it."
+    : zoneUnverified
+      ? "The zone list is incomplete, so the selected zone could not be verified yet. Select a loaded zone or remove it."
+      : zoneMissingWithSplitter
+        ? "Select a zone: a splitter is attached, so the zone cannot be left empty."
+        : undefined;
   const splitterError = splitterMissing
     ? "The saved splitter is no longer available. Select another splitter or remove it."
-    : zoneMismatch
+    : splitterUnverified
+      ? "The splitter list is incomplete, so the saved splitter could not be verified yet. Select a loaded splitter or remove it."
+      : zoneMismatch
       ? `This splitter belongs to a different zone${pickedZoneName ? ` (${pickedZoneName})` : ""}, not the selected zone. Select that zone or another splitter.`
       : undefined;
   /* Karakter kontrol ditolak backend clean_optional_text
      untuk nama/alamat/kontak: alamat adalah textarea, jadi
      Enter atau tempelan multi-baris lama terkirim menjadi
      galat umum sesudah kirim (putaran 269, kelas yang sama
-     dengan Authorize putaran 268). */
-  const controlError = (v: string) => /[\u0000-\u001f\u007f]/.test(v)
+     dengan Authorize putaran 268). Gerbang menilai nilai
+     efektif yang benar-benar terkirim (text() men-trim):
+     kontrol di tepi nilai tersimpan warisan hilang oleh trim
+     itu dan backend menerimanya, jadi menahannya di sini
+     mengunci suntingan field lain tanpa sebab (putaran 277);
+     kontrol di tengah nilai ter-trim tetap ditahan karena
+     PUT penuh backend menilainya ulang menjadi 422. */
+  const controlError = (v: string) => /[\u0000-\u001f\u007f]/.test(v.trim())
     ? "Must not contain control characters or line breaks" : undefined;
-  const nameError = controlError(f.customer_name);
-  const addressError = controlError(f.address);
-  const contactError = controlError(f.contact);
+  /* Batas panjang backend (nama 255, alamat 500, kontak 100)
+     tampil sebagai galat isian, bukan atribut maxLength yang
+     memotong tempelan panjang diam-diam sebelum gerbang
+     sempat bersuara (putaran 277, kelas F276-2). Panjang
+     dinilai sesudah trim seperti gerbang service backend
+     dan modal External ID (putaran 273). Nilai tersimpan
+     persis lewat apa adanya (pola allowStoredFor putaran
+     276): kolomnya sendiri membatasi panjang tersimpan,
+     jadi pengecualian ini hanya penjaga masa depan. */
+  /* Batas backend menghitung code point dan bypass dinilai
+     pada nilai efektif ter-trim (putaran 283): spasi tepi
+     pada nilai tersimpan astral sah tidak mengunci edit. */
+  const lengthError = (v: string, max: number, stored: string) =>
+    v.trim() !== stored.trim() && !withinCodePoints(max)(v.trim()) ? `Maximum ${max} characters.` : undefined;
+  const nameError = lengthError(f.customer_name, 255, initial.customer_name) ?? controlError(f.customer_name);
+  /* Customer ID (putaran 379): backend menolak kosong
+     eksplisit, jadi mengosongkan nilai tersimpan ditahan di
+     isian; nilai awal kosong yang tetap kosong tidak
+     menghalangi edit field lain dan tidak ikut terkirim
+     (body bersyarat di buildBody). Batas 50 code point dan
+     karakter kontrol sama dengan Authorize. */
+  const customerIdError = initial.customer_id.trim() !== "" && f.customer_id.trim() === ""
+    ? "Customer ID must not be empty."
+    : lengthError(f.customer_id, 50, initial.customer_id) ?? controlError(f.customer_id);
+  const addressError = lengthError(f.address, 500, initial.address) ?? controlError(f.address);
+  const contactError = lengthError(f.contact, 100, initial.contact) ?? controlError(f.contact);
   const locationBlocked = portError !== undefined || zoneError !== undefined || splitterError !== undefined
-    || nameError !== undefined || addressError !== undefined || contactError !== undefined;
+    || nameError !== undefined || customerIdError !== undefined
+    || addressError !== undefined || contactError !== undefined;
 
   const locate = () => {
     if (geoBusy) return;
@@ -153,14 +221,25 @@ export function LocationModal(
     }
     setGeoBusy(true);
     setGeoMsg("Getting location…");
+    /* Callback geolokasi tidak menimpa ketikan manual yang
+       masuk selagi menunggu (putaran 287): koordinat saat
+       klik dibekukan, dan hasil hanya dipakai bila isian
+       belum berubah sejak itu. */
+    const atClick = { latitude: f.latitude, longitude: f.longitude };
     navigator.geolocation.getCurrentPosition(
       (p) => {
-        setF((prev) => ({
-          ...prev,
-          latitude: p.coords.latitude.toFixed(6),
-          longitude: p.coords.longitude.toFixed(6),
-        }));
-        setGeoMsg("");
+        /* Hasil yang dibuang karena ketikan manual dinyatakan
+           (putaran 289): pesan menunggu yang hilang tanpa
+           kalimat terbaca tombol GPS tidak bekerja. */
+        setF((prev) => {
+          const unchanged = prev.latitude === atClick.latitude && prev.longitude === atClick.longitude;
+          setGeoMsg(unchanged ? "" : "Location result was not used because the coordinates were edited manually.");
+          return unchanged ? ({
+            ...prev,
+            latitude: p.coords.latitude.toFixed(6),
+            longitude: p.coords.longitude.toFixed(6),
+          }) : prev;
+        });
         setGeoBusy(false);
       },
       // Pesan mentah peramban (e.message) tidak ditampilkan: selalu kalimat
@@ -170,45 +249,91 @@ export function LocationModal(
     );
   };
 
-  const dirty = JSON.stringify(f) !== JSON.stringify({ zone_id: str(current.zone_id), splitter_id: str(current.splitter_id), splitter_port: str(current.splitter_port), customer_name: str(current.customer_name), address: str(current.address), contact: str(current.contact), latitude: str(current.latitude), longitude: str(current.longitude) });
+  /* Dirty dinilai dari body PUT efektif (putaran 283):
+     spasi tepi atau -7.810000 melawan -7.81 tidak
+     mengaktifkan Save untuk body identik. */
+  const buildBody = (v: Form): LocationBody => ({
+    zone_id: num(v.zone_id), splitter_id: num(v.splitter_id),
+    splitter_port: num(v.splitter_port),
+    customer_name: text(v.customer_name),
+    /* Customer ID hanya dikirim bila ter-trim tidak kosong
+       (putaran 379): kosong dari awal berarti tidak berubah
+       di backend, sedangkan mengosongkan nilai tersimpan
+       membuat body berbeda dari baseline (dirty) tetapi
+       Save terblokir customerIdError di atas. */
+    ...(v.customer_id.trim() !== "" ? { customer_id: v.customer_id.trim() } : {}),
+    address: text(v.address),
+    contact: text(v.contact),
+    latitude: parseDecimal(v.latitude), longitude: parseDecimal(v.longitude),
+  });
+  const body = buildBody(f);
+  const dirty = JSON.stringify(body) !== JSON.stringify(buildBody(initial));
+  /* Konflik suntingan bersamaan (putaran 289): nilai hidup
+     dari prop current dibandingkan ke baseline beku; Save
+     menimpa perubahan latar hanya sesudah dinyatakan. */
+  const liveForm: Form = {
+    zone_id: str(current.zone_id), splitter_id: str(current.splitter_id),
+    splitter_port: str(current.splitter_port),
+    customer_name: str(current.customer_name), customer_id: str(current.customer_id),
+    address: str(current.address),
+    contact: str(current.contact),
+    latitude: str(current.latitude), longitude: str(current.longitude),
+  };
+  const liveBody = JSON.stringify(buildBody(liveForm));
+  const conflict = dirty && liveBody !== JSON.stringify(buildBody(initial)) && liveBody !== JSON.stringify(body);
 
   return (
     <ModalShell title="Update location details" icon={icon} action="Save" busy={busy} error={error} dirty={dirty} supported={supported}
                 supportError={supportError} onRetrySupport={onRetrySupport} supportRetryBusy={supportRetryBusy}
                 onClose={onClose} disabled={!dirty || !coordsValid || !portValid || locationBlocked}
-                disabledReason={locationBlocked ? (portError ?? zoneError ?? splitterError ?? nameError ?? addressError ?? contactError) : undefined}
-                onSubmit={() => onSubmit({
-                  zone_id: num(f.zone_id), splitter_id: num(f.splitter_id),
-                  splitter_port: num(f.splitter_port),
-                  customer_name: text(f.customer_name), address: text(f.address),
-                  contact: text(f.contact),
-                  latitude: parseDecimal(f.latitude), longitude: parseDecimal(f.longitude),
-                })}>
+                /* Sebab kaki hanya yang belum tampil (putaran 591,
+                   pola drawer putaran 590): semua galat
+                   locationBlocked dan koordinat sudah tampil
+                   sebagai galat isiannya masing-masing, jadi kaki
+                   tinggal cadangan ModalShell keadaan belum
+                   berubah. Penahan Save tetap rantai penuh. */
+                onSubmit={() => onSubmit(body)}>
+      {conflict && (
+        <NoticeBanner tone="warn" role="status" className="mb-4">
+          This ONU changed on the server while you were editing. Saving will overwrite that change with the values below.
+        </NoticeBanner>
+      )}
       {/* Selama pilihan dimuat select tetap setinggi field dan
           nilai tersimpan tetap tampil sebagai opsi cadangan:
           placeholder "Tanpa zone/splitter" lama terbaca seolah
           ONU tidak terikat apa pun (putaran 125). */}
-      <Row label="Zone" error={zoneError}>
+      <Row label="Zone" error={zoneError}
+           hint={initial.zone_id === "" && descriptionMeta?.zone ? `Zone in the OLT description: ${descriptionMeta.zone}. Leave empty to keep using it.` : undefined}>
         {/* Satu nota bersama untuk select Zone dan Splitter
             (putaran 205, pola nota bersama F204-4). */}
         <Select value={f.zone_id} placeholder="No zone" label="Zone" autoFocus disabled={optionsState?.isPending}
-                ariaDescribedBy={optionsState?.isPending || optionsState?.error ? "onu-location-note" : undefined}
-                onChange={(v) => setF((p) => ({ ...p, zone_id: v, splitter_id: "", splitter_port: "" }))}>
+                ariaDescribedBy={optionsState?.isPending || optionsState?.error || zonesTruncated || splittersTruncated ? "onu-location-note" : undefined}
+                onChange={(v) => setF((p) => {
+                  /* Splitter tanpa zone sah di zone mana pun dan
+                     splitter se-zone tetap cocok: mengganti zone
+                     lama melepas keduanya diam-diam dari body
+                     efektif (putaran 285). Hanya splitter
+                     ber-zone berbeda yang dilepas. */
+                  const sp = (options?.splitters ?? []).find((s) => String(s.id) === p.splitter_id);
+                  const keep = p.splitter_id === "" || sp === undefined || sp.zone_id === null || String(sp.zone_id) === v;
+                  return keep ? { ...p, zone_id: v } : { ...p, zone_id: v, splitter_id: "", splitter_port: "" };
+                })}>
           {f.zone_id !== "" && !(options?.zones ?? []).some((z) => String(z.id) === f.zone_id) && (
-            <option value={f.zone_id}>{optionsState?.isPending ? `Loading zone (id ${f.zone_id})` : `Saved zone (id ${f.zone_id})`}</option>
+            <option value={f.zone_id}>{optionsState?.isPending ? `Loading zone (id ${f.zone_id})` : zoneMissing ? `Saved zone (id ${f.zone_id}) (no longer available)` : zoneUnverified ? `Saved zone (id ${f.zone_id}) (not verified yet)` : `Saved zone (id ${f.zone_id})`}</option>
           )}
-          {(options?.zones ?? []).map((z) => <option key={z.id} value={z.id}>{z.name}</option>)}
+          {(options?.zones ?? []).map((z) => <option key={z.id} value={z.id}>{zoneNameOf(z)}</option>)}
         </Select>
-        <FilterStateNote id="onu-location-note" loading={optionsState?.isPending} error={optionsState?.error} onRetry={optionsState?.onRetry} retryBusy={optionsState?.isFetching} label="Zone and splitter" />
+        <FilterStateNote id="onu-location-note" loading={optionsState?.isPending} error={optionsState?.error} onRetry={optionsState?.onRetry} retryBusy={optionsState?.isFetching} label="Zone and splitter" truncated={zonesTruncated || splittersTruncated} />
       </Row>
-      <Row label="Splitter" error={splitterError}>
+      <Row label="Splitter" error={splitterError}
+           hint={initial.splitter_id === "" && descriptionMeta?.splitter ? `Splitter in the OLT description: ${descriptionMeta.splitter}. Leave empty to keep using it.` : undefined}>
         <Select value={f.splitter_id} placeholder="No splitter" label="Splitter" disabled={optionsState?.isPending}
-                ariaDescribedBy={optionsState?.isPending || optionsState?.error ? "onu-location-note" : undefined}
+                ariaDescribedBy={optionsState?.isPending || optionsState?.error || zonesTruncated || splittersTruncated ? "onu-location-note" : undefined}
                 onChange={(v) => setF((p) => ({ ...p, splitter_id: v, splitter_port: "" }))}>
           {f.splitter_id !== "" && !splitters.some((s) => String(s.id) === f.splitter_id) && (
-            <option value={f.splitter_id}>{optionsState?.isPending ? `Loading splitter (id ${f.splitter_id})` : `Saved splitter (id ${f.splitter_id})`}</option>
+            <option value={f.splitter_id}>{optionsState?.isPending ? `Loading splitter (id ${f.splitter_id})` : splitterMissing ? `Saved splitter (id ${f.splitter_id}) (no longer available)` : splitterUnverified ? `Saved splitter (id ${f.splitter_id}) (not verified yet)` : `Saved splitter (id ${f.splitter_id})`}</option>
           )}
-          {splitters.map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+          {splitters.map((s) => <option key={s.id} value={s.id}>{splitterNameOf(s)}</option>)}
         </Select>
       </Row>
       <Row label="Splitter port" error={portError}
@@ -232,27 +357,39 @@ export function LocationModal(
                  aria-label="Splitter port" onChange={(e) => set("splitter_port", e.target.value)} />
         )}
       </Row>
-      {/* Batas karakter sama dengan skema backend (nama 255, alamat
-          500, kontak 100) supaya isian kepanjangan tertangkap di sini,
-          bukan sebagai galat umum sesudah terkirim. */}
-      <Row label="Customer Name" error={nameError}>
-        <input className={field} value={f.customer_name} aria-label="Customer Name" maxLength={255} placeholder="Example: Andi Saputra"
+      {/* Tanpa maxLength: atribut itu memotong tempelan panjang
+          diam-diam; batas backend (nama 255, alamat 500, kontak
+          100) kini tampil sebagai galat isian di atas supaya
+          isian kepanjangan tertangkap di sini, bukan terpotong
+          tanpa sebab atau menjadi galat umum sesudah terkirim
+          (putaran 277). */}
+      <Row label="Customer Name" error={nameError}
+           hint={initial.customer_name === "" && deviceName ? `Name on the OLT: ${deviceName}. Leave empty to keep using it.` : undefined}>
+        <input className={field} value={f.customer_name} aria-label="Customer Name" autoComplete="off" placeholder="Example: Andi Saputra"
                onChange={(e) => set("customer_name", e.target.value)} />
       </Row>
-      <Row label="Address or comment" error={addressError}>
+      {/* Customer ID identifier mono seperti Authorize,
+          label di atas isian dekat Customer Name
+          (putaran 379). */}
+      <Row label="Customer ID" error={customerIdError}>
+        <input className={monoField} value={f.customer_id} aria-label="Customer ID" autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" placeholder="Example: CUST-001"
+               onChange={(e) => set("customer_id", e.target.value)} />
+      </Row>
+      <Row label="Address or comment" error={addressError}
+           hint={initial.address === "" && descriptionMeta?.address ? `Address in the OLT description: ${descriptionMeta.address}. Leave empty to keep using it.` : undefined}>
         {/* Alamat panjang tidak muat terbaca di isian satu baris:
             textarea tiga baris, kelas field tanpa tinggi tetap
             (putaran 253). */}
         <textarea className="w-full min-w-0 rounded-md border border-strong bg-surface px-3.5 py-2.5 text-sm text-primary" rows={3}
-                  value={f.address} aria-label="Address or comment" maxLength={500} placeholder="Example: Dusun Krajan, RT 02/RW 03"
+                  value={f.address} aria-label="Address or comment" autoComplete="off" placeholder="Example: Dusun Krajan, RT 02/RW 03"
                   onChange={(e) => set("address", e.target.value)} />
       </Row>
-      {/* Kontak inputMode tel seperti Kontak Authorize (putaran
-          152): papan ketik ponsel membuka pad telepon untuk
+      {/* Kontak type tel + inputMode tel seperti Kontak Authorize
+          (putaran 152, 341): papan ketik ponsel membuka pad telepon untuk
           nomor HP/WA; pola Authorize tidak memakai spellCheck
           di isian ini. */}
       <Row label="Contact" error={contactError}>
-        <input className={field} value={f.contact} aria-label="Contact" maxLength={100}
+        <input className={field} type="tel" value={f.contact} aria-label="Contact"
                autoComplete="off" inputMode="tel" placeholder="Example: 0812-3456-7890"
                onChange={(e) => set("contact", e.target.value)} />
       </Row>
@@ -260,11 +397,11 @@ export function LocationModal(
           Zone dan Splitter, satu kolom di layar sempit. */}
       <div className="grid grid-cols-1 gap-x-3 sm:grid-cols-2">
         <Row label="Latitude" error={latError}>
-          <input className={monoField} value={f.latitude} inputMode="decimal" placeholder="Example: -7.810000" aria-label="Latitude"
+          <input className={monoField} value={f.latitude} inputMode="decimal" placeholder="Example: -7.810000" autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" aria-label="Latitude"
                  onChange={(e) => set("latitude", e.target.value)} />
         </Row>
         <Row label="Longitude" error={lonError}>
-          <input className={monoField} value={f.longitude} inputMode="decimal" placeholder="Example: 110.920000" aria-label="Longitude"
+          <input className={monoField} value={f.longitude} inputMode="decimal" placeholder="Example: 110.920000" autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" aria-label="Longitude"
                  onChange={(e) => set("longitude", e.target.value)} />
         </Row>
       </div>

@@ -1,0 +1,22 @@
+show gpon onu detail-info gpon-onu_1/4/1:11
+ONU interface:         gpon-onu_1/4/1:11
+  Name:                Rumah A
+  Type:                F660
+  State:               ready
+  Current channel:     1(GPON)
+  Admin state:         enable
+  Phase state:         working
+  Serial number:       TESTSN000011
+  Description:         zone_Uji_descr_Jalan Uji_odb_TST-01A0101_authd_20260101
+  ONU Status:          enable
+  ONU Distance:        1832m
+  Online Duration:     3h 04m 31s
+  Rx optical power:    -22.50 dBm
+  Tx optical power:    2.10 dBm
+  OLT Rx optical power: -25.30 dBm
+------------------------------------------
+       Authpass Time          OfflineTime             Cause
+   1   2026-08-05 14:53:24    2026-08-05 14:54:00     LOSi
+   2   2026-08-05 14:54:10    2026-08-06 10:10:55     DyingGasp
+   3   2026-08-06 10:14:46    0000-00-00 00:00:00
+OLT#

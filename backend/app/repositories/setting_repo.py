@@ -10,7 +10,7 @@ Kunci advisory transaksi menyerialkan penulis kunci yang sama;
 upsert on_conflict membuat pembuatan baris pertama atomik juga
 bagi pemanggil yang tidak mengambil kunci."""
 
-from sqlalchemy import text
+from sqlalchemy import func, text
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -42,9 +42,14 @@ async def upsert_setting(db: AsyncSession, key: str, value: dict, *,
         stmt = insert(Setting).values(
             key=key, value=value, description=description,
             updated_by=updated_by)
+        # updated_at eksplisit: onupdate ORM tidak berlaku untuk
+        # klausa DO UPDATE, jadi tanpa ini cap terakhir diubah
+        # membeku pada waktu baris pertama dibuat (putaran 362,
+        # pola heartbeat/retensi graph yang sudah benar).
         await db.execute(stmt.on_conflict_do_update(
             index_elements=[Setting.key],
-            set_={"value": value, "updated_by": updated_by}))
+            set_={"value": value, "updated_by": updated_by,
+                  "updated_at": func.now()}))
         return
     row = await db.get(Setting, key)
     if row is None:

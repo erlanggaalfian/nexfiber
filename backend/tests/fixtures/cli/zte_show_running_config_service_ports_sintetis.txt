@@ -1,0 +1,9 @@
+interface gpon-onu_1/2/1:1
+ name Pelanggan Uji
+ tcont 1 profile UP-5M
+ gemport 1 tcont 1
+ service-port 1 vport 1 user-vlan 15 vlan 15
+ service-port 3 vport 3 user-vlan 100 vlan 100 svlan 100
+ service-port rusak vport 9 user-vlan 7 vlan 7
+ exit
+OLT#

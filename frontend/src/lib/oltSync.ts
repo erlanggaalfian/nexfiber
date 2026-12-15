@@ -9,9 +9,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { ApiError, api } from "./api";
-import { ACTIVE_STATES, isSyncActive, type OltSyncStatus, type SyncState } from "./oltSyncStages";
+import { isSyncActive, isSyncActiveState, type OltSyncStatus, type SyncState } from "./oltSyncStages";
 
-export { isSyncActive, syncSummary } from "./oltSyncStages";
+export { isSyncActive, syncStateIs, syncSummary } from "./oltSyncStages";
 export type { OltSyncStage, OltSyncStatus, SyncStageStatus, SyncState } from "./oltSyncStages";
 
 const key = (oltId: number) => ["olts", oltId, "sync-status"];
@@ -34,7 +34,7 @@ export function useOltSync(oltId: number, enabled = true) {
   const prev = useRef<SyncState | null>(null);
   const state = q.data?.state ?? null;
   useEffect(() => {
-    if (state && prev.current && ACTIVE_STATES.has(prev.current) && !ACTIVE_STATES.has(state)) {
+    if (state && prev.current && isSyncActiveState(prev.current) && !isSyncActiveState(state)) {
       for (const key of [["olts"], ["onus"], ["onu"], ["pending"], ["dashboard"]]) {
         qc.invalidateQueries({ queryKey: key });
       }
@@ -49,8 +49,19 @@ export function useOltSync(oltId: number, enabled = true) {
  *  dipasang ke cache — polling 3 dtk lanjut sendiri tanpa satu putaran kosong. */
 export function useSyncAll(oltId: number) {
   const qc = useQueryClient();
-  return useMutation({
-    mutationFn: () => api<OltSyncStatus>(`/api/olts/${oltId}/sync-all`, { method: "POST" }),
-    onSuccess: (s) => qc.setQueryData(key(oltId), s),
+  const m = useMutation({
+    /* oltId sebagai variabel mutasi: closure render lama
+       menulis status sinkron OLT sebelumnya ke kunci cache
+       OLT berikutnya bila respons mendarat sesudah pindah
+       OLT (opsi mutasi diganti tiap render; putaran 285). */
+    mutationFn: (id: number) => api<OltSyncStatus>(`/api/olts/${id}/sync-all`, { method: "POST" }),
+    onSuccess: (s, id) => qc.setQueryData(key(id), s),
   });
+  /* Keadaan sibuk/galat percobaan OLT lain tidak tampil di OLT
+     ini: halaman tidak dipasang ulang saat id berubah, jadi
+     mutasi direset saat OLT berganti. Respons yang masih
+     terbang tetap menulis cache kunci OLT asalnya lewat
+     variabel mutasi di atas. */
+  useEffect(() => { m.reset(); }, [oltId]); // eslint-disable-line react-hooks/exhaustive-deps
+  return { ...m, mutate: () => m.mutate(oltId) };
 }

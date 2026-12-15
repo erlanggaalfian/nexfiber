@@ -52,6 +52,10 @@ function validationMsg(msg: string): string {
   if (/^Input should be a valid integer/.test(clean)) return "Must be a whole number";
   if (/^Input should be a valid number/.test(clean)) return "Must be a number";
   if (/^Field required$/.test(clean)) return "Required";
+  /* Surogat tunggal hasil tempel ditolak Pydantic sebagai
+     string_unicode (backend 288): nyatakan sebagai karakter
+     tidak sah, bukan jargon parser (putaran 289). */
+  if (/unable to parse raw data as a unicode string/.test(clean)) return "Must not contain invalid characters";
   return clean;
 }
 
@@ -91,7 +95,12 @@ async function errorInfo(res: Response): Promise<{ message: string; activeJobId?
   }
 }
 
-export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+/** Satu jalur fetch terautentikasi untuk api(), apiList(), dan
+ *  download(): token, 401 ke login, dan bentuk galat yang sama
+ *  tidak ditulis ulang per pemanggil. Mengembalikan Response
+ *  mentah supaya pemanggil yang butuh header (X-Total-Count,
+ *  Content-Disposition) membacanya dari sumber yang sama. */
+async function request(path: string, init: RequestInit & { json?: unknown } = {}): Promise<Response> {
   const headers = new Headers(init.headers);
   const token = getToken();
   if (token) headers.set("Authorization", `Bearer ${token}`);
@@ -114,7 +123,106 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
     const info = await errorInfo(res);
     throw new ApiError(res.status, info.message, info.activeJobId);
   }
+  return res;
+}
+
+export async function api<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<T> {
+  const res = await request(path, init);
   return res.status === 204 ? (undefined as T) : res.json();
+}
+
+/** Teks dari endpoint terautentikasi lewat jalur request
+ *  bersama (putaran 287): fetch mentah lama melewati
+ *  penanganan 401 ke login dan bentuk galat bersama. */
+export async function apiText(path: string, init: RequestInit & { json?: unknown } = {}): Promise<string> {
+  const res = await request(path, init);
+  return res.status === 204 ? "" : res.text();
+}
+
+/** Total ter-scope dari header X-Total-Count; null bila header
+ *  tidak ada atau tidak terbaca sebagai angka. Satu pembaca
+ *  untuk daftar master (apiList) dan ekspor (download) supaya
+ *  aturan sahnya tidak menyimpang antar pemanggil. */
+export function totalCountFrom(headers: Headers): number | null {
+  const raw = headers.get("X-Total-Count");
+  if (raw === null) return null;
+  const total = Number(raw);
+  return Number.isFinite(total) ? total : null;
+}
+
+/** Daftar master backend (putaran 286): badan tetap daftar
+ *  polos, tetapi respons terplafon 5.000 baris dan header
+ *  X-Total-Count menyatakan total ter-scope sebenarnya.
+ *  `truncated` benar bila total melebihi baris yang diterima:
+ *  daftar yang tampil tidak utuh dan permukaan yang
+ *  menampilkannya wajib menandainya, bukan mengaku lengkap. */
+export type MasterList<T> = { items: T[]; total: number | null; truncated: boolean };
+
+export async function apiList<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<MasterList<T>> {
+  const res = await request(path, init);
+  const items = (res.status === 204 ? [] : await res.json()) as T[];
+  const total = totalCountFrom(res.headers);
+  return { items, total, truncated: total !== null && total > items.length };
+}
+
+/** Pasangan angka terpotong untuk nota pilihan (FilterStateNote,
+ *  MultiFilter): null berarti daftar utuh atau total tidak
+ *  diketahui, jadi tidak ada nota. Satu penurun supaya tiap
+ *  pemanggil tidak menulis ulang syarat total > baris. */
+export const listTruncation = <T,>(list: MasterList<T> | undefined): { shown: number; total: number } | null =>
+  list?.truncated && list.total !== null ? { shown: list.items.length, total: list.total } : null;
+
+/** Respons objek yang membawa header X-Total-Count di samping
+ *  badannya (daftar tunnel VPN putaran 288: badannya objek
+ *  VpnList, bukan daftar polos, jadi apiList tidak cocok).
+ *  Header dibaca lewat totalCountFrom yang sama supaya aturan
+ *  sahnya tidak menyimpang dari daftar master. */
+export async function apiWithTotal<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<{ data: T; total: number | null }> {
+  const res = await request(path, init);
+  const data = (res.status === 204 ? undefined : await res.json()) as T;
+  return { data, total: totalCountFrom(res.headers) };
+}
+
+/** Cap pindai sukses agregat dari header X-Last-Scan-At (putaran
+ *  296): cap per baris last_scan_at tidak terbawa saat antrean
+ *  pending kosong, jadi label Last scan membaca header ini
+ *  sebagai cadangan. Null bila header absen atau tidak terbaca
+ *  sebagai tanggal. */
+export function lastScanAtFrom(headers: Headers): string | null {
+  const raw = headers.get("X-Last-Scan-At");
+  if (raw === null || raw === "") return null;
+  return Number.isFinite(Date.parse(raw)) ? raw : null;
+}
+
+export async function apiWithLastScan<T>(path: string, init: RequestInit & { json?: unknown } = {}): Promise<{ data: T; lastScanAt: string | null }> {
+  const res = await request(path, init);
+  const data = (res.status === 204 ? undefined : await res.json()) as T;
+  return { data, lastScanAt: lastScanAtFrom(res.headers) };
+}
+
+/** Seluruh antrean pending satu cakupan OLT (putaran 298):
+ *  endpoint berpaginasi limit 1000, halaman berikutnya diambil
+ *  ber-offset sampai halaman pendek tiba, supaya antrean di
+ *  atas 1000 baris tidak terpotong diam-diam. Satu sumber
+ *  untuk daftar Unconfigured dan formulir Authorize: bentuk
+ *  lama Authorize membaca satu halaman bawaan saja, jadi ONU
+ *  sasaran di luar 1000 baris pertama terbaca hilang dan
+ *  kirimannya terhalang vonis palsu. Baris yang bergeser
+ *  antar halaman didupe per OLT+serial; cap pindai agregat
+ *  adalah yang terbaru dari semua halaman. */
+export async function fetchAllPending(oltId: string): Promise<{ rows: PendingOnu[]; lastScanAt: string | null }> {
+  const all: PendingOnu[] = [];
+  const seen = new Set<string>();
+  let lastScanAt: string | null = null;
+  for (let offset = 0; ; offset += 1000) {
+    const page = await apiWithLastScan<PendingOnu[]>(`/api/onus/pending${qs({ olt_id: oltId, limit: 1000, offset })}`);
+    if (page.lastScanAt !== null && (lastScanAt === null || page.lastScanAt > lastScanAt)) lastScanAt = page.lastScanAt;
+    for (const r of page.data) {
+      const key = `${r.olt_id}:${r.serial_number}`;
+      if (!seen.has(key)) { seen.add(key); all.push(r); }
+    }
+    if (page.data.length < 1000) return { rows: all, lastScanAt };
+  }
 }
 
 export const qs = (params: Record<string, string | number | undefined | null>) => {
@@ -139,21 +247,10 @@ export const qsMulti = (params: Record<string, string | number | string[] | unde
 /** Download file dari endpoint yang butuh Authorization — <a href> biasa tidak mengirim token.
  *  Menangani 401 sama seperti api(): token dibersihkan dan pengguna diarahkan ke login,
  *  bukan dibiarkan dengan token basi dan pesan error generik. */
-export async function download(path: string, fallbackName: string): Promise<string> {
-  const headers = new Headers();
-  const token = getToken();
-  if (token) headers.set("Authorization", `Bearer ${token}`);
-  let res: Response;
-  try {
-    res = await fetch(path, { headers });
-  } catch {
-    throw new ApiError(0, "The API could not be reached");
-  }
-  if (res.status === 401 && token) redirectToLogin();
-  if (!res.ok) {
-    const info = await errorInfo(res);
-    throw new ApiError(res.status, info.message, info.activeJobId);
-  }
+export type DownloadResult = { name: string; truncated: boolean; total: number | null };
+
+export async function download(path: string, fallbackName: string): Promise<DownloadResult> {
+  const res = await request(path);
   const name = /filename="([^"]+)"/.exec(res.headers.get("Content-Disposition") ?? "")?.[1];
   const url = URL.createObjectURL(await res.blob());
   const a = document.createElement("a");
@@ -165,8 +262,14 @@ export async function download(path: string, fallbackName: string): Promise<stri
   URL.revokeObjectURL(url);
   /* Nama aktual dikembalikan supaya nota pemanggil menyebut
      berkas yang benar-benar terunduh, bukan nama fallback
-     (putaran 272). */
-  return name ?? fallbackName;
+     (putaran 272). Header pemotongan ekspor backend ikut
+     dikembalikan: berkas terpotong lama dinotakan selesai
+     tuntas (putaran 282). */
+  return {
+    name: name ?? fallbackName,
+    truncated: res.headers.get("X-Truncated") === "true",
+    total: totalCountFrom(res.headers),
+  };
 }
 
 export type Role = "superadmin" | "admin" | "user";
@@ -183,11 +286,16 @@ export type Olt = {
   snmp_port: number; snmp_version: string; pon_port_count: number; max_onu_per_port: number; location: string | null;
   status: string; last_sync_at: string | null; health_cli_at?: string | null;
   health_snmp_at?: string | null; last_error: string | null; is_active: boolean;
+  owner_id: number;
 };
 
 export type PonPort = {
   id: number; slot: number; port: number; ifindex: number | null; oper_state: string | null;
-  onu_count: number; capacity: number; last_sync_at: string | null;
+  onu_count: number; capacity: number;
+  /** Indeks ONU terpakai 1..capacity (definisi gerbang penuh
+   *  backend `_pon_index_full`, putaran 280): gerbang Move memakai
+   *  field ini, bukan `onu_count` mentah. */
+  used_index_count: number; last_sync_at: string | null;
   description: string | null; admin_state: string | null; tx_power_dbm: number | null;
   temperature_c: number | null; online_count: number; avg_rx_dbm: number | null;
   max_onus: number | null;
@@ -242,6 +350,10 @@ export type OltDetail = Olt & {
   uptime_seconds: number | null; software_version: string | null;
   sys_name: string | null; sys_location: string | null;
   cards: OltCard[]; pon_ports: PonPort[]; uplink_ports: string[];
+  /* Kartu JSONB tidak valid yang dilewati backend (putaran 322):
+     daftar cards kosong/parsial bisa berarti kartu terbaca
+     tetapi rusak, bukan belum terbaca. */
+  cards_invalid_count?: number;
 };
 
 /** Satu port uplink dibaca live dari OLT (tab Interfaces, PRD 3.4.7). */
@@ -288,6 +400,23 @@ export type OnuDetail = OnuRow & {
   /** Keadaan OLT pemilik ONU (online/offline/unreachable) + sinkron
    *  terakhirnya: banner dan penonaktifan aksi device di Detail ONU. */
   olt_status?: string; olt_last_sync_at?: string | null;
+  /** OLT diaktifkan operator (putaran 282): false berarti aksi
+   *  perangkat ditolak backend 409, jadi Detail ONU menggerbangi
+   *  aksi tulis di muka. olt_status membeku saat OLT
+   *  dinonaktifkan sehingga tidak bisa menggantikan penanda ini. */
+  olt_is_active?: boolean;
+  /** Host OLT pemilik (backend putaran 321): label OLT Detail ONU
+   *  tampil berhost supaya OLT senama antar-tenant terbedakan
+   *  tanpa memuat daftar OLT di halaman detail. */
+  olt_host?: string | null;
+  /** Trio statis terakhir terbukti (putaran 282) untuk prefill
+   *  modal Mode ONU (wan_*) dan Mgmt IP (mgmt_*). Null = belum
+   *  pernah terbukti; mode bukan static mengosongkannya. */
+  wan_subnet_mask?: string | null; wan_gateway?: string | null; wan_dns?: string | null;
+  /** Sisa daftar DNSServers terbukti perangkat sesudah primer
+   *  (putaran 284); null = tidak ada sekunder terbukti. */
+  wan_dns_secondary?: string | null;
+  mgmt_subnet_mask?: string | null; mgmt_gateway?: string | null;
   preset_id: number | null; preset_name: string | null; onu_type_id: number | null;
   registered_by_name: string | null;
   tx_power_dbm: number | null; temperature_c: number | null; voltage_v: number | null;
@@ -295,6 +424,10 @@ export type OnuDetail = OnuRow & {
   /** IP dari host laporan ip-host di VLAN NON-management (chip "Setup WAN");
    *  null = belum terbaca / tidak ada host non-management yang bisa dipasangkan. */
   wan_ip_address?: string | null;
+  /* IP terakhir diketahui dari CLI atau ACS; true berarti
+     sumber terakhir menyatakan basi/nonaktif, chip tetap
+     tampil sebagai last known. */
+  ip_address_stale?: boolean; wan_ip_address_stale?: boolean;
   vlan_id: number | null; zone_id: number | null; splitter_id: number | null;
   splitter_port: number | null;
   download_speed_profile_id: number | null; upload_speed_profile_id: number | null;
@@ -333,6 +466,9 @@ export type Page<T> = { items: T[]; total: number; page: number; size: number };
 export type PendingOnu = {
   id: number; olt_id: number; olt_name: string; pon_port_id: number; slot: number; port: number;
   serial_number: string; onu_type: string | null; first_seen_at: string; last_seen_at: string;
+  /** Cap pindai unconfigured sukses terakhir untuk OLT baris ini
+   * (putaran 294); null = belum ada pindai sukses tercatat. */
+  last_scan_at: string | null;
 };
 
 export type SignalPoint = {
@@ -359,11 +495,16 @@ export type OnuLog = {
 export type Vlan = {
   id: number; olt_id: number | null; vlan_id: number; name: string; type: string;
   description: string | null; gemport: number | null; tag_action: string;
-  user_vlan: number | null; uplink_ports: Record<string, "tagged" | "untagged">;
+  user_vlan: number | null; uplink_ports: Record<string, string>;
   is_active: boolean;
   /** Keadaan push VLAN OLT dari backend: active, pending, atau failed.
    *  Opsional supaya respons server lama tetap terbaca. */
   push_state?: "active" | "pending" | "failed" | string;
+  /** Jalan keluar uplink terbukti untuk OLT tujuan daftar
+   *  (putusan require_vlan_egress backend, putaran 283).
+   *  Opsional supaya respons server lama tetap terbaca;
+   *  hanya false eksplisit yang menggerbangi pilihan. */
+  has_egress?: boolean;
   last_push_error?: string | null;
 };
 
@@ -421,7 +562,7 @@ export type AttentionOnu = {
   kind: "los" | "critical" | "weak" | "powerdown" | "down";
   rx_power_dbm: number | null; last_down_reason: string | null;
   last_down_at?: string | null;
-  olt_name: string; slot: number; port: number;
+  olt_id: number; olt_name: string; slot: number; port: number;
 };
 
 export type Dashboard = {
@@ -432,6 +573,9 @@ export type Dashboard = {
   last_poll_at: string | null;
   olts: OltRow[];
   recent_activity: LogRow[];
+  /** Jendela aktivitas terbaru terpotong: kelompok terakhir bisa berlanjut
+   *  di luar jendela, jadi hitungan ×N-nya batas bawah (putaran 323). */
+  recent_activity_truncated?: boolean;
   attention: AttentionOnu[];
   attention_total?: number;
   /** Hitungan ONU perlu perhatian per jenis (los/down/powerdown/weak/critical). */
@@ -455,7 +599,7 @@ export type Zone = {
 export type OnuType = {
   id: number; pon_type: string; name: string; eth_ports: number; wifi_ssids: number;
   voip_ports: number; catv: boolean; capability: string; allow_custom_profiles: boolean;
-  is_active: boolean; onu_count: number;
+  is_active: boolean; onu_count: number; preset_count: number;
 };
 
 export type Splitter = {
@@ -517,6 +661,8 @@ export type Tr069DeviceSummary = {
   connection_request_url: string | null;
   periodic_inform_interval: number | null; optical_power: number | null;
   ppp: { index: number; path: string; name: string | null; username: string | null;
+         enable?: boolean | null; service_list?: string | null;
+         classification?: "internet" | "non_internet" | "unknown";
          connection_status: string | null; external_ip: string | null;
          vlan: unknown; nat: boolean | null;
          connection_type?: string | null; mac?: string | null;
@@ -524,10 +670,21 @@ export type Tr069DeviceSummary = {
          trigger?: string | null; mru?: unknown; max_mru?: unknown;
          port_mappings?: Tr069PortMapping[] }[];
   ip: { index: number; path: string; name: string | null; connection_type: string | null;
+        enable?: boolean | null; service_list?: string | null;
+        classification?: "internet" | "non_internet" | "unknown";
         addressing_type: string | null; external_ip: string | null;
         connection_status: string | null; vlan: unknown;
         subnet_mask?: string | null; gateway?: string | null;
         dns?: string | null; mac?: string | null; nat?: boolean | null;
+        /* Penanda terbukti kosong dari perangkat (backend
+           285): beda dari belum terbaca; backend derive
+           mengosongkan simpanan basi berdasar penanda ini. */
+        mask_absent?: boolean; gateway_absent?: boolean; dns_absent?: boolean;
+        /* Kelengkapan daftar DNS backend 287: false berarti
+           daftar tampil hasil saringan token sah saja, dan
+           dns_first_valid false berarti primer perangkat
+           belum terbukti. */
+        dns_complete?: boolean; dns_first_valid?: boolean;
         port_mappings?: Tr069PortMapping[] }[];
   wlan: { index: number; ssid: string | null; enable: boolean | null;
           channel: unknown; auto_channel: boolean | null;
@@ -624,9 +781,30 @@ export type VpnTunnel = {
 export type VpnList = {
   subnet: string; server_host: string; port: number; enabled: boolean;
   total: number; connected: number; disconnected: number;
+  /** Tunnel berstatus di luar kosakata connected/disconnected
+   *  (backend putaran 316): tidak lagi diklaim disconnected,
+   *  selaras pill Unknown per tunnel (putaran 315). */
+  unknown: number;
+  /** Total dari header X-Total-Count GET daftar (putaran 288):
+   *  halaman tunnels berplafon 5.000, sedangkan total,
+   *  connected, dan disconnected tetap hitungan global.
+   *  Undefined pada respons PUT settings yang tidak membawa
+   *  header; kelengkapan dinilai dari total badan yang juga
+   *  global. */
+  header_total?: number | null;
   /** False = log status OpenVPN tidak terbaca siklus ini: status tunnel
    *  yang tampil adalah keadaan terakhir yang diketahui, bukan bacaan
    *  baru (backend mempertahankan keadaan dan tidak mencabut route). */
   status_log_readable: boolean;
   tunnels: VpnTunnel[];
+};
+
+/** Pasangan angka terpotong daftar tunnel VPN (putaran 288):
+ *  null berarti daftar utuh. Total efektif adalah yang lebih
+ *  besar antara total badan dan header X-Total-Count, jadi
+ *  header yang menunjukkan lebih tidak pernah diabaikan. */
+export const vpnListTruncation = (list: VpnList | undefined): { shown: number; total: number } | null => {
+  if (!list) return null;
+  const total = Math.max(list.total, list.header_total ?? 0);
+  return total > list.tunnels.length ? { shown: list.tunnels.length, total } : null;
 };

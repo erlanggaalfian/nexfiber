@@ -6,18 +6,22 @@ import { blockHeadRow, onuCardShell } from "./shared";
 /* Pitch baris DRow di bawah sm per baris, dihitung dari token
    DRow asli (py-1.5 12 + label lh19 + gap-y-1 4 + nilai):
    nilai bertombol linkValue/mata margin-box bersih 24px → 59;
-   chip serial number bersih 25 → 60; InfoTag VLAN 22 → 57; chip
+   chip serial number bersih 24 → 59 (putaran 553); InfoTag VLAN 22 → 57; chip
    IpLink bersih 28 → 63; nilai polos 19 → 54. Satu pitch
    seragam 54px lama membuat kartu Informasi 57px dan kartu
    Status 36px lebih pendek dari aslinya di ponsel
-   (putaran 151). */
+   (putaran 151). Baris ID pelanggan ikut dicerminkan:
+   tanpa baris itu kartu Informasi skeleton 28px lebih
+   pendek di desktop dan 59px di ponsel dari aslinya
+   (putaran 554). */
 const INFO_ROWS = [
   "max-sm:min-h-[59px]", // OLT (tautan nilai)
   "max-sm:min-h-[59px]", // ONU (tautan nilai)
-  "max-sm:min-h-[60px]", // Serial Number (chip dalam tombol)
+  "max-sm:min-h-[59px]", // Serial Number (chip dalam tombol)
   "max-sm:min-h-[59px]", // Tipe ONU
   "max-sm:min-h-[54px]", // Preset konfigurasi (polos)
   "max-sm:min-h-[59px]", // Nama pelanggan
+  "max-sm:min-h-[59px]", // ID pelanggan
   "max-sm:min-h-[59px]", // Alamat
   "max-sm:min-h-[59px]", // Kontak
   "max-sm:min-h-[59px]", // Zone
@@ -26,6 +30,23 @@ const INFO_ROWS = [
   "max-sm:min-h-[59px]", // Tanggal otorisasi (tautan History)
   "max-sm:min-h-[54px]", // Lokasi (None; berkoordinat 59)
 ];
+/* Tinggi sisipan grafik asli membungkus legenda dan kepala
+   di lebar sempit (terukur live putaran 569 pada ONU online:
+   traffic 584px di 320-340, 564 di 360-390, 524 di 408, 498
+   di 428-460, 486 di sm sampai lg; signal 666 di 320, 606 di
+   340, 586 di 360, 562 di 390-408, 542 di 428, 502 di 460,
+   484 di sm sampai lg), sedangkan skeleton lama tetap
+   500/480px di bawah sm dan 484/464px di sm sampai lg
+   sehingga kartu grafik skeleton 146px lebih pendek dari
+   aslinya di ponsel 390px dan 270px di 320px, isi di
+   bawahnya melompat turun saat data tiba. min-h per rentang
+   mencerminkan tinggi asli itu; di 480-639px dan desktop
+   skeleton lama sudah dalam 26px dan 2px dari aslinya
+   sehingga tidak diubah. */
+const TRAFFIC_CHART_MIN_H =
+  "max-[359px]:min-h-[584px] min-[360px]:max-[407px]:min-h-[564px] min-[408px]:max-[427px]:min-h-[524px] sm:max-lg:min-h-[486px]";
+const SIGNAL_CHART_MIN_H =
+  "max-[339px]:min-h-[666px] min-[340px]:max-[359px]:min-h-[606px] min-[360px]:max-[389px]:min-h-[586px] min-[390px]:max-[427px]:min-h-[562px] min-[428px]:max-[459px]:min-h-[542px] min-[460px]:max-sm:min-h-[502px] sm:max-lg:min-h-[484px]";
 const SERVICE_ROWS = [
   "max-sm:min-h-[63px]", // IP Manajemen (chip IpLink; None 54)
   "max-sm:min-h-[59px]", // Profil TR-069
@@ -55,10 +76,11 @@ export function OnuDetailSkeleton() {
       <p className="sr-only" role="status">Loading ONU details…</p>
       <div className="flex flex-wrap items-center gap-x-2 gap-y-3" aria-hidden>
         <div className="h-5 w-28 bg-sunken max-lg:hidden" />
-        {/* Tombol sm asli 44px di bawah lg: bar h-10 lama
-            membuat baris kepala menyusut 4px di mobile
-            (putaran 139). */}
-        <div className="ml-auto h-10 w-44 rounded-md bg-sunken max-lg:h-11 max-md:w-full" />
+        {/* Tombol Refresh asli 44px di bawah lg dan 42px mulai
+            lg (touchH, putaran 548): bar h-10 lama membuat baris
+            kepala menyusut 4px di mobile (putaran 139) dan 2px
+            di desktop. */}
+        <div className="ml-auto h-[42px] w-44 rounded-md bg-sunken max-lg:h-11 max-md:w-full" />
       </div>
       <div className="rounded-xl border border-subtle bg-surface px-5 py-4 sm:px-6 sm:py-5" aria-hidden>
         {/* Baris kepala setinggi tile ikon 32px seperti tombol
@@ -84,7 +106,7 @@ export function OnuDetailSkeleton() {
       </div>
       <div className="grid items-start gap-6 lg:grid-cols-12" aria-hidden>
         {/* Jumlah baris dan pitch-nya mencerminkan DRow asli:
-            Informasi ONU 13 baris; Status-Layanan blok Level
+            Informasi ONU 14 baris; Status-Layanan blok Level
             signal Rx lalu 9 baris termasuk pasangan PPPoE.
             Pitch 44px sm sampai lg dan 28px di desktop; di
             bawah sm per baris (INFO_ROWS/SERVICE_ROWS).
@@ -195,7 +217,7 @@ export function OnuDetailSkeleton() {
                lama membuat inset 30px lebih pendek
                (putaran 119). Legenda traffic dua baris, signal
                satu baris, sumbu dummy mt-1 (putaran 151). */
-            <div key={i} className={insetCardShell}>
+            <div key={i} className={`${insetCardShell} ${i === 0 ? TRAFFIC_CHART_MIN_H : SIGNAL_CHART_MIN_H}`}>
               <div className="mb-3 flex flex-col gap-2.5">
                 {/* Mobile: judul baris sendiri, tombol rata
                     kanan di baris berikutnya seperti ChartCard

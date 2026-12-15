@@ -1,5 +1,6 @@
 """Payload VPN Tunnels."""
 
+import re
 from datetime import datetime
 
 from typing import Annotated
@@ -38,6 +39,22 @@ class VpnTunnelUpdate(PatchModel):
     _cek_password = field_validator("password")(_password_tanpa_kontrol)
 
 
+_VPN_USERNAME_CANONICAL = re.compile(r"[A-Za-z0-9_-]{1,64}")
+
+
+def vpn_username_out(value):
+    """Username tunnel tersimpan -> bentuk kanonis jalur tulis
+    (strip, pola vpn_service._validate_username, huruf besar
+    dipertahankan) untuk nilai yang sah; di luar domain tampil
+    apa adanya: identitas wajib tidak dikarang dan barisnya
+    tidak hilang dari daftar (putaran 566, pola username_out
+    putaran 551)."""
+    if not isinstance(value, str):
+        return value
+    cleaned = value.strip()
+    return cleaned if _VPN_USERNAME_CANONICAL.fullmatch(cleaned) else value
+
+
 class VpnTunnelOut(BaseModel):
     id: int
     username: str
@@ -52,6 +69,9 @@ class VpnTunnelOut(BaseModel):
     created_at: datetime
     updated_at: datetime
 
+    _v_username_out = field_validator("username", mode="before")(
+        vpn_username_out)
+
 
 class VpnListOut(BaseModel):
     subnet: str
@@ -61,6 +81,10 @@ class VpnListOut(BaseModel):
     total: int
     connected: int
     disconnected: int
+    # Status di luar kosakata connected/disconnected (putaran
+    # 316): tidak lagi diklaim disconnected. Domain DB terikat
+    # constraint dua nilai, jadi normalnya 0.
+    unknown: int = 0
     # False = status log OpenVPN tidak terbaca siklus ini: status
     # tunnel adalah keadaan terakhir yang diketahui, bukan bacaan kini.
     status_log_readable: bool = True
@@ -75,6 +99,7 @@ class VpnSyncOut(BaseModel):
     total: int
     connected: int
     disconnected: int
+    unknown: int = 0
     status_log_readable: bool
     # None hanya pada jalur log tidak terbaca; route memakai
     # exclude_none supaya kunci itu tetap tidak terkirim di

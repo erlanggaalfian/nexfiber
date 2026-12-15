@@ -14,6 +14,8 @@ from app.schemas.olt import JobAccepted
 from app.schemas.onu import (
     AuthorizeBody,
     BulkActionBody,
+    BulkStateSummary,
+    BulkStateSummaryBody,
     BulkActionItem,
     BulkActionResult,
     CustomerIdTaken,
@@ -29,11 +31,14 @@ from app.schemas.onu import (
     SignalBucket,
     SignalPoint,
     SpeedProfileBody,
+    ConfirmBody,
     StateBody,
     VlanBody,
 )
 from app.services import olt_service, onu_service
-from app.schemas.base import IdInt, PathId, SerialPath
+from app.schemas.base import (
+    DigitInt, PathId, QueryIdInt, SerialPath, StrictBoolQuery,
+    parse_bool_query)
 
 router = APIRouter(prefix="/api/onus", tags=["onus"])
 ACCEPTED = {"response_model": JobAccepted, "status_code": status.HTTP_202_ACCEPTED}
@@ -46,8 +51,8 @@ async def list_onus(
     # Filter ini memang multi-nilai di UI Configured (dikirim berulang):
     # FastAPI list menerima satu nilai maupun berulang, jadi kontrak lama
     # (satu nilai) tetap jalan.
-    olt_id: list[IdInt] | None = Query(None, max_length=200),
-    pon_port_id: list[IdInt] | None = Query(None, max_length=200),
+    olt_id: list[QueryIdInt] | None = Query(None, max_length=200),
+    pon_port_id: list[QueryIdInt] | None = Query(None, max_length=200),
     state: Literal["online", "down", "rx_warn", "not_configured"] | None = None,
     download_speed_profile_id: list[str] | None = Query(None, max_length=200),
     upload_speed_profile_id: list[str] | None = Query(None, max_length=200),
@@ -68,8 +73,8 @@ async def list_onus(
     mgmt_ip: list[Literal["present", "none"]] | None = Query(None, max_length=200),
     wan_remote: list[Literal["active", "inactive"]] | None = Query(None, max_length=200),
     sort: str = Query("serial", max_length=32),
-    page: int = Query(1, ge=1, le=10000),
-    size: int = Query(50, ge=1, le=200),
+    page: DigitInt = Query(1, ge=1, le=10000),
+    size: DigitInt = Query(50, ge=1, le=200),
     db: AsyncSession = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
@@ -94,8 +99,8 @@ async def list_onus(
 @router.get("/export.csv", response_class=StreamingResponse)
 async def export_csv(
     q: str | None = Query(None, max_length=200),
-    olt_id: list[IdInt] | None = Query(None, max_length=200),
-    pon_port_id: list[IdInt] | None = Query(None, max_length=200),
+    olt_id: list[QueryIdInt] | None = Query(None, max_length=200),
+    pon_port_id: list[QueryIdInt] | None = Query(None, max_length=200),
     state: Literal["online", "down", "rx_warn", "not_configured"] | None = None,
     download_speed_profile_id: list[str] | None = Query(None, max_length=200),
     upload_speed_profile_id: list[str] | None = Query(None, max_length=200),
@@ -135,7 +140,11 @@ async def export_csv(
         admin_states=admin_state, pon_port_ids=pon_port_id,
         mgmt_ip=mgmt_ip, wan_remote=wan_remote,
     )
-    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M")
+    # Cap detik (putaran 308 A2): cap menit membuat dua ekspor
+    # berfilter berbeda dalam menit yang sama menyarankan nama
+    # berkas yang sama, sehingga unduhan kedua menimpa yang
+    # pertama di pengelola unduhan yang tidak menduplikasi nama.
+    stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     # Pemotongan di CSV_MAX tidak boleh diam-diam: total hasil filter dan
     # penanda terpotong dikirim sebagai header supaya operator tahu
     # berkasnya belum lengkap dan perlu mempersempit filter. Total
@@ -152,25 +161,34 @@ async def export_csv(
     )
 
 @router.get("/pending", response_model=list[PendingOnu])
-async def list_pending(response: Response, olt_id: IdInt | None = None,
-                       limit: int = Query(1000, ge=1, le=1000),
-                       offset: int = Query(0, ge=0, le=1_000_000),
+async def list_pending(response: Response, olt_id: QueryIdInt | None = None,
+                       limit: DigitInt = Query(1000, ge=1, le=1000),
+                       offset: DigitInt = Query(0, ge=0, le=1_000_000),
                        db: AsyncSession = Depends(get_db),
                        user: User = Depends(get_current_user)):
     # Bentuk respons tetap daftar polos (frontend mengharapkan PendingOnu[]);
     # total dikirim lewat X-Total-Count, limit/offset membuka halaman
     # berikutnya. Batas bawaan 1000 jauh di atas kapasitas fisik pending
     # per OLT, jadi UI saat ini tidak terpotong diam-diam.
-    rows, total = await onu_service.list_pending_with_total(
+    # Halaman + cap agregat dalam satu penilaian cap (putaran
+    # 318 E): bentuk lama memprobe cap dua kali per muat
+    # (OLT halaman lalu seluruh OLT aktif agregat).
+    rows, total, last_scan_at = await onu_service.list_pending_page(
         db, olt_id, user, limit=limit, offset=offset)
     response.headers["X-Total-Count"] = str(total)
+    # Cap pindai sukses agregat (putaran 296): field per baris
+    # last_scan_at tidak terbawa saat antrean kosong, jadi
+    # label "Last scan" membaca header ini sebagai cadangan
+    # agregat. Absen = belum ada pindai sukses tercatat.
+    if last_scan_at is not None:
+        response.headers["X-Last-Scan-At"] = last_scan_at.isoformat()
     # Baris pending membawa serial perangkat: no-store pola
     # A253-1 (putaran 256).
     response.headers["Cache-Control"] = "no-store"
     return rows
 
 @router.get("/pending/count", response_model=PendingCount)
-async def pending_count(olt_id: IdInt | None = None,
+async def pending_count(response: Response, olt_id: QueryIdInt | None = None,
                         db: AsyncSession = Depends(get_db),
                         user: User = Depends(get_current_user)):
     """Hitungan pending saja untuk badge Layout.
@@ -179,6 +197,10 @@ async def pending_count(olt_id: IdInt | None = None,
     halaman): jalur ini menjalankan satu count anti-join ber-scope
     dan mengembalikan satu angka jujur, bukan sampai 1.000 baris
     PendingOnu yang panjang daftarnya juga salah di atas 1.000."""
+    # Badge dipolling 60 detik: no-store pola daftar pending
+    # tetangganya supaya cache heuristik tidak menyajikan
+    # angka basi (putaran 294).
+    response.headers["Cache-Control"] = "no-store"
     return PendingCount(count=await onu_service.count_pending(db, olt_id, user))
 
 @router.post("/pending/rescan", **ACCEPTED)
@@ -198,12 +220,33 @@ async def sync_onus(olt_id: PathId, db: AsyncSession = Depends(get_db),
     return JobAccepted(job_id=await olt_service.enqueue_olt_job(
         db, olt_id, "sync_onu_status", user))
 
+@router.get("/type-options", response_model=list[str])
+async def onu_type_options(response: Response,
+                           limit: DigitInt = Query(1000, ge=1, le=1000),
+                           offset: DigitInt = Query(0, ge=0, le=1_000_000),
+                           db: AsyncSession = Depends(get_db),
+                           user: User = Depends(get_current_user)):
+    # Nilai tipe tersimpan berbeda ter-scope untuk opsi filter
+    # Configured (putaran 302): tipe legacy di luar katalog dan
+    # di luar halaman aktif tetap bisa dipilih. X-Total-Count
+    # jujur bila terplafon.
+    rows, total = await onu_service.list_onu_type_options(
+        db, user, limit=limit, offset=offset)
+    response.headers["X-Total-Count"] = str(total)
+    response.headers["Cache-Control"] = "no-store"
+    return rows
+
+
 @router.get("/customer-id-taken", response_model=CustomerIdTaken)
-async def customer_id_taken(customer_id: str = Query(..., max_length=50),
+async def customer_id_taken(response: Response,
+                            customer_id: str = Query(..., max_length=50),
                             db: AsyncSession = Depends(get_db),
                             user: User = Depends(get_current_user)):
     # Ber-scope: tanpa user, endpoint ini menjadi oracle global customer_id
-    # milik tenant lain (lihat exists_customer_id_scoped).
+    # milik tenant lain (lihat exists_customer_id_scoped). Jawaban
+    # oracle per customer_id tidak boleh tersimpan cache dan
+    # tersaji basi ke pemanggil berikutnya (putaran 277).
+    response.headers["Cache-Control"] = "no-store"
     return CustomerIdTaken(
         taken=await onu_service.customer_id_taken(db, customer_id, user))
 
@@ -213,8 +256,12 @@ async def authorize(body: AuthorizeBody, db: AsyncSession = Depends(get_db),
     return JobAccepted(job_id=await onu_service.create_and_enqueue_authorize(db, body, user))
 
 @router.post("/bulk", response_model=BulkActionResult, status_code=status.HTTP_202_ACCEPTED)
-async def bulk_action(body: BulkActionBody, db: AsyncSession = Depends(get_db),
+async def bulk_action(body: BulkActionBody, response: Response,
+                      db: AsyncSession = Depends(get_db),
                       user: User = Depends(get_current_user)):
+    # Hasil per serial pelanggan: no-store pola A253-1
+    # (putaran 277).
+    response.headers["Cache-Control"] = "no-store"
     """Aksi massal tabel Configured. Hapus massal butuh role manager (sama dengan DELETE satuan)."""
     if body.action == "delete_onu":
         require_roles(MANAGERS)(user)
@@ -237,6 +284,19 @@ async def bulk_action(body: BulkActionBody, db: AsyncSession = Depends(get_db),
         queued=sum(1 for i in items if i["job_id"] is not None),
         failed=sum(1 for i in items if i["job_id"] is None),
     )
+
+@router.post("/bulk/state-summary", response_model=BulkStateSummary)
+async def bulk_state_summary(body: BulkStateSummaryBody, response: Response,
+                             db: AsyncSession = Depends(get_db),
+                             user: User = Depends(get_current_user)):
+    """Ringkasan admin_state hidup pilihan massal (putaran 300):
+    dialog set_state menilai arah Enable/Disable dan arah-berubah
+    dari data backend seluruh pilihan, bukan baris halaman tampil.
+    Baca saja, ber-scope pemanggil, hasil per pilihan pelanggan:
+    no-store pola A253-1."""
+    response.headers["Cache-Control"] = "no-store"
+    return BulkStateSummary(
+        **await onu_service.bulk_state_summary(db, body.serials, user))
 
 @router.get("/{serial}", response_model=OnuDetail)
 async def get_onu(serial: SerialPath, response: Response, db: AsyncSession = Depends(get_db),
@@ -282,21 +342,23 @@ async def replace(serial: SerialPath, body: ReplaceOnuBody, db: AsyncSession = D
     # ditegakkan di enqueue_onu_job (luar scope = 404).
     # Replace menghapus entry lama di device: konfirmasi
     # server wajib, sama seperti pintu replace-sn aksi ONU
-    # (putaran 274).
-    if body.confirm is not True:
-        raise ValidationAppError(
-            "Replace writes to the device: requires confirm=true")
+    # (putaran 274). Konfirmasi diteruskan ke gerbang enqueue
+    # dan dinilai sesudah resolusi scope (putaran 325
+    # A325-6): cek di router menjawab serial hantu/di luar
+    # scope 422, padahal kontraknya 404 seperti reboot.
     job_id = await onu_service.enqueue_onu_job(
-        db, serial, "replace_onu", user,
-        body.model_dump(exclude={"confirm"}))
+        db, serial, "replace_onu", user, body.model_dump())
     return JobAccepted(job_id=job_id)
 
 @router.post("/{serial}/restore-factory", **ACCEPTED)
-async def restore_factory(serial: SerialPath, db: AsyncSession = Depends(get_db),
+async def restore_factory(serial: SerialPath, body: ConfirmBody | None = None,
+                          db: AsyncSession = Depends(get_db),
                           user: User = Depends(require_roles(MANAGERS))):
-    """Destruktif: ONU kembali ke setelan pabrik. Role manager + konfirmasi di UI."""
+    """Destruktif: ONU kembali ke setelan pabrik. Role manager +
+    konfirmasi server confirm=true (putaran 294), bukan hanya UI."""
     return JobAccepted(job_id=await onu_service.enqueue_onu_job(
-        db, serial, "restore_factory", user))
+        db, serial, "restore_factory", user,
+        {"confirm": body.confirm if body else False}))
 
 @router.post("/{serial}/diagnostics", **ACCEPTED)
 async def diagnostics(serial: SerialPath, body: DiagnosticBody, response: Response,
@@ -327,17 +389,32 @@ async def signal(serial: SerialPath, response: Response,
 
 @router.get("/{serial}/logs", response_model=list[OnuLog])
 async def logs(serial: SerialPath, response: Response,
-               limit: int = Query(100, ge=1, le=500),
+               limit: DigitInt = Query(100, ge=1, le=500),
+               # Plafon atas sama dengan offset daftar lain
+               # (306 A2): gerbang service require_offset
+               # sudah menolak >1.000.000, kontrak router
+               # kini menyatakannya juga.
+               offset: DigitInt = Query(0, ge=0, le=1_000_000),
                db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     # Log aktivitas per ONU (aktor, aksi, waktu): no-store pola
     # A253-1 (putaran 268), sama seperti daftar log global.
+    # offset + X-Total-Count (putaran 300): baris melewati 500
+    # terbaru kini terjangkau.
     response.headers["Cache-Control"] = "no-store"
-    return await onu_service.onu_logs(db, serial, limit, user)
+    rows, total = await onu_service.onu_logs_with_total(
+        db, serial, limit, user, offset=offset)
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 @router.post("/{serial}/reboot", **ACCEPTED)
-async def reboot(serial: SerialPath, db: AsyncSession = Depends(get_db),
+async def reboot(serial: SerialPath, body: ConfirmBody | None = None,
+                 db: AsyncSession = Depends(get_db),
                  user: User = Depends(get_current_user)):
-    return JobAccepted(job_id=await onu_service.enqueue_onu_job(db, serial, "reboot_onu", user))
+    # Reboot memutus layanan pelanggan sesaat: konfirmasi
+    # server confirm=true wajib (putaran 294), sejajar bulk.
+    return JobAccepted(job_id=await onu_service.enqueue_onu_job(
+        db, serial, "reboot_onu", user,
+        {"confirm": body.confirm if body else False}))
 
 @router.post("/{serial}/state", **ACCEPTED)
 async def set_state(serial: SerialPath, body: StateBody, db: AsyncSession = Depends(get_db),
@@ -357,13 +434,17 @@ async def speed_profile(serial: SerialPath, body: SpeedProfileBody, db: AsyncSes
 async def delete(serial: SerialPath,
                  reason: str | None = Query(None, max_length=50),
                  details: str | None = Query(None, max_length=500),
+                 confirm: StrictBoolQuery = Query("false"),
                  db: AsyncSession = Depends(get_db),
                  user: User = Depends(require_roles(MANAGERS))):
     # Batas sama dengan BulkActionBody. details tanpa reason tetap
     # diteruskan (dulu dibuang diam-diam karena payload hanya dibuat
     # bila reason terisi): rincian operator tidak boleh hilang tanpa
-    # jejak hanya karena alasan tidak dipilih.
-    payload = {"reason": reason, "details": details}\
-        if (reason or details) else None
+    # jejak hanya karena alasan tidak dipilih. confirm wajib
+    # true (putaran 300, dinilai service): payload selalu dict
+    # supaya gerbang konfirmasi tidak bisa dilewati dengan
+    # mengosongkan reason/details.
+    payload = {"reason": reason, "details": details,
+               "confirm": parse_bool_query(confirm)}
     return JobAccepted(job_id=await onu_service.enqueue_onu_job(
         db, serial, "delete_onu", user, payload))

@@ -12,7 +12,7 @@ from app.core.security import SSE_TOKEN_SECONDS, create_sse_token, decode_sse_to
 from app.models.user import User
 from app.schemas.job import JobOut, JobSummaryOut
 from app.services import auth_service, job_service
-from app.schemas.base import IdInt, PathId
+from app.schemas.base import DigitInt, PathId, QueryIdInt
 
 router = APIRouter(tags=["jobs"])
 
@@ -24,9 +24,9 @@ class SseTokenResponse(BaseModel):
 @router.get("/api/jobs", response_model=list[JobSummaryOut])
 async def list_jobs(response: Response,
                     status: Literal["pending", "running", "success", "failed", "cancelled"] | None = None,
-                    olt_id: IdInt | None = None,
-                    onu_id: IdInt | None = None, limit: int = Query(50, ge=1, le=200),
-                    offset: int = Query(0, ge=0, le=1_000_000),
+                    olt_id: QueryIdInt | None = None,
+                    onu_id: QueryIdInt | None = None, limit: DigitInt = Query(50, ge=1, le=200),
+                    offset: DigitInt = Query(0, ge=0, le=1_000_000),
                     db: AsyncSession = Depends(get_db), user: User = Depends(get_current_user)):
     # Bentuk respons tetap daftar polos; total dikirim lewat header
     # X-Total-Count dan offset membuka halaman berikutnya, supaya job
@@ -104,9 +104,26 @@ async def stream_jobs(token: str = Query("", max_length=512),
             raise ValueError("Invalid token sub claim")
     except Exception as exc:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid SSE token") from exc
-    user = await db.get(User, user_id)
+    # Baris User + epoch pencabutan dalam satu statement
+    # (user_and_revocation_state, pola jalur autentikasi):
+    # bentuk lama membayar db.get(User) lalu db.get(Setting)
+    # berurutan pada tiap (re)koneksi stream. Bagian jti
+    # dinilai consume_sse_token di bawah, bukan di sini
+    # (putaran 276 E).
+    user, _jti_revoked, epoch = \
+        await auth_service.user_and_revocation_state(db, user_id, None)
     if user is None or not user.is_active or user.deleted_at is not None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "User not found or inactive")
+    # must_change_password ditegakkan seperti endpoint lain
+    # (deps.get_current_user, putaran 600): token SSE yang
+    # diterbitkan sebelum flag menyala tanpa ganti password
+    # (klaim ph tetap cocok) tidak boleh membuka stream data
+    # job. Dicek sebelum consume supaya penolakan ini tidak
+    # ikut membakar jti-nya, pola penolakan epoch di bawah.
+    if user.must_change_password:
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN,
+            "Password must be changed first (POST /api/auth/change-password)")
     ph = payload.get("ph")
     if ph is not None and ph != password_token_claim(user.password_hash):
         raise HTTPException(
@@ -115,7 +132,6 @@ async def stream_jobs(token: str = Query("", max_length=512),
     # logout tidak boleh membuka stream baru sesudahnya, walau umurnya
     # 120 detik belum habis. Dicek sebelum consume supaya penolakan ini
     # tidak ikut membakar jti-nya.
-    epoch = await auth_service.revocation_epoch(db, user.id)
     if auth_service.token_revoked_by_epoch(payload, epoch):
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Token is no longer valid (logout)")
@@ -130,8 +146,12 @@ async def stream_jobs(token: str = Query("", max_length=512),
     # Token mentah diteruskan supaya stream_job_events bisa memvalidasi penuh
     # (decode + exp + klaim ph) dan menghitung ulang scope tiap 60 detik.
     # Tanpa ini, stream hanya mengandalkan user awal yang sudah didecode sekali.
+    # Frame membawa JobOut penuh yang sama dengan detail job
+    # no-store di atas (error_message bisa memuat gema teks
+    # perangkat): no-store, bukan no-cache yang mengizinkan
+    # cache menyimpan salinan frame per viewer (putaran 604).
     return StreamingResponse(
         job_service.stream_job_events(scope_olt_ids(user), viewer=user, token=token),
         media_type="text/event-stream",
-        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+        headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"},
     )

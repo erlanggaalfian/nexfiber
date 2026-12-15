@@ -14,6 +14,9 @@ command CLI, harus persis.
 """
 
 import re
+from functools import lru_cache
+
+from app.core.serial import ascii_upper
 from typing import overload
 
 # Token `smartolt` sebagai kata utuh. `\b` tidak dipakai karena `_` termasuk word char di
@@ -29,13 +32,64 @@ def clean_profile_name(name: str) -> str: ...
 def clean_profile_name(name: None) -> None: ...
 
 
+@lru_cache(maxsize=512)
+def _clean_profile_name_cached(name: str) -> str:
+    """Pembersihan nama profil, di-memo (putaran 358 E): nama
+    yang sama dibersihkan dua kali per baris Configured dan
+    berulang dalam perbandingan master, padahal nama berbeda
+    hanya segelintir dan hasilnya fungsi murni dari nama."""
+    out = _DOUBLE_SEP.sub(lambda m: m.group(0)[0], _SMARTOLT.sub("", name)).strip(" -_")
+    return out or name
+
+
 def clean_profile_name(name: str | None) -> str | None:
     """`SMARTOLT-5Mbps` -> `5Mbps`. Nama tanpa token (mis. `KhanzaNet`) tidak berubah.
 
     Hasil kosong (nama yang isinya cuma token, mis. `SMARTOLT`) -> nama asli, supaya tidak
-    pernah tampil kosong.
+    pernah tampil kosong. Nama > 128 karakter dibersihkan
+    langsung tanpa memo supaya teks masukan raksasa tidak
+    menahan memori memo.
     """
     if not name:
         return name
-    out = _DOUBLE_SEP.sub(lambda m: m.group(0)[0], _SMARTOLT.sub("", name)).strip(" -_")
-    return out or name
+    if len(name) <= 128:
+        return _clean_profile_name_cached(name)
+    return _clean_profile_name_cached.__wrapped__(name)
+
+
+# Suffix nama profil di device per arah. Satu definisi untuk
+# speed_profile_service (push/sync) dan onu_service (pastikan profil
+# ada di OLT sebelum authorize/apply): dua salinan akan menyimpang
+# dan melahirkan nama device dobel seperti HFA_Lite-UP_UP.
+DEVICE_SUFFIX = {"download": "_DN", "upload": "_UP"}
+
+# Suffix yang dipakai perangkat nyata dan harus dilepas saat menamai
+# baris master atau menyusun nama device baru, supaya
+# "SMARTOLT-HFA_Lite-UP" + "SMARTOLT-HFA_Lite-DOWN" jadi satu nama
+# profil "SMARTOLT-HFA_Lite" di dua arah dan push profil bernama
+# HFA_Lite-UP tidak membuat HFA_Lite-UP_UP di OLT. Profil tanpa
+# suffix dipakai apa adanya, nama tidak dikarang.
+DEVICE_NAME_SUFFIXES = {
+    "upload": ("-UP", "_UP"),
+    "download": ("-DOWN", "_DOWN", "-DN", "_DN"),
+}
+
+
+def strip_device_suffix(device_name: str, direction: str) -> str:
+    """`SMARTOLT-HFA_Lite-UP` + upload -> `SMARTOLT-HFA_Lite`.
+
+    Suffix dilepas berulang: profil device warisan bug push lama
+    bernama dobel (`SMARTOLT-HFA_Lite-DOWN_DN`, `...-UP_UP`) adalah
+    profil yang sama dengan baris dasarnya, bukan paket kedua.
+    Melepas sekali saja membuat sinkron dari OLT menghidupkan lagi
+    baris duplikat `HFA_Lite-DOWN` di samping `HFA_Lite` sesudah
+    duplikatnya dibersihkan dari master.
+    """
+    name = device_name
+    while True:
+        for suffix in DEVICE_NAME_SUFFIXES.get(direction, ()):
+            if ascii_upper(name).endswith(suffix) and len(name) > len(suffix):
+                name = name[: -len(suffix)]
+                break
+        else:
+            return name

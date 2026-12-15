@@ -6,7 +6,9 @@ memberi Admin/Superadmin lain akses penuh ke OLT yang sama. Scope satu-satunya t
 aturan itu ditulis — semua query ONU/OLT/log/job memakai `scope_olt_ids` (DRY).
 """
 
-from sqlalchemy import Select, or_, select, union
+from types import SimpleNamespace
+
+from sqlalchemy import Select, or_, select, union, union_all
 
 from app.core.exceptions import ForbiddenError, NotFoundError
 from app.core.payload_int import payload_id
@@ -18,6 +20,48 @@ MANAGERS = {SUPERADMIN, ADMIN}  # manage OLTs, delete ONU, restore factory
 
 # None = no restriction; otherwise a subquery of allowed olts.id for `col.in_(scope)`.
 Scope = Select | None
+
+async def load_actor(db, user_id: int, *,
+                     include_must_change: bool = False
+                     ) -> SimpleNamespace | None:
+    """Aktor/pembuat job dari lima kolom saja, bukan entitas penuh.
+
+    Jalur job dan gerbang peran service hanya membaca id (log,
+    created_by), role (require_manager/require_superadmin), dan
+    admin_id (scope_olt_ids lewat owner_of), ditambah deleted_at/
+    is_active pada recheck wewenang worker; bentuk lama
+    db.get(User, ...) memuat entitas utuh sehingga password_hash
+    ikut terbaca bersama username/email/full_name tanpa pernah
+    dibaca (putaran 590 worker, dituntaskan putaran 593 ke handler
+    onu_mode/mgmt_ip, rantai WAN authorize, dan update_settings
+    VPN). Namespace polos ini cukup untuk semua pembaca itu dan
+    tidak pernah dimutasi atau di-refresh pemanggilnya; baris
+    hilang tetap None. Bacaan kolom juga selalu membaca baris
+    ter-commit terbaru, bukan salinan identity map sesi, jadi
+    penurunan peran/nonaktif yang baru commit langsung terlihat.
+    Situs yang hanya butuh satu kolom (role, username) membaca
+    kolom itu langsung, bukan helper ini; jalur yang memakai
+    password_hash atau memutasi baris user (auth, lock_user)
+    tetap entitas penuh.
+
+    include_must_change (putaran 606): recheck pembuat job worker
+    ikut menilai must_change_password, flag yang menangguhkan
+    wewenang sesi pembuat di semua endpoint; situs aktor lain
+    tidak membacanya dan tidak ikut membayar kolom keenam."""
+    columns = [User.id, User.role, User.admin_id,
+               User.deleted_at, User.is_active]
+    if include_must_change:
+        columns.append(User.must_change_password)
+    row = (await db.execute(
+        select(*columns).where(User.id == user_id))).first()
+    if row is None:
+        return None
+    return SimpleNamespace(
+        id=row[0], role=row[1], admin_id=row[2],
+        deleted_at=row[3], is_active=row[4],
+        must_change_password=bool(row[5]) if include_must_change
+        else False)
+
 
 def require_manager(user: User) -> None:
     """Gerbang peran service cermin router manager (putaran 115).
@@ -109,6 +153,34 @@ async def olt_preset_owner_ids(db, olt_id: int) -> set[int]:
     sudah hilang. Satu pernyataan UNION yang sama dengan
     bentuk subquery-nya supaya kedua bentuk tidak menyimpang."""
     return set(await db.scalars(olt_preset_owner_ids_stmt(olt_id)))
+
+
+async def olt_preset_owner_ids_many(db, olt_ids) -> dict[int, set[int]]:
+    """olt_preset_owner_ids untuk banyak OLT dalam satu statement.
+
+    Bentuk per-OLT menembak satu UNION per OLT; pemanggil yang
+    menilai banyak OLT sekaligus (ganti nama speed profile
+    bernama sama di banyak OLT) membayar query linier terhadap
+    jumlah OLT di dalam transaksi tulis berkunci. Tiga cabang
+    yang sama dengan olt_preset_owner_ids_stmt, digroup per
+    olt_id: pemilik OLT, penerima akses bersama, dan
+    Superadmin (sekali per OLT berbaris nyata; OLT tanpa baris
+    tidak punya pemilik preset)."""
+    ids = sorted({int(olt_id) for olt_id in olt_ids})
+    owners: dict[int, set[int]] = {olt_id: set() for olt_id in ids}
+    if not ids:
+        return owners
+    stmt = union_all(
+        select(Olt.id, Olt.owner_id).where(Olt.id.in_(ids)),
+        select(OltAccess.olt_id, OltAccess.user_id).where(
+            OltAccess.olt_id.in_(ids)),
+        select(Olt.id, User.id)
+        .join(User, User.role == SUPERADMIN)
+        .where(Olt.id.in_(ids)),
+    )
+    for olt_id, user_id in await db.execute(stmt):
+        owners[int(olt_id)].add(int(user_id))
+    return owners
 
 
 async def require_olt_filter(db, olt_id: int, scope: Scope) -> None:

@@ -1,0 +1,14 @@
+show gpon onu detail-info gpon-onu_1/2/1:1
+Phase state: working
+Rx optical power: -22.50 dBm
+Rx optical power alarm threshold: -8.00 dBm
+Tx optical power: 2.10 dBm
+Tx optical power limit: 5.00 dBm
+OLT Rx optical power: -25.30 dBm
+Temperature: 41.0 C
+Temperature alarm threshold: 75.0 C
+Supply voltage: 3.30 V
+ONU distance: 1832 m
+Hardware version: V2.0
+Software version: V5.10
+OLT#

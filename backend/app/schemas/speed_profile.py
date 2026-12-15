@@ -11,7 +11,11 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.core.serial import CLI_TOKEN_PATTERN
 from app.schemas.base import IdInt, PatchModel, RequestModel, StrictBoolOpt, StrictInt
-from app.schemas.master_data import clean_name
+from app.schemas.master_data import (
+    clean_name,
+    clean_optional_text,
+    required_text_out,
+)
 
 # Nama profil masuk perintah perangkat sebagai token (`profile tcont
 # <nama>_UP`): tanpa spasi/titik-koma, dan maks 61 supaya nama+suffix
@@ -33,6 +37,7 @@ class SpeedProfileCreate(RequestModel):
     description: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
+    _v_description = field_validator("description")(clean_optional_text)
 
 
 class SpeedProfileUpdate(PatchModel):
@@ -48,6 +53,7 @@ class SpeedProfileUpdate(PatchModel):
     is_active: StrictBoolOpt = None
 
     _v_name = field_validator("name")(clean_name)
+    _v_description = field_validator("description")(clean_optional_text)
 
 
 class SpeedProfileRow(BaseModel):
@@ -55,7 +61,11 @@ class SpeedProfileRow(BaseModel):
 
     id: int
     name: str
-    direction: Direction
+    # str toleran, bukan Literal (putaran 304 B3): kolom
+    # direction memakai TolerantEnum, dan nilai asing dari
+    # skenario rollback kode tidak boleh menjatuhkan seluruh
+    # daftar menjadi 500. Literal tetap pada skema Create.
+    direction: str
     speed_kbps: int
     olt_id: int | None
     olt_name: str | None
@@ -66,3 +76,10 @@ class SpeedProfileRow(BaseModel):
     description: str | None
     is_active: bool
     onu_count: int
+
+    # Nama join OLT/VLAN kanonis domain tulisnya (putaran 554,
+    # pola required_text_out 541): keduanya maks 100 di jalur
+    # tulis; warisan ber-spasi tepi tidak tampil mentah di
+    # tabel Settings, di luar domain tampil apa adanya.
+    _v_joined_names = field_validator(
+        "olt_name", "vlan_name", mode="before")(required_text_out(100))

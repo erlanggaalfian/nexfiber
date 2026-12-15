@@ -6,12 +6,20 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator, model_validator
 
 from app.schemas.base import IdInt, PatchModel, RequestModel, StrictBool, StrictBoolOpt, StrictInt
-from app.schemas.master_data import clean_name
+from app.schemas.master_data import clean_name, clean_optional_text
 
 
 def _cidr(value):
     if value is None:
         return value
+    # Spasi tepi bukan bagian CIDR (putaran 502): token jaringan
+    # lain di payload yang sama (gateway, name, note) dan definisi
+    # bersama normalize_ipv4_network semuanya men-strip, jadi
+    # CIDR hasil tempel ber-spasi tepi dikanonisasi, bukan ditolak
+    # seolah tidak sah. Kosong sesudah strip tetap ditolak
+    # ip_network di bawah.
+    if isinstance(value, str):
+        value = value.strip()
     try:
         # strict=True: CIDR ber-host-bits (192.168.1.5/24) ditolak 422,
         # bukan dinormalisasi diam-diam menjadi 192.168.1.0/24.
@@ -127,6 +135,7 @@ class IpPoolIn(RequestModel):
     note: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
+    _v_note = field_validator("note")(clean_optional_text)
     _v_cidr = field_validator("cidr")(_pool_cidr)
     _v_gateway = field_validator("gateway")(_gateway)
 
@@ -149,6 +158,7 @@ class IpPoolPatch(PatchModel):
     note: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
+    _v_note = field_validator("note")(clean_optional_text)
     _v_cidr = field_validator("cidr")(_pool_cidr)
     _v_gateway = field_validator("gateway")(_gateway)
 
@@ -184,6 +194,7 @@ class RemoteAclIn(RequestModel):
     note: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
+    _v_note = field_validator("note")(clean_optional_text)
     _v_cidr = field_validator("cidr")(_cidr)
 
 
@@ -199,6 +210,7 @@ class RemoteAclPatch(PatchModel):
     note: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
+    _v_note = field_validator("note")(clean_optional_text)
     _v_cidr = field_validator("cidr")(_cidr)
 
 
@@ -224,6 +236,7 @@ class VoipProfileIn(RequestModel):
     note: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
+    _v_note = field_validator("note")(clean_optional_text)
     _v_sip = field_validator("sip_server")(_sip_server)
     _v_codecs = field_validator("codecs")(_codecs)
 
@@ -242,6 +255,7 @@ class VoipProfilePatch(PatchModel):
     note: str | None = Field(None, max_length=255)
 
     _v_name = field_validator("name")(clean_name)
+    _v_note = field_validator("note")(clean_optional_text)
     _v_sip = field_validator("sip_server")(_sip_server)
     _v_codecs = field_validator("codecs")(_codecs)
 

@@ -79,9 +79,13 @@ export function OltDetailSkeleton({ tab, isManager }: { tab: OltTab; isManager: 
   /* Kartu Port PON baca-saja tanpa aksi setinggi 150px, bukan
      262px kartu pengelola (putaran 163, 170). */
   const cardH = tab === "PON Ports" && !isManager ? 150 : pitch.card;
-  /* Bar Port PON pengelola mengikuti aksi membungkus dua
-     baris di bawah 2xl (putaran 253), baca-saja tetap 94px. */
-  const barH = tab === "PON Ports" && isManager ? "h-[111px] 2xl:h-[79px]" : pitch.bar;
+  /* Bar Port PON pengelola mengikuti pitch terukur tabelnya
+     (putaran 551): 111px sampai 1198px, 81px pada
+     1199-1307px, 74px mulai 1308px; nilai lama 111px sampai
+     2xl lalu 79px melebihkan skeleton 26-30px per baris di
+     1199-1535px dan 5px per baris di 1600px. Baca-saja
+     tetap pitch tabelnya. */
+  const barH = tab === "PON Ports" && isManager ? "h-[111px] min-[1199px]:h-[81px] min-[1308px]:h-[74px]" : pitch.bar;
   return (
     <div aria-busy>
       {/* Status memuat hanya untuk pembaca layar (pola skeleton
@@ -109,13 +113,17 @@ export function OltDetailSkeleton({ tab, isManager }: { tab: OltTab; isManager: 
             baca-saja 18px lebih tinggi dari aslinya
             (putaran 151). */}
         <div className="flex flex-wrap items-center gap-x-4 gap-y-3">
+          {/* Baris nama OLT mobile (text-base lh24, putaran 601). */}
+          <div className="w-full lg:hidden"><div className="h-6 w-32 max-w-full bg-sunken" /></div>
           <div className="h-6 w-[86px] rounded-full bg-sunken" />
           <div className="h-5 w-28 bg-sunken" />
           <div className="h-5 w-[72px] bg-sunken" />
+          {/* Cermin baris aksi asli putaran 481: selebar kartu
+              dan berbagi lebar sama di mobile. */}
           {isManager && (
-            <div className="ml-auto flex flex-wrap gap-x-2 gap-y-3">
-              <div className="h-10 w-36 rounded-md bg-sunken max-lg:h-11" />
-              <div className="h-10 w-28 rounded-md bg-sunken max-lg:h-11" />
+            <div className="flex w-full flex-wrap gap-x-2 gap-y-3 sm:ml-auto sm:w-auto">
+              <div className="h-10 w-36 flex-1 rounded-md bg-sunken max-lg:h-11 sm:flex-none" />
+              <div className="h-10 w-28 flex-1 rounded-md bg-sunken max-lg:h-11 sm:flex-none" />
             </div>
           )}
         </div>
@@ -139,13 +147,23 @@ export function OltDetailSkeleton({ tab, isManager }: { tab: OltTab; isManager: 
           <div className="h-[18px] w-56 bg-sunken" />
         </div>
       </div>
-      {/* Bilah tab asli: pembungkus py-2 + bantalan PillTabs
-          pt-1/pb-1 + pill min-h-11 = 68px; py-2 lama 8px
-          lebih pendek (putaran 151). */}
-      <div className="mb-6 flex gap-2 overflow-hidden px-1 py-3" aria-hidden>
-        {Array.from({ length: 6 }, (_, i) => (
-          <div key={i} className="h-11 w-28 shrink-0 rounded-full bg-sunken" />
-        ))}
+      {/* Bilah tab asli: pembungkus lengket rounded-xl bg-app
+          py-2 + bantalan PillTabs px-1 pt-1/pb-1 + pill
+          min-h-11 = 68px (putaran 151). Skeleton lama enam
+          pill w-28 tanpa pita bg-app: terukur live putaran 573
+          pengelola melihat 11 pill selebar 67-118px di pita
+          bg-app selebar kolom, peran baca-saja 4 pill, jadi
+          skeleton kini mencerminkan pita dan lebar pill per
+          peran itu; tinggi total tetap 68px. */}
+      <div className="mb-6 rounded-xl bg-app py-2" aria-hidden>
+        <div className="flex gap-2 overflow-hidden px-1 py-1">
+          {(isManager
+            ? ["w-[95px]", "w-[94px]", "w-[95px]", "w-[72px]", "w-[67px]", "w-[118px]", "w-[83px]", "w-[106px]", "w-[111px]", "w-[98px]", "w-[93px]"]
+            : ["w-[95px]", "w-[95px]", "w-[118px]", "w-[98px]"]
+          ).map((w, i) => (
+            <div key={i} className={`h-11 ${w} shrink-0 rounded-full bg-sunken`} />
+          ))}
+        </div>
       </div>
       {/* Kepala isi mencerminkan TabHead tab aktif: bar judul
           24px lama membuat isi tab beraksi (tombol md 42px,
@@ -292,9 +310,11 @@ export function OltDetailSkeleton({ tab, isManager }: { tab: OltTab; isManager: 
                 <div className="h-4 w-20 bg-sunken" />
                 {/* Nilai CPU/RAM text-xl (28px) lalu text-kpi
                     (36px) mulai sm; nilai panjang Uptime dan
-                    Sinkron metrik text-xl leading-snug 30px di
-                    semua lebar (putaran 139, 159). */}
-                <div className={`mt-3 w-24 bg-sunken ${i < 2 ? "h-7 sm:h-9" : i === 2 ? "h-[90px] sm:h-[30px]" : "h-[60px] sm:h-[30px]"}`} />
+                    Sinkron metrik 17px leading-snug membungkus
+                    dua baris (47px) di ponsel dan text-xl
+                    leading-snug satu baris (30px) mulai sm
+                    (putaran 139, 159, 413). */}
+                <div className={`mt-3 w-24 bg-sunken ${i < 2 ? "h-7 sm:h-9" : "h-[47px] sm:h-[30px]"}`} />
                 {/* Dasar ubin menempel dasar seperti Metric asli
                     (mt-auto pt-3): bar 7px untuk CPU/RAM, baris
                     catatan 16px untuk Uptime dan Sinkron metrik.
@@ -352,7 +372,7 @@ export function OltDetailSkeleton({ tab, isManager }: { tab: OltTab; isManager: 
             </div>
           )}
           <section className={tableCardShell} aria-hidden>
-            <div className={`hidden border-b border-strong bg-subtle lg:block ${tab === "PON Ports" ? "h-[59px]" : tab === "Uplink" ? "h-[59px] 2xl:h-[43px]" : "h-[43px]"}`} />
+            <div className={`hidden border-b border-strong bg-subtle lg:block ${tab === "PON Ports" ? "h-[59px] min-[1321px]:h-[43px]" : tab === "Uplink" ? "h-[59px] 2xl:h-[43px]" : "h-[43px]"}`} />
             <div className="p-4 max-lg:p-0">
               {/* Baris teks status dan empat bar seperti skeleton
                   TableCard sesudah detail tiba: enam bar tanpa

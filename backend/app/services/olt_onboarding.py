@@ -183,14 +183,23 @@ async def _chain_xact_lock(db: AsyncSession, olt_id: int) -> None:
 
 async def _load(db: AsyncSession, olt_id: int) -> dict | None:
     row = await db.get(Setting, f"{KEY_PREFIX}{olt_id}")
-    if row is None or not isinstance(row.value, dict):
+    return parse_chain_record(row.value if row is not None else None)
+
+
+def parse_chain_record(value: object) -> dict | None:
+    """Record rantai dari nilai settings mentah, atau None.
+
+    Satu definisi validasi untuk _load dan jalur sync-status
+    yang membawa nilai settings-nya di statement identitas OLT
+    (putaran 528): record yang sama tidak dinilai dua cara."""
+    if not isinstance(value, dict):
         # Baris tidak ada atau nilainya rusak (bukan dict hasil
         # suntingan manual/korupsi): tidak ada record yang bisa
         # dipercaya. Bentuk lama dict(row.value) meledak ValueError
         # pada nilai list/string, membuat sync-status 500 dan tick
         # pemajuan rantai macet di OLT ini (putaran 109).
         return None
-    record = dict(row.value)
+    record = dict(value)
     stages = record.get("stages")
     if record.get("state") not in _CHAIN_STATES\
             or not isinstance(stages, list) or not stages\
@@ -293,6 +302,17 @@ def _stage_shape_ok(stage: object) -> bool:
             datetime.fromisoformat(value)
         except ValueError:
             return False
+    # Flag antre-ulang satu kali per tahap (retried/
+    # inventory_retried/full_retried) dinilai truthiness-nya
+    # oleh _advance_one: nilai bukan bool dari suntingan
+    # manual ("false" teks, 1) membalik putusan antre ulang
+    # tanpa jejak — tahap gagal sesaat langsung mengakhiri
+    # rantai, atau sebaliknya. Flag absen sah (tahap segar
+    # _blank tidak membawanya); flag hadir wajib bool
+    # (putaran 283).
+    for field in ("retried", "inventory_retried", "full_retried"):
+        if field in stage and not isinstance(stage[field], bool):
+            return False
     return True
 
 
@@ -327,8 +347,12 @@ async def _adoptable(db: AsyncSession, stage: dict, job_id: int) -> bool:
     aktif."""
     if stage["job_type"] != "sync_olt_metrics":
         return True
-    job = await db.get(Job, job_id)
-    payload = getattr(job, "payload", None)
+    # Hanya payload yang dinilai (penanda full); db.get entitas
+    # penuh ikut menarik result JSONB dan kolom klaim tiap tick
+    # rantai hanya untuk dibuang (putaran 597). Job hilang
+    # menjawab None sama seperti sebelumnya.
+    payload = await db.scalar(
+        select(Job.payload).where(Job.id == job_id))
     return isinstance(payload, dict) and payload.get("full") is True
 
 
@@ -446,7 +470,15 @@ async def _advance_one(db: AsyncSession, olt_id: int, record: dict) -> bool:
             # tetapi tahap sebelumnya yang baru ditandai success
             # pada pemajuan ini tetap harus tersimpan.
             return bound or mutated
-        job = await db.get(Job, stage["job_id"])
+        # Hanya kolom tahap yang dinilai di bawah (ikatan
+        # olt/tipe, status, galat, selesai, result hitungan);
+        # db.get entitas penuh ikut menarik payload JSONB, yang
+        # bisa membawa kata sandi write-only, tiap tick rantai
+        # 5 detik hanya untuk dibuang (putaran 597).
+        job = (await db.execute(
+            select(Job.olt_id, Job.job_type, Job.status,
+                   Job.error_message, Job.finished_at, Job.result)
+            .where(Job.id == stage["job_id"]))).first()
         if job is None:  # job hilang (dihapus manual): anggap tahap gagal, jangan diam
             stage["status"], stage["error"] = "failed", "Job not found"
             record["state"] = "failed"
@@ -525,7 +557,7 @@ async def _advance_one(db: AsyncSession, olt_id: int, record: dict) -> bool:
                 job.finished_at or datetime.now(UTC)).isoformat()
             record["state"] = "failed"
             return True
-        if stage["key"] == "olt_metrics" and not stage.get("full_retried")\
+        if stage["key"] == "olt_metrics"\
                 and isinstance(job.result, dict)\
                 and job.result.get("inventory_skipped"):
             # Jaring pengaman: sejak putaran 92 tahap ini hanya
@@ -536,13 +568,23 @@ async def _advance_one(db: AsyncSession, olt_id: int, record: dict) -> bool:
             # inventaris, padahal rantai reconnect ada untuk itu
             # sesudah kredensial/host berubah. Antre ulang satu kali
             # (antrean berikutnya juga hanya terikat job penuh);
-            # batas satu kali supaya rantai tetap berakhir, bukan
-            # berputar tanpa akhir.
-            stage["full_retried"] = True
-            stage["job_id"] = None
-            stage["status"] = "pending"
-            stage["started_at"] = None
-            stage["finished_at"] = None
+            # skipped kedua berakhir failed jujur seperti cabang
+            # inventory_failed di atas, bukan jatuh ke success
+            # padahal inventaris tidak pernah terbaca pada kedua
+            # percobaan (putaran 567).
+            if not stage.get("full_retried"):
+                stage["full_retried"] = True
+                stage["job_id"] = None
+                stage["status"] = "pending"
+                stage["started_at"] = None
+                stage["finished_at"] = None
+                return True
+            stage["status"] = "failed"
+            stage["error"] = redacted_error_text(
+                "OLT inventory was skipped; the inventory was not read")
+            stage["finished_at"] = (
+                job.finished_at or datetime.now(UTC)).isoformat()
+            record["state"] = "failed"
             return True
         stage["status"] = "success"
         stage["count"] = _count(stage["key"], job.result)
@@ -723,6 +765,13 @@ async def advance_active_chains() -> None:
                 log.warning("memajukan rantai sinkron OLT %s melewati "
                             "batas %.0f detik; dicoba lagi tick "
                             "berikutnya", olt_id, CHAIN_ADVANCE_TIMEOUT_S)
+            except asyncio.CancelledError:
+                # Pembatalan tick (shutdown) bukan kegagalan satu
+                # OLT: menelannya melanjutkan pemajuan rantai
+                # berikutnya selagi proses sedang berhenti
+                # (putaran 309 C2). Sesi ditutup konteksnya
+                # dengan rollback.
+                raise
             except Exception:  # satu OLT bermasalah tidak boleh menghentikan yang lain
                 await db.rollback()
                 log.exception("gagal memajukan rantai sinkron OLT %s", olt_id)

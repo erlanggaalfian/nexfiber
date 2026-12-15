@@ -3,8 +3,15 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator, model_validator
 
-from app.core.serial import CLI_TOKEN_PATTERN, SERIAL_PATTERN
-from app.core.signal import BUCKETS, valid_rx_dbm
+from app.core.serial import CLI_TOKEN_PATTERN, GPON_SERIAL_PATTERN, serial_out
+from app.core.signal import (
+    BUCKETS,
+    valid_bias_current_ma,
+    valid_rx_dbm,
+    valid_temperature_c,
+    valid_tx_dbm,
+    valid_voltage_v,
+)
 from app.schemas.base import (
     FiniteFloat,
     IdInt,
@@ -15,9 +22,10 @@ from app.schemas.base import (
     StrictBoolOpt,
     StrictFloat,
     StrictInt,
+    bounded_text_or_none,
     check_coordinate_pair,
 )
-from app.schemas.master_data import clean_name, clean_optional_text
+from app.schemas.master_data import clean_name, clean_optional_text, required_text_out
 from app.schemas.onu_traffic import BatchSerial
 
 # Token CLI (tipe ONU): pola bersama dari core.serial.
@@ -34,6 +42,32 @@ DEFAULT_ONU_MODE = "routing"
 DEFAULT_WAN_MODE = "webpage"
 
 
+def _canonical_onu_status(value):
+    # Status di luar enum kode ini dibaca unknown, definisi yang
+    # sama dengan hitungan dashboard dan filter Configured
+    # (putaran 365): baris yang dihitung unknown tidak boleh
+    # tampil berstatus asing mentah. Impor malas: models menarik
+    # core.db, skema tidak boleh menariknya saat impor modul.
+    from app.models.onu import canonical_onu_status
+
+    return canonical_onu_status(value) if isinstance(value, str) else value
+
+
+def _canonical_admin_state(value):
+    # Admin state asing (enum masa depan sesudah rollback) adalah
+    # belum terbaca, bukan label asing mentah (putaran 475).
+    from app.models.onu import canonical_admin_state
+
+    return canonical_admin_state(value) \
+        if isinstance(value, str) or value is None else value
+
+
+def _canonical_olt_status(value):
+    from app.models.olt import canonical_olt_status
+
+    return canonical_olt_status(value) if isinstance(value, str) else value
+
+
 def _no_control_chars(value):
     """Tolak karakter kontrol/baris baru pada teks yang bisa masuk perintah
     CLI OLT (nama, deskripsi, serial number, profil): string JSON dapat memuat
@@ -47,9 +81,16 @@ def _no_control_chars(value):
 class OnuRow(BaseModel):
     id: int
     serial_number: str
-    name: str | None
-    customer_name: str | None
-    customer_id: str | None
+    # Teks pelanggan kanonis saat dibaca (putaran 545): jalur tulis
+    # men-strip dan menolak kontrol (OnuInfoBody), tetapi baris
+    # warisan tampil mentah di Configured/Detail dan modal edit
+    # yang prefill dari detail tertahan 422 untuk field yang tidak
+    # disentuh operator. Spasi-saja/berkontrol menjadi None;
+    # customer_id identitas: strip bila sah, di luar domain tampil
+    # apa adanya supaya tidak hilang (pola required_text_out 541).
+    name: bounded_text_or_none(100) = None
+    customer_name: bounded_text_or_none(255) = None
+    customer_id: str | None = None
     olt_id: int
     olt_name: str
     slot: int
@@ -72,7 +113,9 @@ class OnuRow(BaseModel):
     splitter_name: str | None
     last_seen_at: datetime | None
     last_down_at: datetime | None
-    last_down_reason: str | None
+    # Opsional seperti AttentionRow (putaran 557): strip,
+    # spasi-saja/berkontrol menjadi None.
+    last_down_reason: bounded_text_or_none(255) = None
 
     # Baris lama bisa menyimpan artefak Rx >= 0 atau NaN (belum
     # terukur/suntingan manual): API menyajikannya sebagai tanpa
@@ -83,6 +126,26 @@ class OnuRow(BaseModel):
     @classmethod
     def _rx_sah(cls, v: float | None) -> float | None:
         return valid_rx_dbm(v)
+
+    _v_status = field_validator("status", mode="before")(_canonical_onu_status)
+    _v_admin_state = field_validator(
+        "admin_state", mode="before")(_canonical_admin_state)
+    _v_customer_id = field_validator(
+        "customer_id", mode="before")(required_text_out(50))
+    # Identitas kanonis seperti permukaan entitasnya (putaran
+    # 563, pola LogRow/AttentionRow 557): serial uppercase
+    # tanpa spasi tepi, nama join OLT/zona/splitter/profil
+    # strip maks 100 kolomnya, tipe ONU strip maks 50
+    # kolomnya; nilai warisan di luar domain tulis tampil apa
+    # adanya, baris tidak hilang. Detail ONU mewarisi ini.
+    _v_serial_out = field_validator("serial_number", mode="before")(
+        serial_out)
+    _v_joined_names_out = field_validator(
+        "olt_name", "zone_name", "splitter_name",
+        "download_profile_name", "upload_profile_name",
+        mode="before")(required_text_out(100))
+    _v_onu_type_out = field_validator("onu_type", mode="before")(
+        required_text_out(50))
 
 class OnuServiceVlan(BaseModel):
     """Satu VLAN layanan NYATA di device (dari `service-port` ONU).
@@ -97,7 +160,20 @@ class OnuServiceVlan(BaseModel):
     vlan_id: int
     name: str | None = None
     is_management: bool = False
+
+    # Nama master VLAN kanonis domain tulisnya (putaran 554,
+    # pola required_text_out 541): baris warisan ber-spasi tepi
+    # tampil seperti bentuk yang dihasilkan jalur tulis; di
+    # luar domain tampil apa adanya, None tetap None.
+    _v_name = field_validator("name", mode="before")(
+        required_text_out(100))
     in_master: bool = False
+    # True bila indeks service-port ONU ini tercatat sah dari
+    # perangkat (recorded_service_port_indices): pengurangan
+    # Attached VLANs ditolak backend selama False, jadi modal
+    # bisa menggerbangi pengurangan alih-alih menerima 422
+    # sesudah operator menyunting (putaran 280).
+    index_recorded: bool = False
 
 
 class DeviceMetadataOut(BaseModel):
@@ -122,11 +198,13 @@ class OnuDetail(OnuRow):
     preset_name: str | None
     onu_type_id: int | None
     registered_by_name: str | None
-    description: str | None
-    address: str | None
-    phone: str | None
-    contact: str | None
-    external_id: str | None
+    # Batas kolom (description 512 dari perangkat, bukan 128
+    # domain tulis) supaya deskripsi sah tidak hilang (545).
+    description: bounded_text_or_none(512) = None
+    address: bounded_text_or_none(500) = None
+    phone: bounded_text_or_none(30) = None
+    contact: bounded_text_or_none(100) = None
+    external_id: bounded_text_or_none(50) = None
     tx_power_dbm: FiniteFloat
     temperature_c: FiniteFloat
     voltage_v: FiniteFloat
@@ -136,6 +214,24 @@ class OnuDetail(OnuRow):
     # IP WAN dari host laporan ip-host di VLAN NON-management (chip "Setup WAN");
     # None = belum terbaca/tidak bisa dipasangkan — bukan IP management.
     wan_ip_address: str | None = None
+    # IP terakhir diketahui gabungan CLI ip-host dan ACS;
+    # True berarti sumber terakhir menyatakan basi/nonaktif,
+    # chip tetap tampil sebagai last known (2026-12-14).
+    ip_address_stale: bool = False
+    wan_ip_address_stale: bool = False
+    # Trio statis WAN terakhir terbukti (writeback Mode ONU, sinkron
+    # CLI, derive TR-069; putaran 282): subnet mask, gateway, dan
+    # DNS primer pasangan wan_ip_address saat wan_mode static.
+    # None = belum pernah terbukti; mode bukan static mengosongkannya.
+    # Sumber prefill modal Mode ONU supaya perubahan sekecil WAN
+    # VLAN tidak menuntut trio dikarang ulang.
+    wan_subnet_mask: str | None = None
+    wan_gateway: str | None = None
+    wan_dns: str | None = None
+    # Sisa daftar DNSServers TR-069 sesudah primer (putaran 284):
+    # ditampilkan apa adanya untuk kejujuran prefill; jalur simpan
+    # TR-069 mempertahankannya di backend bila primer tidak berubah.
+    wan_dns_secondary: str | None = None
     vlan_id: int | None
     zone_id: int | None
     splitter_id: int | None
@@ -167,6 +263,11 @@ class OnuDetail(OnuRow):
     wan_mode_source: ModeSource = "cli"
     mgmt_ip_mode: str | None
     mgmt_vlan: int | None = None  # nomor VLAN management, bukan FK `onus.vlan_id`
+    # Trio statis manajemen terakhir terbukti (pasangan ip_address
+    # saat mgmt_ip_mode static; putaran 282). Sumber prefill modal
+    # Mgmt IP; mode dhcp/inactive mengosongkannya.
+    mgmt_subnet_mask: str | None = None
+    mgmt_gateway: str | None = None
     pppoe_username: str | None
     latitude: FiniteFloat
     longitude: FiniteFloat
@@ -181,6 +282,19 @@ class OnuDetail(OnuRow):
     # menonaktifkan aksi perangkat, tanpa panggilan tambahan.
     olt_status: str = "online"
     olt_last_sync_at: datetime | None = None
+    # Saklar aktif OLT pemilik (putaran 282): olt_status adalah
+    # keadaan jangkauan terakhir yang membeku saat OLT
+    # dinonaktifkan, jadi Detail ONU tidak bisa menggerbangi OLT
+    # nonaktif di muka dari status saja dan aksi berakhir 409
+    # sesudah form diisi. False = OLT dinonaktifkan operator;
+    # aksi perangkat akan ditolak 409 sampai OLT diaktifkan.
+    olt_is_active: bool = True
+    # Host OLT pemilik (putaran 321, kebutuhan frontend 320):
+    # label OLT Detail ONU menampilkan nama berhost ("WNG ·
+    # 10.0.0.1") supaya dua OLT bernama sama antar-tenant
+    # terbedakan tanpa panggilan tambahan. Host bukan
+    # kredensial; kolom yang sama sudah tampil di daftar OLT.
+    olt_host: str | None = None
     # Hasil parse `description` perangkat (read-only, sumber kedua saat kolom
     # master kosong; frontend sudah menampilkannya dengan label asal).
     device_metadata: DeviceMetadataOut | None = None
@@ -192,10 +306,31 @@ class OnuDetail(OnuRow):
     # Baris lama bisa menyimpan jarak 0 dari bacaan belum ter-ranging;
     # API menyajikannya sebagai tanpa bacaan (parser kini menolak 0 di
     # sumbernya, ini menjaga baris yang sudah terlanjur tersimpan).
+    # Artefak Tx warisan di luar domain penulis -10..15 dBm
+    # adalah tanpa bacaan, sama seperti Rx (putaran 374).
+    @field_validator("tx_power_dbm", mode="before")
+    @classmethod
+    def _tx_sah(cls, v):
+        return valid_tx_dbm(v)
+
+    # Kolom optik pendamping sama seperti Tx: artefak warisan di
+    # luar domain penulis (suhu -40..125 C bukan 0, tegangan
+    # (0,30] V, arus bias 0..200 mA) adalah tanpa bacaan, bukan
+    # pengukuran (putaran 388).
+    _v_temperature = field_validator(
+        "temperature_c", mode="before")(valid_temperature_c)
+    _v_voltage = field_validator(
+        "voltage_v", mode="before")(valid_voltage_v)
+    _v_bias = field_validator(
+        "bias_current_ma", mode="before")(valid_bias_current_ma)
+
     @field_validator("distance_m", mode="before")
     @classmethod
     def _jarak_sah(cls, v: int | None) -> int | None:
         return v if isinstance(v, int) and not isinstance(v, bool) and v > 0 else None
+
+    _v_olt_status = field_validator("olt_status", mode="before")(
+        _canonical_olt_status)
 
 class OnuPage(BaseModel):
     items: list[OnuRow]
@@ -218,6 +353,13 @@ class PendingOnu(BaseModel):
     onu_type: str | None
     first_seen_at: datetime
     last_seen_at: datetime
+    # Cap pindai unconfigured terakhir yang benar-benar selesai
+    # untuk OLT baris ini (job sync_unconfigured sukses, bukan
+    # hasil kosong tak terpercaya): label "Last scan" Unconfigured
+    # membaca ini, bukan last_seen_at baris terbaru yang membeku
+    # saat antrean pending kosong/scan gagal (putaran 294).
+    # None = belum ada pindai sukses tercatat.
+    last_scan_at: datetime | None = None
 
 ONU_MODES = "^(routing|bridging)$"
 WAN_MODES = "^(webpage|dhcp|static|pppoe)$"
@@ -228,8 +370,12 @@ class AuthorizeBody(RequestModel):
     existing, DECISIONS "Scope authorize_onu"), bukan nomor VLAN."""
 
     olt_id: IdInt
-    serial_number: str = Field(min_length=8, max_length=20, pattern=SERIAL_PATTERN)
-    customer_id: str = Field(min_length=1, max_length=50)
+    serial_number: str = Field(min_length=12, max_length=12, pattern=GPON_SERIAL_PATTERN)
+    # Customer ID boleh kosong (2026-12-11): operator tidak
+    # selalu punya ID pelanggan saat otorisasi; kosong berarti
+    # diturunkan dari username PPPoE atau serial di service,
+    # bukan ditolak. ONU external ID kosong berarti serial.
+    customer_id: str | None = Field(None, max_length=50)
     customer_name: str = Field(min_length=1, max_length=255)
     address: str | None = Field(None, max_length=500)
     name: str | None = Field(None, max_length=100)
@@ -250,6 +396,27 @@ class AuthorizeBody(RequestModel):
     preset_id: IdInt | None = None
     onu_mode: str | None = Field(None, pattern=ONU_MODES)
     wan_mode: str | None = Field(None, pattern=WAN_MODES)
+    # Pengaturan manajemen + TR-069 saat otorisasi
+    # (2026-12-11): templat penuh authorize menerapkan IP
+    # Manajemen dan profil TR-069; form memilihnya di muka
+    # alih-alih aksi manual sesudahnya. mgmt_mode kosong =
+    # dhcp; tr069_profile_id kosong = profil default;
+    # tr069_enabled false = tanpa tr069-mgmt.
+    mgmt_mode: str | None = Field(None, pattern="^(dhcp|static|inactive)$")
+    mgmt_ip: str | None = Field(None, max_length=45)
+    mgmt_subnet_mask: str | None = Field(None, max_length=45)
+    mgmt_gateway: str | None = Field(None, max_length=45)
+    tr069_enabled: StrictBool = True
+    tr069_profile_id: IdInt | None = None
+    wan_remote: StrictBool = False
+    # Trio WAN statis (putaran 308 A3): wan_mode=static tanpa
+    # field ini tidak bisa dipenuhi API — baris lahir bertrio
+    # kosong dan job rantai onu_mode gagal di builder worker.
+    # Trio dinilai sebagai kesatuan di service (normalize_static_ipv4).
+    wan_ip: str | None = Field(None, max_length=45)
+    subnet_mask: str | None = Field(None, max_length=45)
+    gateway: str | None = Field(None, max_length=45)
+    dns: str | None = Field(None, max_length=45)
     pppoe_username: str | None = Field(None, max_length=100)
     pppoe_password: str | None = Field(None, max_length=100)  # disimpan terenkripsi
     latitude: StrictFloat | None = Field(None, ge=-90, le=90)
@@ -284,10 +451,11 @@ class AuthorizeBody(RequestModel):
     # blok apply. Nama wajib ditolak, teks opsional menjadi kosong.
     _v_customer_name = field_validator("customer_name")(clean_name)
     _v_optional_text = field_validator("name", "description")(clean_optional_text)
-    # Identitas pelanggan dan teks kontak mengikuti gerbang yang
-    # sama (putaran 115): customer_id ber-newline sebelumnya lolos
-    # dan tersimpan, teks opsional spasi-saja tampil sebagai nilai.
-    _v_customer_id = field_validator("customer_id")(clean_name)
+    # Customer ID boleh kosong (2026-12-11): kosong/spasi menjadi
+    # None lalu diturunkan di service; clean_name menolak kosong
+    # sehingga derivasi tidak pernah tercapai (putaran 308 A1).
+    # Karakter kontrol tetap ditolak clean_optional_text.
+    _v_customer_id = field_validator("customer_id")(clean_optional_text)
     _v_contact_text = field_validator(
         "address", "phone", "contact", "external_id")(clean_optional_text)
 
@@ -299,6 +467,18 @@ class AuthorizeBody(RequestModel):
 
 class StateBody(RequestModel):
     enabled: StrictBool
+    # Nonaktif memutus layanan pelanggan: konfirmasi server
+    # wajib untuk enabled=false (putaran 294), sejajar bulk
+    # set_state putaran 274. Enable tidak butuh konfirmasi.
+    confirm: StrictBool = False
+
+
+class ConfirmBody(RequestModel):
+    """Body aksi destruktif satuan tanpa field lain (reboot,
+    restore-factory): konfirmasi server wajib, bukan hanya
+    dialog UI (putaran 294)."""
+
+    confirm: StrictBool = False
 
 class OnuInfoBody(PatchModel):
     """Edit data pelanggan/lokasi di Detail ONU (PRD 3.4.6 "bisa diedit lewat dialog kecil").
@@ -362,7 +542,7 @@ class ReplaceOnuBody(RequestModel):
     device lalu gagal di builder authorize.
     """
 
-    serial_number: str = Field(min_length=8, max_length=20, pattern=SERIAL_PATTERN)
+    serial_number: str = Field(min_length=12, max_length=12, pattern=GPON_SERIAL_PATTERN)
     onu_type: str | None = Field(None, max_length=50, pattern=CLI_TOKEN_PATTERN)
     # Replace menghapus entry ONU lama di device sebelum
     # authorize SN baru: konfirmasi server wajib, sama seperti
@@ -467,6 +647,29 @@ class BulkActionResult(BaseModel):
     queued: int
     failed: int
 
+class BulkStateSummaryBody(RequestModel):
+    """Pilihan massal yang ringkasan admin_state-nya diminta (putaran 300).
+
+    Batas item yang sama dengan BulkActionBody: ringkasan hanya
+    bermakna untuk pilihan yang benar-benar bisa diaksi massal."""
+
+    serials: list[BatchSerial] = Field(min_length=1, max_length=200)
+
+class BulkStateSummary(BaseModel):
+    """Hitungan admin_state hidup pilihan massal dalam scope pemanggil.
+
+    missing menyatukan tidak-ada/terhapus/di-luar-scope supaya
+    keberadaan baris tenant lain tidak bocor; unknown adalah
+    admin_state belum terbaca (NULL), bukan enabled karangan."""
+
+    total: int
+    enabled: int
+    disabled: int
+    unknown: int
+    ambiguous: int
+    missing: int
+    all_disabled: bool
+
 class SignalPoint(BaseModel):
     sampled_at: datetime
     rx_power_dbm: float | None
@@ -486,6 +689,13 @@ class SignalPoint(BaseModel):
     @classmethod
     def _rx_sah(cls, v: float | None) -> float | None:
         return valid_rx_dbm(v)
+
+    @field_validator("tx_power_dbm", mode="before")
+    @classmethod
+    def _tx_sah(cls, v):
+        return valid_tx_dbm(v)
+
+    _v_status = field_validator("status", mode="before")(_canonical_onu_status)
 
 class OnuLog(BaseModel):
     id: int
@@ -527,13 +737,27 @@ class VlanOut(BaseModel):
     # gagal dan bisa dipush ulang lewat POST /api/vlans/{id}/push.
     # VLAN global selalu "active" (tidak ada push).
     push_state: str = "active"
+    # Jalan keluar uplink terbukti untuk OLT tujuan daftar ini
+    # (putusan require_vlan_egress: global, uplink_ports terisi,
+    # atau terbukti dipakai ONU aktif lain di OLT itu). Dropdown
+    # Authorize menggerbangi VLAN tanpa egress dari field ini
+    # alih-alih menerima 422 sesudah submit (putaran 283).
+    # Default False = belum terbukti; nilai sebenarnya selalu
+    # diisi vlan_service._vlan_out.
+    has_egress: bool = False
+
+    # Nama kanonis domain tulis VlanCreate/VlanUpdate (putaran
+    # 554): strip maks 100 tanpa kontrol; warisan di luar domain
+    # tampil apa adanya supaya baris tidak hilang dari daftar.
+    _v_name = field_validator("name", mode="before")(
+        required_text_out(100))
 
     model_config = {"from_attributes": True}
 
 class SpeedProfileOut(BaseModel):
     id: int
     name: str
-    direction: Literal["download", "upload"]
+    direction: str  # toleran nilai enum asing (304 B3)
     speed_kbps: int
     olt_id: int | None
     device_profile_id: str | None

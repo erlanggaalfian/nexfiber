@@ -2,7 +2,7 @@
 dropdown Speed Profile dan Form Otorisasi (Fase C).
 """
 
-from fastapi import APIRouter, Depends, Response, status
+from fastapi import APIRouter, Depends, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.db import get_db
@@ -13,7 +13,7 @@ from app.schemas.olt import JobAccepted
 from app.schemas.onu import VlanOut
 from app.schemas.vlan import VlanCreate, VlanPorts, VlanUpdate
 from app.services import vlan_service
-from app.schemas.base import IdInt, PathId
+from app.schemas.base import DigitInt, IdInt, PathId, QueryIdInt, StrictBoolQuery, parse_bool_query
 
 router = APIRouter(prefix="/api/vlans", tags=["vlans"])
 manager = require_roles(MANAGERS)
@@ -28,25 +28,39 @@ class VlanDeleted(JobAccepted):
 
 
 @router.get("", response_model=list[VlanOut])
-async def list_vlans(olt_id: IdInt | None = None, include_inactive: bool = False,
+async def list_vlans(response: Response,
+                     olt_id: QueryIdInt | None = None, include_inactive: StrictBoolQuery = "false",
+                     limit: DigitInt | None = Query(None, ge=1, le=5000),
+                     offset: DigitInt = Query(0, ge=0, le=1_000_000),
                      db: AsyncSession = Depends(get_db),
                      user: User = Depends(get_current_user)):
     # include_inactive hanya berpengaruh untuk manager (tab VLANs): baris
     # gagal push tampil dengan push_state. Dropdown otorisasi tanpa flag ini.
-    return await vlan_service.list_vlans(db, olt_id, user,
-                                         include_inactive=include_inactive)
+    # Baris membawa peta port uplink per VLAN: no-store pola
+    # A253-1 (putaran 277). Paginasi opsional +
+    # X-Total-Count, terplafon tanpa limit (putaran 286).
+    rows, total = await vlan_service.list_vlans_page(
+        db, olt_id, user, include_inactive=parse_bool_query(include_inactive),
+        limit=limit, offset=offset)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 
 @router.post("", response_model=VlanCreated, status_code=status.HTTP_201_CREATED)
-async def create_vlan(body: VlanCreate, db: AsyncSession = Depends(get_db),
+async def create_vlan(body: VlanCreate, response: Response,
+                      db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
+    response.headers["Cache-Control"] = "no-store"
     vlan, job_id = await vlan_service.create_vlan(db, body, user)
     return VlanCreated(**await vlan_service.vlan_out(db, vlan), job_id=job_id)
 
 
 @router.patch("/{vlan_db_id}", response_model=VlanOut)
-async def update_vlan(vlan_db_id: PathId, body: VlanUpdate, db: AsyncSession = Depends(get_db),
+async def update_vlan(vlan_db_id: PathId, body: VlanUpdate, response: Response,
+                      db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
+    response.headers["Cache-Control"] = "no-store"
     vlan = await vlan_service.update_vlan(db, vlan_db_id, body, user)
     return await vlan_service.vlan_out(db, vlan)
 

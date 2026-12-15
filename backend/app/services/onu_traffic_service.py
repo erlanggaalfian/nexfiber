@@ -26,6 +26,7 @@ from typing import Literal
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.db import lock_in_use
 from app.core.exceptions import DriverError, NotFoundError, SnmpUnreachableError
 from app.core.rbac import scope_olt_ids
 from app.core.security import decrypt_credential
@@ -35,6 +36,7 @@ from app.drivers.zte_c320 import (
     OID_ONU_SERIAL,
     _decode_onu_serial,
     _oid_suffix_ints,
+    _snmp_int,
     encode_pon_ifindex,
 )
 from app.models.user import User
@@ -85,7 +87,11 @@ def _onu_lock(locks: dict, key) -> asyncio.Lock:
     lock = locks.get(key)
     if lock is None:
         if len(locks) >= _MAX_TRACKED:
-            for stale_id in [k for k, v in locks.items() if not v.locked()][:64]:
+            # lock_in_use, bukan locked() polos: penunggu yang
+            # baru dibangunkan belum memegang kunci tetapi seksi
+            # kritis berikutnya miliknya (putaran 375 C1).
+            for stale_id in [k for k, v in locks.items()
+                             if not lock_in_use(v)][:64]:
                 del locks[stale_id]
         lock = locks[key] = asyncio.Lock()
     return lock
@@ -125,11 +131,15 @@ def _counter_value(oid: str, value: object) -> tuple[int, Literal[32, 64]]:
 
     Agen rusak bisa membalas Integer negatif atau nilai melebihi lebar
     counter-nya; mengirimnya apa adanya membuat frontend menghitung
-    laju karangan dari delta modulo. Nilai mustahil = galat jujur."""
-    try:
-        number = int(str(value))
-    except (TypeError, ValueError) as exc:
-        raise DriverError(f"Counter {oid} is not a number") from exc
+    laju karangan dari delta modulo. Nilai mustahil = galat jujur.
+    Parse-nya memakai disiplin _snmp_int driver (putaran 301
+    D7): int(str(value)) menerima "1_000", "+7", digit
+    Unicode, dan OctetString berteks digit dari agen rusak
+    sebagai counter karangan; _snmp_int menolak bentuk itu
+    dan tetap menerima tipe counter pysnmp sungguhan."""
+    number = _snmp_int(value)
+    if number is None:
+        raise DriverError(f"Counter {oid} is not a number")
     bits = counter_bits(value)
     if number < 0 or number >= (1 << bits):
         raise DriverError(f"Counter {oid} is out of Counter{bits} range: {number}")

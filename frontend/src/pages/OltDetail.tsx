@@ -16,11 +16,10 @@ import { detailCardShell } from "../components/ui/Card";
 import { sectionTitle } from "../components/ui/KpiCard";
 import { useEffect, useState } from "react";
 import { ArrowClockwise, Broadcast, Cpu, PlugsConnected } from "@phosphor-icons/react";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { useNavigate, useParams, useSearchParams } from "react-router";
 import {
-  BackLink, ErrorPage, NoticeBanner, NotFoundPage, PageTitle, StaleBanner, fmtAgo, fmtDateTime, nf, oltDownAdjective, vendorLabel,
-} from "../components/data";
+  BackLink, ErrorPage, NoticeBanner, NotFoundPage, PageTitle, StaleBanner, fmtAgo, fmtDateTime, nf, oltDownAdjective, oltNameOf, oltTotalCapacity, vendorLabel, healthLatestAt, normalizedCounts, oltStatusIs } from "../components/data";
 /* Kapsul status ui yang sama dengan Daftar OLT Dashboard dan OLT
    Management (putaran 138): strip kepala ini tidak lagi memakai
    bentuk teks polos data.tsx. */
@@ -31,9 +30,10 @@ import { OltKpiRow } from "../components/olt/OltKpiRow";
 import { PillTabs, pillTabId } from "../components/ui/PillTabs";
 import { useToast } from "../components/ui/Toast";
 import { useAuth } from "../lib/auth";
-import { api, ApiError, type OltDetail as Detail } from "../lib/api";
+import { api, ApiError, type AdvancedSettings, type OltDetail as Detail } from "../lib/api";
 import { canonicalIdParam } from "../lib/pagination";
 import { useSyncAll } from "../lib/oltSync";
+import { useSaveOltConfig } from "../lib/jobs";
 import { OltHealthStrip } from "../components/olt/OltHealthStrip";
 import { OltDetailTab } from "../components/olt/OltDetailTab";
 import { OltCardsTable } from "../components/olt/OltCardsTable";
@@ -49,14 +49,19 @@ import { mutedText } from "../components/crud";
 
 /** Keadaan kosong tab live (Kartu, Port PON, Uplink) saat OLT tidak
  *  terjangkau: data basi tidak ditampilkan seolah data kini. */
-function UnreachableTab({ title, status, lastSyncAt, onSync, syncing, inactive = false }: {
+function UnreachableTab({ title, status, lastSyncAt, onSync, syncing, inactive = false, canSync = true }: {
   title: string; status: string; lastSyncAt: string | null; onSync: () => void; syncing: boolean;
   /* OLT nonaktif ditolak antre job 409 backend: tombol
      sinkron terhalang berpenjelasan, bukan mengirim
      permintaan yang pasti ditolak (putaran 273). */
   inactive?: boolean;
+  /* Sinkron khusus manager di backend: peran user lama
+     menekan tombol ini dan menerima 403 sebagai banner
+     "Sync failed" tanpa penjelasan peran (putaran 285). */
+  canSync?: boolean;
 }) {
   const [inactiveNote, setInactiveNote] = useState(false);
+  const [roleNote, setRoleNote] = useState(false);
   /* Ikon tab yang sama dengan ikon kosong tabelnya saat OLT
      terjangkau (Cpu Kartu OLT, Broadcast Port PON,
      PlugsConnected Uplink): panel ini menggantikan TabHead dan
@@ -80,14 +85,22 @@ function UnreachableTab({ title, status, lastSyncAt, onSync, syncing, inactive =
         The OLT is {oltDownAdjective(status)}, so this tab cannot be read yet.{" "}
         {lastSyncAt ? <>Last synced data <span className="font-mono-num">{fmtDateTime(lastSyncAt)}</span> (<span className="font-mono-num">{fmtAgo(lastSyncAt)}</span>).</> : "Never synced yet."}
       </p>
-      <Button className="mt-4" variant="fiber" blocked={inactive}
-              aria-label={inactive ? "Try syncing: this OLT is inactive, enable it in OLT Management first" : undefined}
-              onClick={() => (inactive ? setInactiveNote(true) : onSync())} disabled={syncing} busy={syncing}>
+      {/* Sibuk terlihat Queued, jadi nama aksesibelnya diawali
+          Queued juga (pola putaran 353): sebab terhalang lama
+          tetap nama saat tombolnya sudah berputar antre. */}
+      <Button className="mt-4" variant="fiber" blocked={inactive || !canSync}
+              aria-label={syncing ? "Queued… (Try syncing)" : inactive ? "Try syncing: this OLT is inactive, enable it in OLT Management first" : !canSync ? "Try syncing: sync is available to managers" : undefined}
+              onClick={() => (inactive ? setInactiveNote(true) : !canSync ? setRoleNote(true) : onSync())} disabled={syncing} busy={syncing}>
         <ArrowClockwise size={14} aria-hidden /> {syncing ? "Queued…" : "Try syncing"}
       </Button>
       {inactiveNote && inactive && (
         <p role="status" className={`mx-auto mt-3 max-w-md ${mutedText}`}>
           This OLT is inactive, so device jobs cannot be queued. Enable it in OLT Management first.
+        </p>
+      )}
+      {roleNote && !canSync && !inactive && (
+        <p role="status" className={`mx-auto mt-3 max-w-md ${mutedText}`}>
+          Sync is available to managers. Ask a manager to sync this OLT.
         </p>
       )}
     </section>
@@ -109,9 +122,32 @@ export function OltDetail() {
   const navigate = useNavigate();
   const tabParam = resolveTab(params.get("tab"));
   const tab: Tab = tabParam !== null && tabs.includes(tabParam) ? tabParam : "OLT Detail";
+  /* Konteks per tab bertahan menyeberangi tab (putaran
+     287): pencarian/halaman VLAN, Daftar ONU, dan
+     sub-halaman PON yang sudah divalidasi dibawa serta,
+     bukan dibuang setiap pill diklik. */
+  const cleanQ = (key: string) => [...(params.get(key) ?? "")].filter((c) => !/[\u0000-\u001f\u007f]/.test(c)).slice(0, 200).join("");
+  const cleanPage = (key: string) => {
+    const n = Number(params.get(key));
+    return Number.isFinite(n) && n > 1 ? Math.min(10000, Math.floor(n)) : 1;
+  };
+  const addTabContext = (p: URLSearchParams) => {
+    if (cleanQ("vq") !== "") p.set("vq", cleanQ("vq"));
+    if (cleanPage("vpage") > 1) p.set("vpage", String(cleanPage("vpage")));
+    if (cleanPage("vcpage") > 1) p.set("vcpage", String(cleanPage("vcpage")));
+    if (cleanQ("oq") !== "") p.set("oq", cleanQ("oq"));
+    if (cleanPage("opage") > 1) p.set("opage", String(cleanPage("opage")));
+    if (cleanPage("ocpage") > 1) p.set("ocpage", String(cleanPage("ocpage")));
+    const pairs = (params.get("pcpage") ?? "").split(",")
+      .map((e) => e.split(":"))
+      .filter(([s, pg]) => /^\d+$/.test(s ?? "") && Number(pg) > 1 && Number(pg) <= 10000)
+      .map(([s, pg]) => `${Number(s)}:${Math.floor(Number(pg))}`);
+    if (pairs.length > 0) p.set("pcpage", [...new Set(pairs)].join(","));
+  };
   const setTab = (t: Tab) => {
     const p = new URLSearchParams();
     if (t !== "OLT Detail") p.set("tab", t);
+    addTabContext(p);
     setParams(p, { replace: true });
   };
   /* Alamat dikanonisasi ke tab yang benar-benar tampil:
@@ -127,6 +163,9 @@ export function OltDetail() {
     const canonical = tab === "OLT Detail" ? null : tab;
     const p = new URLSearchParams();
     if (canonical !== null) p.set("tab", canonical);
+    /* Semua kunci konteks sah dipertahankan menyeberangi
+       tab (putaran 287), bukan hanya milik tab aktif. */
+    addTabContext(p);
     const search = p.toString();
     if (id !== canonicalId || params.toString() !== search) {
       navigate(`/olt/${canonicalId}${search ? `?${search}` : ""}`, { replace: true });
@@ -135,47 +174,74 @@ export function OltDetail() {
   const syncAll = useSyncAll(oltId);
   const toast = useToast();
   const [saveNote, setSaveNote] = useState(false);
-  const saveConfig = useMutation({
-    mutationFn: () => api(`/api/olts/${oltId}/save-config`, { method: "POST" }),
-    // Sukses tidak lagi diam: job simpan berjalan di latar belakang,
-    // toast menyebutnya seperti tab Lanjutan menyebut jobnya.
-    onSuccess: () => toast.success("Save configuration job queued"),
-  });
+  /* Draft Advanced global tinggal di halaman (putaran
+     287): pindah tab atau OLT tidak lagi membuang
+     suntingan pengaturan global yang belum disimpan. */
+  const [advancedDraft, setAdvancedDraft] = useState<{ form: AdvancedSettings | null; base: AdvancedSettings | null }>({ form: null, base: null });
+  const saveConfig = useSaveOltConfig(oltId, () => toast.success("Save configuration job queued"));
 
   const q = useQuery({
     queryKey: ["olts", oltId, "detail"],
     queryFn: () => api<Detail>(`/api/olts/${oltId}/detail`),
     enabled: validId,
+    /* Tab PON: baris hidup memberi makan konflik drawer
+       Configure/zone/admin (putaran 289). Tab lain menyegar
+       semenit (putaran 299): kartu KPI, strip kesehatan,
+       tab Kartu, dan Monitoring membaca detail ini dan lama
+       membeku sejak halaman dibuka, tidak seperti Dashboard
+       dan Graph Data yang menyegar 60 detik. */
+    refetchInterval: tab === "PON Ports" ? 15_000 : 60_000,
   });
+  /* Try Again yang berhasil melepas halaman galat atau banner
+     basi dari DOM bersama tombol yang sedang terfokus, jadi
+     fokus jatuh ke body tepat saat detailnya pulih (terbukti
+     live desktop dan mobile putaran 501 dengan respons detail
+     digagalkan lalu dipulihkan di browser uji: activeElement
+     BODY di keduanya). Fokus pindah ke pill tab aktif, kontrol
+     yang selalu tampil sesudah detail termuat untuk semua
+     peran, ditunda satu frame sampai keadaan barunya
+     terpasang. Try Again yang gagal lagi tidak disentuh,
+     pemulihan fokus sibuk Button mengembalikannya ke tombol
+     Try Again yang masih tampil (pola putaran 494-499). */
+  const retryOlt = async () => {
+    const r = await q.refetch();
+    if (!r.isError) requestAnimationFrame(() => document.getElementById(pillTabId("olt-detail", tab, "tab"))?.focus());
+  };
   // Nota terhalang Simpan konfigurasi hanya untuk klik yang baru
   // terjadi: tanpa reset, nota lama muncul lagi tanpa klik bila
   // OLT sempat terjangkau lalu tidak terjangkau lagi
   // (putaran 125).
   useEffect(() => {
-    if (q.data?.status === "online") setSaveNote(false);
+    if (oltStatusIs(q.data?.status, "online")) setSaveNote(false);
   }, [q.data?.status]);
+  /* Nota terhalang milik OLT sebelumnya tidak tampil di OLT
+     berikutnya (putaran 285). */
+  useEffect(() => { setSaveNote(false); }, [oltId]);
 
   // Id bukan bilangan bulat positif (mis. /olt/abc): halaman tidak
   // ditemukan, bukan skeleton selamanya dari query nonaktif.
   if (!validId) {
-    return <NotFoundPage title="OLT not found" detail="The OLT number in this address is not valid." />;
+    return <NotFoundPage title="OLT not found" detail="The OLT number in this address is not valid."
+          backTo={isManager ? "/settings/olts" : undefined} backLabel={isManager ? "Back to OLT Management" : undefined} />;
   }
   if (q.isPending) return <OltDetailSkeleton tab={tab} isManager={isManager} />;
   if (!q.data) {
     if (q.error instanceof ApiError && q.error.status === 404) {
-      return <NotFoundPage title="OLT not found" detail="The OLT you are looking for does not exist or has been deleted." />;
+      return <NotFoundPage title="OLT not found" detail="The OLT you are looking for does not exist or has been deleted."
+          backTo={isManager ? "/settings/olts" : undefined} backLabel={isManager ? "Back to OLT Management" : undefined} />;
     }
-    return <ErrorPage title="OLT Detail" message={`Failed to load OLT Detail: ${q.error?.message ?? ""}`} onRetry={() => q.refetch()} retryBusy={q.isFetching} />;
+    return <ErrorPage title="OLT Detail" message={`Failed to load OLT Detail: ${q.error?.message ?? ""}`} onRetry={retryOlt} retryBusy={q.isFetching} />;
   }
   const d = q.data;
-  const online = d.onu_by_status.online ?? 0;
-  const los = d.onu_by_status.los ?? 0;
-  const unknown = d.onu_by_status.unknown ?? 0;
+  const onuCounts = normalizedCounts(d.onu_by_status);
+  const online = onuCounts.online ?? 0;
+  const los = onuCounts.los ?? 0;
+  const unknown = onuCounts.unknown ?? 0;
   // OLT tidak terjangkau (prototipe putaran 13-14): angka status ONU di
   // bawahnya adalah data terakhir, bukan keadaan kini. KPI status tampil
   // strip, tab live tampil keadaan kosong jujur, tab konfigurasi diberi
   // catatan bahwa perubahan belum dapat dikirim ke OLT.
-  const unreachable = d.status !== "online";
+  const unreachable = !oltStatusIs(d.status, "online");
   /* OLT nonaktif: statusnya beku pada bacaan terakhir dan
      backend menolak antre job 409 (get_olt_for_action).
      Keadaan ini dinyatakan apa adanya: status kini tidak
@@ -187,9 +253,7 @@ export function OltDetail() {
      (override max_onus per port menang atas default OLT):
      perkalian pon_port_count × default lama mengabaikan
      override (putaran 273). */
-  const totalCapacity = d.pon_ports.length > 0
-    ? d.pon_ports.reduce((sum, p) => sum + p.capacity, 0)
-    : d.pon_port_count * d.max_onu_per_port;
+  const totalCapacity = oltTotalCapacity(d);
   /* Kata keadaan banner mengikuti status enum-nya: OLT offline
      tidak disebut unreachable (putaran 265). */
   const downWord = oltDownAdjective(d.status);
@@ -201,16 +265,23 @@ export function OltDetail() {
       {/* mb-6: banner setingkat bagian di halaman ini berjarak 24px
           ke blok berikutnya seperti banner tak terjangkau di bawah
           (ritme antar bagian putaran 167). */}
-      {q.isError && <StaleBanner className="mb-6" onRetry={() => q.refetch()} busy={q.isFetching} />}
+      {q.isError && <StaleBanner className="mb-6" onRetry={retryOlt} busy={q.isFetching} />}
       {/* Mobile sudah punya panah kembali di header aplikasi; tautan ini
           hanya untuk desktop supaya tidak ada dua tombol kembali. */}
       <BackLink to="/settings/olts" label="OLT Management" className="mb-1 hidden lg:inline-flex" />
-      <PageTitle title={d.name} />
+      <PageTitle title={oltNameOf(d)} />
       {/* Distance antar bagian 24px (ritme putaran 166-167, setara
           bantalan kartu p-6) seperti Detail ONU dan Settings:
           blok kepala, KPI, strip kesehatan, dan tab mengikuti
           ritme yang sama dengan isi tab Detail OLT. */}
       <div className={`entrance mb-6 flex flex-wrap items-center gap-x-4 gap-y-3 ${detailCardShell}`}>
+        {/* Judul h1 sr-only di mobile dan top bar hanya menyebut
+            "OLT Detail" generik, jadi nama OLT-nya sendiri tidak
+            terlihat di ponsel (desktop sudah punya h1): tampilkan
+            di baris pertama kartu kepala khusus mobile supaya
+            operator tahu OLT mana yang sedang dibuka di tab apa
+            pun (putaran 601). */}
+        <span className="w-full min-w-0 break-words text-base font-bold lg:hidden">{oltNameOf(d)}</span>
         {/* OLT nonaktif tidak mengaku status beku sebagai
             keadaan kini: kapsulnya Unknown seperti Dashboard
             putaran 272, status terakhir disebut di banner. */}
@@ -222,18 +293,23 @@ export function OltDetail() {
             ini satu-satunya permukaan OLT yang masih sans
             (putaran 149). */}
         <span className={mutedText}>{vendorLabel(d.vendor)} <span className="font-mono-num">{d.model}</span></span>
+        {/* Mobile: baris aksi selebar kartu, dua tombol berbagi
+            lebar sama (pola flex-1 sm:flex-none SpeedProfile).
+            Bentuk lama ml-auto membuat tombol mengambang di
+            kanan baris kedua dengan ruang kosong di kiri
+            (putaran 481). Desktop tetap rata kanan. */}
         {isManager && (
-          <span className="ml-auto flex flex-wrap items-center gap-x-2 gap-y-3">
+          <span className="flex w-full flex-wrap items-center gap-x-2 gap-y-3 sm:ml-auto sm:w-auto">
             {/* Sinkronkan = POST /api/olts/{id}/sync-all. Save configuration
                 = POST /api/olts/{id}/save-config (job save_olt_config yang
                 sama dengan jadwal per jam, endpoint ditambah 2026-12-02). */}
             {/* OLT tidak terjangkau: tombol terhalang berpenjelasan,
                 klik menampilkan catatan sebabnya di kartu ini, bukan
                 mati ber-title yang tidak tampil di sentuh. */}
-            <Button size="sm" blocked={unreachable || inactive} disabled={saveConfig.isPending} busy={saveConfig.isPending}
-                    aria-label={inactive ? "Save configuration: this OLT is inactive, enable it in OLT Management first" : unreachable ? `Save configuration: OLT ${downWord}, the configuration cannot be saved to the device yet` : undefined}
-                    onClick={() => (unreachable || inactive ? setSaveNote(true) : saveConfig.mutate())}>
-              {saveConfig.isPending ? "Queued…" : "Save configuration"}
+            <Button size="sm" className="flex-1 sm:flex-none" blocked={unreachable || inactive} disabled={saveConfig.busy} busy={saveConfig.busy}
+                    aria-label={saveConfig.busy ? "Queued… (Save configuration)" : inactive ? "Save configuration: this OLT is inactive, enable it in OLT Management first" : unreachable ? `Save configuration: OLT ${downWord}, the configuration cannot be saved to the device yet` : undefined}
+                    onClick={() => (unreachable || inactive ? setSaveNote(true) : saveConfig.start())}>
+              {saveConfig.busy ? "Queued…" : "Save configuration"}
             </Button>
             {/* Satu tombol solid per layar: tab Detail OLT (Ubah pengaturan),
                 VLAN, Pool IP, ACL Remote, Profil VoIP, dan Lanjutan
@@ -249,8 +325,11 @@ export function OltDetail() {
                 yang terjangkau membawa tombol fiber Sinkronkan yang
                 sama sejak putaran 133, jadi kepala ikut turun
                 selama daftarnya kosong. */}
-            <Button size="sm" blocked={inactive}
-                    aria-label={inactive ? "Sync: this OLT is inactive, enable it in OLT Management first" : undefined}
+            {/* Nama aksesibel cabang nonaktif mengikuti label
+                terlihatnya: saat tak terjangkau tombol ini
+                berbunyi Try syncing, bukan Sync (putaran 366). */}
+            <Button size="sm" className="flex-1 sm:flex-none" blocked={inactive}
+                    aria-label={syncAll.isPending ? `Queued… (${unreachable ? "Try syncing" : "Sync"})` : inactive ? `${unreachable ? "Try syncing" : "Sync"}: this OLT is inactive, enable it in OLT Management first` : undefined}
                     variant={["OLT Detail", "VLAN", "IP Pools", "Remote ACL", "VoIP Profiles", "Advanced"].includes(tab) || (unreachable && ["OLT Cards", "PON Ports", "Uplink"].includes(tab)) || (!unreachable && ((tab === "OLT Cards" && d.cards.length === 0) || (tab === "PON Ports" && d.pon_ports.length === 0))) ? "secondary" : "fiber"} onClick={() => (inactive ? setSaveNote(true) : syncAll.mutate())} disabled={syncAll.isPending} busy={syncAll.isPending}>
               <ArrowClockwise size={14} aria-hidden /> {syncAll.isPending ? "Queued…" : unreachable ? "Try syncing" : "Sync"}
             </Button>
@@ -265,8 +344,8 @@ export function OltDetail() {
         {syncAll.isError && (
           <NoticeBanner tone="down" className="w-full">Sync failed: {syncAll.error.message}</NoticeBanner>
         )}
-        {saveConfig.isError && (
-          <NoticeBanner tone="down" className="w-full">Save configuration failed: {saveConfig.error.message}</NoticeBanner>
+        {saveConfig.errorText && (
+          <NoticeBanner tone="down" className="w-full">Save configuration failed: {saveConfig.errorText}</NoticeBanner>
         )}
         {saveNote && inactive && (
           <NoticeBanner tone="neutral" role="status" className="w-full">
@@ -312,6 +391,7 @@ export function OltDetail() {
         statusOnline={statusCurrent}
         temperatureC={d.temperature_c}
         lastSyncAt={d.last_sync_at}
+        healthSyncAt={healthLatestAt(d.health_cli_at, d.health_snmp_at)}
       />
 
       <OltHealthStrip d={d} />
@@ -334,7 +414,11 @@ export function OltDetail() {
       {/* Isi tab adalah tabpanel tab aktifnya: pembaca layar tahu
           wilayah ini milik tab yang mana, bukan isi lepas sesudah
           daftar tab. Satu wadah dipakai bergantian mengikuti tab. */}
-      <div role="tabpanel" id={pillTabId("olt-detail", tab, "panel")} aria-labelledby={pillTabId("olt-detail", tab, "tab")} tabIndex={0} className="outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
+      {/* key per OLT: halaman tidak dipasang ulang saat id rute
+          berubah, jadi state tab (drawer snapshot, job tontonan,
+          pencarian) OLT lama lama bocor ke OLT baru dan mutasi
+          drawer snapshot lama memakai oltId baru (putaran 285). */}
+      <div key={oltId} role="tabpanel" id={pillTabId("olt-detail", tab, "panel")} aria-labelledby={pillTabId("olt-detail", tab, "tab")} tabIndex={0} className="outline-none focus-visible:ring-2 focus-visible:ring-fiber/50">
       {unreachable && configTabs.includes(tab) && (
         /* Banner nota netral satu keluarga dengan nota Detail ONU
            dan Authorize (border-line bg-sunken, semibold,
@@ -349,13 +433,13 @@ export function OltDetail() {
         <OltDetailTab d={d} oltId={oltId} isManager={isManager} onOpenOnuTab={() => setTab("ONU List")} />
       )}
       {tab === "OLT Cards" && (unreachable
-        ? <UnreachableTab title="OLT Cards" status={d.status} lastSyncAt={d.last_sync_at} inactive={inactive} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
-        : <OltCardsTable cards={d.cards} inactive={inactive} onSync={() => (inactive ? setSaveNote(true) : syncAll.mutate())} syncing={syncAll.isPending} />)}
+        ? <UnreachableTab title="OLT Cards" status={d.status} lastSyncAt={d.last_sync_at} inactive={inactive} canSync={isManager} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
+        : <OltCardsTable cards={d.cards} lastSyncAt={d.last_sync_at} invalidCount={d.cards_invalid_count ?? 0} inactive={inactive} onSync={() => (inactive ? setSaveNote(true) : syncAll.mutate())} syncing={syncAll.isPending} />)}
       {tab === "PON Ports" && (unreachable
-        ? <UnreachableTab title="PON Ports" status={d.status} lastSyncAt={d.last_sync_at} inactive={inactive} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
-        : <OltPonTable ports={d.pon_ports} cards={d.cards} oltId={oltId} isManager={isManager} inactive={inactive} onSync={() => (inactive ? setSaveNote(true) : syncAll.mutate())} syncing={syncAll.isPending} />)}
+        ? <UnreachableTab title="PON Ports" status={d.status} lastSyncAt={d.last_sync_at} inactive={inactive} canSync={isManager} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
+        : <OltPonTable ports={d.pon_ports} cards={d.cards} oltId={oltId} isManager={isManager} lastSyncAt={d.last_sync_at} inactive={inactive} onSync={() => (inactive ? setSaveNote(true) : syncAll.mutate())} syncing={syncAll.isPending} />)}
       {tab === "Uplink" && (unreachable
-        ? <UnreachableTab title="Uplink" status={d.status} lastSyncAt={d.last_sync_at} inactive={inactive} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
+        ? <UnreachableTab title="Uplink" status={d.status} lastSyncAt={d.last_sync_at} inactive={inactive} canSync={isManager} onSync={() => syncAll.mutate()} syncing={syncAll.isPending} />
         : <OltInterfacesTab oltId={oltId} inactive={inactive} />)}
       {tab === "VLAN" && <OltVlansTab oltId={oltId} uplinkPorts={d.uplink_ports} inactive={inactive} />}
       {tab === "ONU List" && (
@@ -376,7 +460,7 @@ export function OltDetail() {
       {tab === "Remote ACL" && <OltAclsTab oltId={oltId} />}
       {tab === "VoIP Profiles" && <OltVoipTab oltId={oltId} />}
       {tab === "Monitoring" && <OltMonitoringTab d={d} oltId={oltId} inactive={inactive} />}
-      {tab === "Advanced" && <OltAdvancedTab oltId={oltId} inactive={inactive} />}
+      {tab === "Advanced" && <OltAdvancedTab oltId={oltId} inactive={inactive} draft={advancedDraft} onDraftChange={setAdvancedDraft} />}
       </div>
     </>
   );

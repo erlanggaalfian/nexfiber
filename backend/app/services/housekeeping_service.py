@@ -41,6 +41,7 @@ from datetime import UTC, datetime, timedelta
 from sqlalchemy import Text, and_, cast, delete, exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import load_only
+from sqlalchemy.orm.exc import StaleDataError
 
 from app.drivers.errors import redact_secrets
 from app.models.activity_log import ActivityLog
@@ -83,7 +84,40 @@ SECRET_HINTS = ("pass", "preshared", "psk", "secret", "key",
                 # satu pun petunjuk di atas — barisnya tidak
                 # pernah diproses scrub walau redact_secrets
                 # mengenalinya.
-                "auth", "priv", "session", "snmp-server", "://")
+                "auth", "priv", "session", "snmp-server", "://",
+                # checkcode/check_code/check-code adalah bagian
+                # kunci rahasia _SECRET_KEY_PARTS tanpa potongan
+                # petunjuk mana pun di atas (putaran 293):
+                # payload/error/result yang hanya memuat kunci
+                # itu tidak pernah masuk scrub permanen walau
+                # jalur baca mengenalinya sebagai rahasia.
+                "checkcode", "check_code", "check-code",
+                # Bentuk ber-spasi check code (396 D1): "check"
+                # polos menutup spasi/tab berapa pun, cermin
+                # pemicu _REDACT_TRIGGERS.
+                "check",
+                # Bentuk securityname Huawei (putaran 317 C1):
+                # `params securityname <community>` dan
+                # `security-name [cipher] <nilai>` diredaksi
+                # redact_secrets sejak 311 D1, tetapi
+                # "securityname" tidak memuat petunjuk di atas
+                # (bukan secret/auth/key), jadi baris yang
+                # satu-satunya penanda rahasianya bentuk itu
+                # tidak pernah terpilih scrub permanen dan
+                # community-nya bertahan sampai purge 180 hari.
+                # "security" polos (putaran 402 D1, pola "check"
+                # 396 D1) menutup semua pemisahnya sekaligus,
+                # termasuk bentuk ber-spasi "security name"
+                # yang petunjuk securityname/-/_ lewatkan;
+                # saringan hanya penyempit, scrub/redaksi yang
+                # memutuskan nilai mana yang benar-benar rahasia.
+                "security",
+                # Label Indonesia kata sandi (577 D1):
+                # redact_secrets dan sensor terstruktur
+                # mengenalnya, tetapi "sandi" tidak memuat
+                # petunjuk di atas sehingga baris lamanya
+                # tidak pernah terpilih scrub permanen.
+                "sandi")
 
 
 async def _delete_batched(db: AsyncSession, model, conds: list,
@@ -96,14 +130,38 @@ async def _delete_batched(db: AsyncSession, model, conds: list,
     partisi untuk tiap batch. Pemanggil tanpa outer_conds berperilaku
     persis seperti sebelumnya."""
     total = 0
+    cursor = None
+    swept = False
     while True:
-        ids = select(model.id).where(*conds).limit(BATCH).scalar_subquery()
+        # Kursor id (putaran 325 B325-2): bentuk subquery tanpa
+        # kursor memindai ulang awalan yang cocok pada tiap
+        # batch dan melintasi entri mati batch sebelumnya;
+        # kursor membuat batch berikutnya mulai sesudah id
+        # terakhir. Sapuan ulang sekali sesudah kursor habis
+        # menangkap baris yang disisipkan di belakang kursor
+        # (atau yang baru memenuhi conds) selama purge berjalan.
+        stmt_ids = select(model.id).where(*conds)
+        if cursor is not None:
+            stmt_ids = stmt_ids.where(model.id > cursor)
+        ids = (await db.execute(
+            stmt_ids.order_by(model.id).limit(BATCH))).scalars().all()
+        if not ids:
+            if cursor is not None and not swept:
+                cursor = None
+                swept = True
+                continue
+            return total
         stmt = delete(model).where(model.id.in_(ids), *(outer_conds or []))
         result = await db.execute(stmt)
         removed = result.rowcount or 0
         total += removed
         await db.commit()
-        if removed < BATCH:
+        cursor = ids[-1]
+        if len(ids) < BATCH:
+            if not swept:
+                cursor = None
+                swept = True
+                continue
             return total
 
 
@@ -211,11 +269,16 @@ def _parse_scrub_watermark(value: object,
         return None
     try:
         parsed = datetime.fromisoformat(raw)
-    except ValueError:
+        if parsed.tzinfo is None:
+            return None
+        parsed = parsed.astimezone(UTC)
+    except (ValueError, OverflowError):
+        # Cap ekstrem ber-offset (tahun 0001/9999) sah ISO tetapi
+        # konversi UTC-nya keluar rentang datetime: watermark
+        # rusak yang sama dengan bentuk tak dikenal, jatuh ke
+        # pindai penuh, bukan menggagalkan scrub per jam sebelum
+        # memindai apa pun (putaran 464).
         return None
-    if parsed.tzinfo is None:
-        return None
-    parsed = parsed.astimezone(UTC)
     if parsed > (now or datetime.now(UTC)):
         return None
     return parsed
@@ -267,7 +330,10 @@ async def _store_scrub_watermark(db: AsyncSession, cutoff: datetime,
         value={"finished_before": target.isoformat()})
     stmt = stmt.on_conflict_do_update(
         index_elements=[Setting.key],
-        set_={"value": {"finished_before": target.isoformat()}})
+        # updated_at eksplisit, pola setting_repo putaran 362:
+        # onupdate ORM tidak berlaku untuk klausa DO UPDATE.
+        set_={"value": {"finished_before": target.isoformat()},
+              "updated_at": datetime.now(UTC)})
     await db.execute(stmt)
     await db.commit()
 
@@ -291,42 +357,54 @@ def _redact_terminal_job_text(job) -> bool:
             job.error_message = redacted
             changed = True
     if isinstance(job.result, dict):
-        result = dict(job.result)
-        result_changed = False
-        # Kunci teks bebas result ikut diredaksi permanen
-        # (269 C9): jalur baca redact_job sudah menutupnya
-        # (C269-3), tetapi salinan mentahnya bertahan 180 hari
-        # di DB/backup bila scrub permanen tidak menyentuhnya.
-        for key in ("raw_command", "raw_output", "cli_message",
-                    "snmp_message", "message", "detail"):
-            value = result.get(key)
-            if isinstance(value, str):
-                redacted = redact_secrets(value)
-                if redacted != value:
-                    result[key] = redacted
-                    result_changed = True
-        commands = result.get("commands")
-        if isinstance(commands, list):
-            redacted_commands = [
-                redact_secrets(c) if isinstance(c, str) else c
-                for c in commands]
-            if redacted_commands != commands:
-                result["commands"] = redacted_commands
-                result_changed = True
-        debug = result.get("debug_log")
-        if isinstance(debug, dict):
-            redacted_debug = {
-                key: (redact_secrets(value)
-                      if isinstance(value, str) else value)
-                if key in ("command", "output") else value
-                for key, value in debug.items()}
-            if redacted_debug != debug:
-                result["debug_log"] = redacted_debug
-                result_changed = True
-        if result_changed:
-            job.result = result
+        # Redaksi rekursif satu definisi dengan titik tulis
+        # mark_success dan jalur baca redact_job (putaran 278
+        # D1): bentuk lama hanya menutup kunci tingkat atas yang
+        # dikenal, jadi rahasia bersarang warisan
+        # (steps[].command, nested.password) bertahan mentah
+        # 180 hari di DB/backup walau jalur baca menutupnya.
+        # output/running_config job sensitif dipertahankan
+        # definisi itu di sini; loop pertama scrub sudah
+        # mengosongkannya sesudah 1 jam.
+        from app.repositories import job_repo
+
+        redacted = job_repo._redact_result_value(
+            job.result, getattr(job, "job_type", None))
+        if redacted != job.result:
+            job.result = redacted
             changed = True
     return changed
+
+
+# Batas kegagalan stale berurutan per loop scrub (putaran 295):
+# tiap StaleDataError berarti sekurang-kurangnya satu baris batch
+# dihapus purge bersamaan, jadi batch berikutnya menyusut dan
+# loop maju; batas ini hanya menghentikan loop yang stale tanpa
+# henti karena sebab lain, dengan kegagalan jujur (watermark
+# tidak maju, jalan berikutnya memindai ulang jendelanya).
+SCRUB_STALE_LIMIT = 10
+
+
+async def _scrub_commit(db: AsyncSession) -> bool:
+    """Commit satu batch scrub; False bila batch stale (putaran 295).
+
+    Scrub per jam dan purge harian adalah job scheduler berbeda
+    yang bisa tumpang tindih, dan baris terminal warisan
+    ber-finished_at NULL masuk kedua himpunan sekaligus (cabang
+    NULL jendela scrub dan cabang updated_at purge_jobs).
+    Purge yang menghapus baris di antara SELECT batch scrub
+    dan commit-nya membuat UPDATE ORM mengenai 0 baris:
+    StaleDataError membatalkan seluruh jalan scrub, watermark
+    tidak maju, dan rahasia baris lain menunggu jalan
+    berikutnya (B294-5). Di sini batch stale di-rollback dan
+    pemanggil memilih ulang batch-nya; baris yang terhapus
+    tidak lagi terpilih, jadi loop tetap maju."""
+    try:
+        await db.commit()
+    except StaleDataError:
+        await db.rollback()
+        return False
+    return True
 
 
 async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = None) -> int:
@@ -348,8 +426,22 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
     # purge_jobs lewat cabang updated_at) tidak pernah memenuhi
     # finished_at < cutoff dan rahasianya bertahan sampai purge 180
     # hari. Cabang NULL memakai updated_at sebagai cap terminalnya.
+    # Cap terminal jauh di masa depan ikut berumur (putaran
+    # 427): finished_at/updated_at sesudah sekarang (jam
+    # melompat mundur sesudah job selesai, suntingan manual)
+    # tidak pernah memenuhi batas cutoff sampai masa depannya
+    # ditambah jendela scrub lewat, jadi rahasia bertahan jauh
+    # melewati janji 1 jam mengikuti jauhnya cap — kelas yang
+    # sama dengan watermark masa depan (200 C2). Toleransi satu
+    # jendela scrub menjaga selisih jam kecil: job yang baru
+    # selesai ber-cap beberapa menit di depan tetap menunggu
+    # jendelanya.
+    future_bound = now + timedelta(hours=SENSITIVE_SCRUB_AFTER_HOURS)
     aged = or_(Job.finished_at < cutoff,
-               and_(Job.finished_at.is_(None), Job.updated_at < cutoff))
+               Job.finished_at > future_bound,
+               and_(Job.finished_at.is_(None),
+                    or_(Job.updated_at < cutoff,
+                        Job.updated_at > future_bound)))
     # Cabang NULL pada jendela TANPA batas bawah (putaran 104 C2):
     # baris warisan ber-finished_at NULL punya updated_at jauh di
     # belakang watermark produksi yang sudah monoton, jadi syarat
@@ -361,6 +453,7 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
     window = [or_(Job.finished_at > lower,
                   Job.finished_at.is_(None))] if lower is not None else []
     total = 0
+    stale = 0
     while True:
         # Saring di SQL hanya baris yang masih memuat kunci sensitif:
         # tanpa saringan ini batch pertama berisi baris yang sudah
@@ -410,7 +503,18 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
                 job.result = result
                 changed += 1
         if changed:
-            await db.commit()
+            if not await _scrub_commit(db):
+                # Batch stale: baris batch ini dihapus purge
+                # bersamaan; pilih ulang batch tanpa baris itu
+                # (putaran 295). Batas stale berurutan menjaga
+                # loop dari sebab stale lain yang tidak maju.
+                stale += 1
+                if stale > SCRUB_STALE_LIMIT:
+                    raise StaleDataError(
+                        "scrub batch stale berulang; jalan "
+                        "berikutnya memindai ulang jendelanya")
+                continue
+            stale = 0
             total += changed
         if len(rows) < BATCH or changed == 0:
             break
@@ -435,6 +539,7 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
     payload_text = cast(Job.payload, Text)
     secret_hint = or_(*(
         payload_text.ilike(f"%{hint}%") for hint in SECRET_HINTS))
+    stale = 0
     while True:
         rows = list((await db.execute(
             select(Job).options(load_only(Job.payload)).where(
@@ -474,7 +579,14 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
             job.payload = payload
             processed += 1
         if processed:
-            await db.commit()
+            if not await _scrub_commit(db):
+                stale += 1
+                if stale > SCRUB_STALE_LIMIT:
+                    raise StaleDataError(
+                        "scrub batch stale berulang; jalan "
+                        "berikutnya memindai ulang jendelanya")
+                continue
+            stale = 0
             total += scrubbed
         if len(rows) < BATCH or processed == 0:
             break
@@ -485,6 +597,7 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
     # petunjuk bertahan sampai purge 180 hari dan mematahkan jalur
     # baca JobOut. Saringan jsonb_typeof membuat lintasan ini
     # padam sendiri sesudah baris dinormalkan.
+    stale = 0
     while True:
         rows = list((await db.execute(
             select(Job).options(
@@ -508,7 +621,18 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
                 job.result = {"sensitive_scrubbed": True}
                 changed += 1
         if changed:
-            await db.commit()
+            if not await _scrub_commit(db):
+                # Batch stale: baris batch ini dihapus purge
+                # bersamaan; pilih ulang batch tanpa baris itu
+                # (putaran 295). Batas stale berurutan menjaga
+                # loop dari sebab stale lain yang tidak maju.
+                stale += 1
+                if stale > SCRUB_STALE_LIMIT:
+                    raise StaleDataError(
+                        "scrub batch stale berulang; jalan "
+                        "berikutnya memindai ulang jendelanya")
+                continue
+            stale = 0
             total += changed
         if len(rows) < BATCH or changed == 0:
             break
@@ -524,17 +648,25 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
     error_hint = or_(*(
         Job.error_message.ilike(f"%{hint}%") for hint in SECRET_HINTS))
     result_text = cast(Job.result, Text)
+    # Tanpa syarat has_key tingkat atas (putaran 278 D1):
+    # rahasia bersarang saja (steps[].command, nested.password)
+    # tidak memuat satu pun kunci tingkat atas yang dikenal,
+    # sehingga barisnya tidak pernah masuk loop redaksi
+    # permanen ini. Saringan petunjuk teks tetap penyempitnya;
+    # _redact_terminal_job_text yang memutuskan perubahan.
     result_hint = and_(
         Job.result.is_not(None),
-        or_(*(Job.result.has_key(k) for k in
-              ("raw_command", "raw_output", "commands", "debug_log",
-               "cli_message", "snmp_message", "message", "detail"))),
         or_(*(result_text.ilike(f"%{hint}%") for hint in SECRET_HINTS)))
     last_id = 0
+    stale = 0
     while True:
         rows = list((await db.execute(
+            # job_type ikut dimuat (putaran 300):
+            # _redact_terminal_job_text membacanya untuk redaksi
+            # rekursif, dan kolom tertunda pada sesi async
+            # meledak MissingGreenlet saat diakses.
             select(Job).options(load_only(
-                Job.error_message, Job.result)).where(
+                Job.error_message, Job.result, Job.job_type)).where(
                 Job.status.in_(("success", "failed", "cancelled")),
                 aged,
                 *window,
@@ -544,13 +676,26 @@ async def scrub_sensitive_job_results(db: AsyncSession, now: datetime | None = N
         )).scalars())
         if not rows:
             break
+        batch_start = last_id
         changed = 0
         for job in rows:
             last_id = job.id
             if _redact_terminal_job_text(job):
                 changed += 1
         if changed:
-            await db.commit()
+            if not await _scrub_commit(db):
+                # Rollback membuang redaksi batch ini; keyset
+                # kembali ke awal batch supaya baris yang tidak
+                # terhapus dinilai ulang, bukan terlewati
+                # (putaran 295).
+                stale += 1
+                if stale > SCRUB_STALE_LIMIT:
+                    raise StaleDataError(
+                        "scrub batch stale berulang; jalan "
+                        "berikutnya memindai ulang jendelanya")
+                last_id = batch_start
+                continue
+            stale = 0
             total += changed
         if len(rows) < BATCH:
             break
@@ -578,3 +723,130 @@ async def purge_all(db: AsyncSession, now: datetime | None = None) -> dict[str, 
     )
     await db.commit()
     return purged
+
+
+# Jeda sapuan cleanup ACS sesudah cleanup terminal gagal/batal:
+# gangguan NBI panjang tidak boleh melahirkan satu job gagal
+# baru per jam per device; sapuan berikutnya mencoba lagi
+# sesudah jeda ini lewat.
+ACS_CLEANUP_SWEEP_COOLDOWN = timedelta(hours=1)
+ACS_CLEANUP_SWEEP_LIMIT = 200
+
+
+async def sweep_orphan_acs_cleanups(
+        db: AsyncSession, now: datetime | None = None) -> int:
+    """Antre ulang cleanup device ACS yatim yang gagal terminal.
+
+    Cleanup diantre max_attempts=3 dengan backoff total sekitar
+    dua menit; gangguan NBI yang lebih lama menutupnya sebagai
+    failed terminal dan sebelumnya tidak ada pemulihan apa pun
+    (putaran 299 C8): device yatim bertahan di GenieACS dan ONU
+    berikutnya yang menerima IP manajemen sama bisa terikat ke
+    device lama lewat pencocokan cadangan IP. Baris ONU
+    ter-soft-delete mempertahankan genieacs_device_id sampai
+    cleanup sukses mengosongkannya, jadi sapuan ini menilai
+    baris terhapus ber-device tanpa cleanup aktif dan tanpa
+    cleanup terminal yang baru saja selesai (jeda
+    ACS_CLEANUP_SWEEP_COOLDOWN). Sukses cleanup lama BUKAN
+    bukti device hilang (putaran 301 C3): cleanup yang
+    menemukan device dipakai ONU hidup kembali sukses tanpa
+    menghapus, dan memperlakukannya sebagai bukti selesai
+    meracuni pemulihan selamanya sesudah pemakai itu ikut
+    terhapus dan cleanup-nya gagal terminal. Konvergensi
+    datang dari handler: sukses hapus/absen mengosongkan
+    binding baris asal, jadi baris itu keluar dari himpunan
+    sapuan; baris lain ber-device sama diantre sapuan
+    berikutnya dan dikosongkan gilirannya. Device yang
+    dipakai ONU hidup tidak disentuh: baris hidupnya bukan
+    sasaran sapuan, dan handler cleanup sendiri memeriksa
+    ulang pemakaian hidup sebelum DELETE. Baris dinilai
+    dengan paginasi keyset sampai batas terantre tercapai
+    atau baris habis (putaran 301 C4): jendela 800 baris
+    pertama yang terblokir tidak lagi membuat orphan
+    ber-id lebih besar kelaparan selamanya. Mengembalikan
+    jumlah job cleanup yang terantre; commit di sini karena
+    pemanggil scheduler tidak memegang transaksi lain.
+    """
+    if now is None:
+        now = datetime.now(UTC)
+    elif now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    from app.models.onu import Onu
+    from app.services.job_service import enqueue_acs_cleanups
+
+    by_olt: dict[int, list[tuple[int, str]]] = {}
+    seen: set[str] = set()
+    last_id = 0
+    while len(seen) < ACS_CLEANUP_SWEEP_LIMIT:
+        rows = (await db.execute(
+            select(Onu.id, Onu.olt_id, Onu.genieacs_device_id).where(
+                Onu.deleted_at.is_not(None),
+                Onu.genieacs_device_id.is_not(None),
+                Onu.genieacs_device_id != "",
+                Onu.id > last_id,
+            ).order_by(Onu.id)
+            .limit(ACS_CLEANUP_SWEEP_LIMIT * 4))).all()
+        if not rows:
+            break
+        last_id = rows[-1][0]
+        devices = list(dict.fromkeys(
+            device for _id, _olt, device in rows))
+        # Saringan SQL mencerminkan persis penilaian di bawah
+        # (putaran 453 E): hanya cleanup aktif dan cleanup
+        # non-sukses yang selesai di dalam jendela jeda dua sisi
+        # yang memengaruhi keputusan. Tanpa saringan ini seluruh
+        # riwayat cleanup device halaman ini (diantre ulang tiap
+        # jam selama retensi job 180 hari) ikut terangkut dan
+        # diiterasi tiap sapuan walau tidak pernah dinilai.
+        # Indeks parsial ix_jobs_cleanup_device INCLUDE
+        # (status, finished_at) melayani saringan ini index-only.
+        cleanup_jobs = (await db.execute(
+            select(Job.payload["cleanup_device_id"].astext, Job.status,
+                   Job.finished_at).where(
+                Job.job_type == "tr069_delete_device",
+                Job.payload["cleanup_device_id"].astext.in_(devices),
+                or_(
+                    Job.status.in_(("pending", "running")),
+                    and_(
+                        Job.status != "success",
+                        Job.finished_at
+                        > now - ACS_CLEANUP_SWEEP_COOLDOWN,
+                        Job.finished_at
+                        < now + ACS_CLEANUP_SWEEP_COOLDOWN,
+                    ),
+                ),
+            ))).all()
+        active: set[str] = set()
+        cooling: set[str] = set()
+        for device, status, finished_at in cleanup_jobs:
+            if status in ("pending", "running"):
+                active.add(device)
+            elif status != "success" and finished_at is not None:
+                finished = finished_at if finished_at.tzinfo is not None\
+                    else finished_at.replace(tzinfo=UTC)
+                # Jendela dua sisi (putaran 307 C4, pola 203
+                # C3): cap finished_at masa depan jauh (jam
+                # mundur sesudah cap ditulis, suntingan
+                # manual) memenuhi batas bawah pada setiap
+                # sapuan sampai masa depan itu ditambah jeda
+                # lewat, sehingga cleanup yatim tidak pernah
+                # diantre ulang. Cap masa depan dalam satu
+                # jeda tetap mendinginkan (kegagalan bisa
+                # baru saja tercatat dengan jam bergeser).
+                if now - ACS_CLEANUP_SWEEP_COOLDOWN < finished\
+                        < now + ACS_CLEANUP_SWEEP_COOLDOWN:
+                    cooling.add(device)
+        for onu_id, olt_id, device in rows:
+            if device in seen or device in active or device in cooling:
+                continue
+            seen.add(device)
+            by_olt.setdefault(olt_id, []).append((onu_id, device))
+            if len(seen) >= ACS_CLEANUP_SWEEP_LIMIT:
+                break
+    queued = 0
+    for olt_id, pairs in by_olt.items():
+        queued += len(await enqueue_acs_cleanups(
+            db, olt_id=olt_id, cleanups=pairs, created_by=None))
+    if queued:
+        await db.commit()
+    return queued

@@ -1,7 +1,6 @@
 from sqlalchemy import (
     BigInteger,
     CheckConstraint,
-    Enum,
     ForeignKey,
     ForeignKeyConstraint,
     Index,
@@ -14,10 +13,10 @@ from sqlalchemy import (
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, TolerantEnum
 from app.models.mixins import TimestampMixin
 
-SplitterType = Enum("odc", "odp", name="splitter_type")
+SplitterType = TolerantEnum("odc", "odp", name="splitter_type")
 
 
 class Splitter(TimestampMixin, Base):
@@ -42,6 +41,17 @@ class Splitter(TimestampMixin, Base):
               func.lower(func.regexp_replace(column("name"), "[-_[:space:]]+", " ", "g")),
               unique=True,
               postgresql_where=text("code IS NULL AND zone_id IS NOT NULL")),
+        # Splitter auto-provision tanpa code dan tanpa zone:
+        # identitasnya (olt, nama ternormalisasi). Dua indeks di
+        # atas tidak menutup ember ini (code NULL dan zone NULL
+        # sama-sama lolos), jadi balapan dua sinkron bersamaan
+        # membuat master ganda (putaran 290). olt_id NULL adalah
+        # ember globalnya sendiri lewat coalesce.
+        Index("uq_splitter_nz_name",
+              func.coalesce(column("olt_id"), 0),
+              func.lower(func.regexp_replace(column("name"), "[-_[:space:]]+", " ", "g")),
+              unique=True,
+              postgresql_where=text("code IS NULL AND zone_id IS NULL")),
         # Daftar splitter difilter per zone dan hitungan turunan per
         # parent; dua kolom FK ini sebelumnya tanpa indeks.
         Index("ix_splitters_zone", "zone_id"),
@@ -49,6 +59,10 @@ class Splitter(TimestampMixin, Base):
         # Pencarian q ILIKE '%...%' pada nama (migrasi d1820b000002).
         Index("ix_splitters_name_trgm", "name", postgresql_using="gin",
               postgresql_ops={"name": "gin_trgm_ops"}),
+        # Pencarian q juga menilai external ID (code) sejak
+        # putaran 417, migrasi e2130a000073.
+        Index("ix_splitters_code_trgm", "code", postgresql_using="gin",
+              postgresql_ops={"code": "gin_trgm_ops"}),
         # capacity adalah turunan ratio di semua penulis (create/
         # update menulis keduanya, auto-provision keduanya NULL,
         # transfer menyalin keduanya): DB menegakkan pasangan itu

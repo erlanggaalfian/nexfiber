@@ -26,7 +26,15 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
+from zoneinfo import ZoneInfo
+
+# Token authd ditulis operator pada hari WIB (zona yang sama dengan
+# scheduler, ekspor CSV, dan log aktivitas): "hari ini" untuk menilai
+# tanggal masa depan tidak boleh bergantung zona host, karena host UTC
+# menolak authd hari WIB yang sah pada 00:00-06:59 WIB sebagai masa
+# depan (putaran 415).
+_WIB = ZoneInfo("Asia/Jakarta")
 
 # --- Metadata terstruktur dari `description` perangkat ------------------------------
 
@@ -36,18 +44,77 @@ from datetime import date
 _DELIMS = ("zone", "descr", "odb", "authd", "contact", "name", "extid")
 _NEXT = r"(?=_(?:" + "|".join(_DELIMS) + r")_|$)"
 
+# Pola terkompilasi sekali (putaran 355 E): parse_zone_splitter
+# adalah fallback per baris daftar Configured dan ekspor CSV
+# (sampai 50.000 baris) dan parse_device_description jalan per
+# ONU sinkron onboarding, tetapi bentuk lama membangun pola
+# rf-string _field dan memakai re.search/re.sub berstring pola
+# pada tiap panggilan (terukur lokal sekitar 18 us per
+# description terstruktur, 11 us teks bebas tanpa token).
+_FIELD_RES = {
+    key: re.compile(rf"(?:^|_){key}_(.*?){_NEXT}", re.I | re.S)
+    for key in _DELIMS
+}
+_TOKEN_RE = re.compile(r"(?:^|_)(?:" + "|".join(_DELIMS) + r")_", re.I)
+# Token dikenal tepat di awal nilai field (putaran 648): field
+# kosong yang ditulis rapat menempelkan token berikutnya
+# langsung sesudah underscore-nya ("zone_descr_Jalan 1",
+# "odb_authd_20250101"), dan pola _field yang hanya berhenti di
+# "_<token>_" berikutnya menangkap teks token itu utuh sebagai
+# nilai ("descr_Jalan 1", "authd_20250101") sehingga sinkron
+# membuat master bernama sampah, padahal karakter yang sama
+# juga dibaca sebagai token field berikutnya. Nilai yang
+# diawali token dikenal adalah klaim kosong field ini; token
+# berikutnya tetap terbaca sebagai fieldnya sendiri.
+_VALUE_TOKEN_RE = re.compile(r"(?:" + "|".join(_DELIMS) + r")_", re.I)
+_NEWLINE_RE = re.compile(r"\s*\r?\n\s*")
+_ODP_PREFIX_RE = re.compile(r"^ODP\s+", re.I)
+_COORD_TAIL_RE = re.compile(
+    r"\s*lat\s+-?\d+\.?\d*\s+long\s+-?\d+\.?\d*.*$", re.I)
+_AUTHD_TAIL_RE = re.compile(r"_(?:au(?:t(?:h(?:d)?)?)?)$", re.I)
+# Token authd persis YYYYMMDD digit ASCII dan berhenti di delimiter
+# berikutnya/akhir teks (putaran 615): \d{8} polos mengambil 8 digit
+# pertama token 9 digit atau berhuruf (authd_202601011,
+# authd_20260101x) menjadi tanggal karangan, dan \d menerima digit
+# Unicode yang int() parse diam-diam. Lookahead menolak sisa
+# alfanumerik apa pun sesudah 8 digit; "_" delimiter dan spasi
+# tetap sah.
+_AUTHD_RE = re.compile(r"(?:^|_)authd_([0-9]{8})(?![^\W_])", re.I)
+
 
 def _field(desc: str, key: str, *, drop_tail: bool = False) -> str | None:
-    m = re.search(rf"(?:^|_){key}_(.*?){_NEXT}", desc, re.I | re.S)
+    pattern = _FIELD_RES[key]
+    m = pattern.search(desc)
     if not m:
         return None
-    if drop_tail and m.end(1) >= len(desc):
+    # Token field yang sama berulang dinilai semua (putaran 618):
+    # description terstruktur memuat satu token per field, jadi
+    # "zone_A_zone_B" adalah dua klaim bertentangan dan memilih
+    # yang pertama mengaitkan ONU ke zone/splitter yang belum
+    # tentu benar. Klaim identik berulang tetap satu nilai sah;
+    # klaim berbeda (termasuk kosong/"None" melawan nilai) membuat
+    # field ini tidak terbaca, pola parser konflik repo lain.
+    # Pencarian kedua mulai di ujung nilai pertama (posisi
+    # delimiter berikutnya) supaya jalur satu token yang umum
+    # hanya membayar satu search tambahan yang gagal.
+    matches = [m]
+    pos = m.end(1)
+    while (m := pattern.search(desc, pos)) is not None:
+        matches.append(m)
+        pos = m.end(1)
+    if drop_tail and matches[-1].end(1) >= len(desc):
         # Nilai field ini mencapai ujung teks terpotong: tokennya
         # belum tentu utuh (mis. odb_WNG-01B0 dari WNG-01B0102), jadi
-        # tidak boleh dipakai membuat master atau relink.
+        # tidak boleh dipakai membuat master atau relink. Klaim
+        # terakhir yang terpotong juga tidak bisa dibuktikan
+        # identik dengan klaim sebelumnya.
         return None
-    value = m.group(1).strip().strip("_").strip()
-    return value or None
+    values = {
+        None if _VALUE_TOKEN_RE.match(m.group(1))
+        else _clean(m.group(1).strip().strip("_").strip())
+        for m in matches
+    }
+    return values.pop() if len(values) == 1 else None
 
 
 def _clean(value: str | None) -> str | None:
@@ -83,11 +150,11 @@ def _splitter_token(desc: str, *, truncated: bool = False) -> str | None:
     terpotong dibuang, lalu _clean menilai kekosongannya."""
     splitter = _clean(_field(desc, "odb", drop_tail=truncated))
     if splitter:
-        splitter = re.sub(r"^ODP\s+", "", splitter, flags=re.I)
+        splitter = _ODP_PREFIX_RE.sub("", splitter)
         # Referensi kadang menempelkan koordinat ke nama ODP; buang jejaknya.
-        splitter = re.sub(r"\s*lat\s+-?\d+\.?\d*\s+long\s+-?\d+\.?\d*.*$", "", splitter, flags=re.I)
+        splitter = _COORD_TAIL_RE.sub("", splitter)
         # Description OLT dipotong di batas panjang: `_odb_X_auth` / `_aut` = sisa token authd.
-        splitter = re.sub(r"_(?:au(?:t(?:h(?:d)?)?)?)$", "", splitter, flags=re.I)
+        splitter = _AUTHD_TAIL_RE.sub("", splitter)
         splitter = _clean(splitter)
     return splitter
 
@@ -108,8 +175,23 @@ def parse_zone_splitter(description: str | None) -> tuple[str | None, str | None
     karena membaca field lain."""
     if not description:
         return None, None
-    desc = re.sub(r"\s*\r?\n\s*", " ", description).strip()
-    return _clean(_field(desc, "zone")), _splitter_token(desc)
+    # Gerbang substring (putaran 355 E): _field zone/odb
+    # menuntut token "zone_"/"odb_" apa adanya, dan penyatuan
+    # baris hanya mengganti whitespace dengan spasi sehingga
+    # tidak bisa menciptakan token yang tidak ada. Teks bebas
+    # tanpa kedua token (mayoritas fallback ekspor) selesai
+    # tanpa satu pun regex.
+    lowered = description.lower()
+    has_zone = "zone_" in lowered
+    has_odb = "odb_" in lowered
+    if not has_zone and not has_odb:
+        return None, None
+    desc = description
+    if "\n" in desc:
+        desc = _NEWLINE_RE.sub(" ", desc)
+    desc = desc.strip()
+    return (_clean(_field(desc, "zone")) if has_zone else None,
+            _splitter_token(desc) if has_odb else None)
 
 
 def parse_device_description(description: str | None,
@@ -125,8 +207,11 @@ def parse_device_description(description: str | None,
     if not description:
         return DeviceMetadata()
     # OLT kadang hard-wrap baris panjang; satukan dulu supaya token tidak terpotong.
-    desc = re.sub(r"\s*\r?\n\s*", " ", description).strip()
-    has_token = bool(re.search(r"(?:^|_)(?:" + "|".join(_DELIMS) + r")_", desc, re.I))
+    desc = description
+    if "\n" in desc:
+        desc = _NEWLINE_RE.sub(" ", desc)
+    desc = desc.strip()
+    has_token = bool(_TOKEN_RE.search(desc))
     meta = DeviceMetadata(structured=has_token)
     if not has_token:
         meta.free_text = _clean(desc)
@@ -140,28 +225,44 @@ def parse_device_description(description: str | None,
     meta.authorized_on = _parse_authd(desc)
     if meta.address is None:
         # "Alamat bebas_authd_20260425": teks sebelum token pertama adalah alamat.
-        head = re.split(r"(?:^|_)(?:" + "|".join(_DELIMS) + r")_", desc, maxsplit=1, flags=re.I)[0]
+        head = _TOKEN_RE.split(desc, maxsplit=1)[0]
         meta.free_text = _clean(head.strip(" _"))
     return meta
 
 
-def _parse_authd(desc: str) -> date | None:
+def _parse_authd(desc: str, today: date | None = None) -> date | None:
     """`_authd_YYYYMMDD` -> date. Tanggal tidak valid diabaikan (bukan ditebak).
 
-    Rentang sah 2000-01-01 s/d hari ini: tanggal masa depan atau sentinel
-    epoch dari token rusak tidak boleh menjadi registered_at (menampilkan
-    tanggal otorisasi karangan dan melumpuhkan logika bacaan-pertama
-    reject_below yang membandingkan sampled_at >= registered_at).
+    Rentang sah 2000-01-01 s/d hari ini WIB: tanggal masa depan atau
+    sentinel epoch dari token rusak tidak boleh menjadi registered_at
+    (menampilkan tanggal otorisasi karangan dan melumpuhkan logika
+    bacaan-pertama reject_below yang membandingkan sampled_at >=
+    registered_at). `today` hanya untuk tes; jalur produksi memakai
+    hari WIB, bukan zona host (putaran 415).
+
+    Token authd yang sama berulang dinilai semua (putaran 647,
+    pola konflik _field putaran 618): description terstruktur
+    memuat satu token authd, jadi dua tanggal berbeda adalah
+    klaim bertentangan dan memilih yang pertama membuat
+    registered_at bergantung urutan token. Klaim mustahil atau
+    masa depan di samping klaim sah juga konflik (urutan
+    sebaliknya selama ini menjawab tidak terbaca); klaim
+    identik berulang tetap satu tanggal sah.
     """
-    m = re.search(r"(?:^|_)authd_(\d{8})", desc, re.I)
-    if not m:
+    raws = _AUTHD_RE.findall(desc)
+    if not raws:
         return None
-    raw = m.group(1)
-    try:
-        parsed = date(int(raw[:4]), int(raw[4:6]), int(raw[6:]))
-    except ValueError:
-        return None
-    return parsed if date(2000, 1, 1) <= parsed <= date.today() else None
+    limit = today if today is not None else datetime.now(_WIB).date()
+    claims: set[date | None] = set()
+    for raw in raws:
+        try:
+            parsed = date(int(raw[:4]), int(raw[4:6]), int(raw[6:]))
+        except ValueError:
+            claims.add(None)
+            continue
+        claims.add(
+            parsed if date(2000, 1, 1) <= parsed <= limit else None)
+    return claims.pop() if len(claims) == 1 else None
 
 
 # --- VLAN layanan per-ONU dari running-config ---------------------------------------

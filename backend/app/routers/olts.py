@@ -37,7 +37,7 @@ from app.schemas.olt import (
     SnmpCommunityProbeResult,
 )
 from app.services import olt_service
-from app.schemas.base import PathId, SlotPort
+from app.schemas.base import DigitInt, PathId, SlotPort, StrictBoolQuery, parse_bool_query
 
 router = APIRouter(prefix="/api/olts", tags=["olts"])
 # Role "user" never reaches Settings > OLT Management (PRD 3.7): 403 on every endpoint here.
@@ -47,13 +47,20 @@ admin = require_roles(MANAGERS)
 superadmin = require_roles({SUPERADMIN})
 
 @router.get("", response_model=list[OltOut])
-async def list_olts(response: Response, db: AsyncSession = Depends(get_db),
+async def list_olts(response: Response,
+                    limit: DigitInt | None = Query(None, ge=1, le=5000),
+                    offset: DigitInt = Query(0, ge=0, le=1_000_000),
+                    db: AsyncSession = Depends(get_db),
                     user: User = Depends(get_current_user)):
     # Permukaan OLT membawa IP host infrastruktur, owner_name,
     # access_user_ids, dan penanda kredensial: no-store pola
-    # A253-1 (putaran 271).
+    # A253-1 (putaran 271). Paginasi opsional +
+    # X-Total-Count, terplafon tanpa limit (putaran 286).
+    rows, total = await olt_service.list_olts_page(
+        db, user, limit=limit, offset=offset)
     response.headers["Cache-Control"] = "no-store"
-    return await olt_service.list_olts(db, user)
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 @router.get("/quick-search", response_model=list[OltQuickSearchOut])
 async def quick_search(response: Response,
@@ -70,9 +77,17 @@ async def quick_search(response: Response,
 @router.get("/rows", response_model=list[OltRow])
 async def list_rows(response: Response,
                     search: str | None = Query(None, max_length=100),
+                    limit: DigitInt | None = Query(None, ge=1, le=5000),
+                    offset: DigitInt = Query(0, ge=0, le=1_000_000),
                     db: AsyncSession = Depends(get_db), user: User = Depends(admin)):
     response.headers["Cache-Control"] = "no-store"
-    return await olt_service.list_rows(db, user, search)
+    # Plafon MASTER_LIST_MAX + total (putaran 296), pola
+    # GET /api/olts putaran 286: tanpa limit plafon berlaku,
+    # bukan daftar tanpa batas.
+    rows, total = await olt_service.list_rows_page(
+        db, user, search, limit=limit, offset=offset)
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 @router.post("", response_model=OltOut, status_code=status.HTTP_201_CREATED)
 async def create_olt(body: OltCreate, response: Response,
@@ -82,26 +97,40 @@ async def create_olt(body: OltCreate, response: Response,
     return await olt_service.create_olt(db, body, user)
 
 @router.post("/test", response_model=OltTestResult)
-async def test_before_save(body: OltTestRequest, db: AsyncSession = Depends(get_db),
+async def test_before_save(body: OltTestRequest, response: Response,
+                           db: AsyncSession = Depends(get_db),
                            user: User = Depends(admin)):
+    # Pesan hasil uji adalah teks perangkat/host uji: no-store
+    # pola A253-1 (putaran 277), sama seperti probe community.
+    response.headers["Cache-Control"] = "no-store"
     return await olt_service.test_connection(db, body, user)
 
 @router.post("/probe-snmp-community", response_model=SnmpCommunityProbeResult)
 async def probe_snmp_community(body: SnmpCommunityProbeRequest,
+                               response: Response,
                                db: AsyncSession = Depends(get_db),
                                user: User = Depends(admin)):
+    # Badan respons membawa community SNMP teks polos
+    # (termasuk community tulis): kredensial perangkat tidak
+    # boleh tersimpan cache mana pun (putaran 277).
+    response.headers["Cache-Control"] = "no-store"
     return await olt_service.probe_snmp_community(db, body, user)
 
 @router.get("/settings/advanced", response_model=AdvancedSettingsOut)
-async def get_advanced(db: AsyncSession = Depends(get_db), user: User = Depends(admin)):
-    """Pengaturan lanjutan sistem. Perubahan interval berlaku setelah worker
-    dimulai ulang; sakelar simpan otomatis dan hapus otomatis berlaku langsung."""
+async def get_advanced(response: Response, db: AsyncSession = Depends(get_db),
+                       user: User = Depends(admin)):
+    response.headers["Cache-Control"] = "no-store"
+    """Pengaturan lanjutan sistem. Perubahan interval polling dan sampler
+    berlaku setelah worker dimulai ulang; simpan otomatis (sakelar dan
+    menitnya) dan hapus otomatis berlaku langsung."""
     return await olt_service.advanced_settings_out(db)
 
 
 @router.patch("/settings/advanced", response_model=AdvancedSettingsOut)
-async def update_advanced(body: AdvancedSettingsUpdate, db: AsyncSession = Depends(get_db),
+async def update_advanced(body: AdvancedSettingsUpdate, response: Response,
+                          db: AsyncSession = Depends(get_db),
                           user: User = Depends(superadmin)):
+    response.headers["Cache-Control"] = "no-store"
     return await olt_service.update_advanced_settings(db, body, user)
 
 
@@ -146,9 +175,13 @@ async def sync_status(olt_id: PathId, response: Response,
 
 @router.post("/{olt_id}/sync-all", response_model=OltSyncStatus,
              status_code=status.HTTP_202_ACCEPTED)
-async def sync_all(olt_id: PathId, db: AsyncSession = Depends(get_db),
+async def sync_all(olt_id: PathId, response: Response,
+                   db: AsyncSession = Depends(get_db),
                    user: User = Depends(admin)):
     """"Sinkron ulang semua": rantai onboarding yang sama, idempoten."""
+    # Bentuk OltSyncStatus yang sama dengan GET sync-status
+    # no-store (putaran 277).
+    response.headers["Cache-Control"] = "no-store"
     return await olt_service.sync_all(db, olt_id, user)
 
 @router.get("/{olt_id}/pon-ports", response_model=list[PonPortOut])
@@ -220,17 +253,22 @@ async def create_lag(olt_id: PathId,
 
 
 @router.get("/{olt_id}/interfaces", response_model=InterfacesOut)
-async def list_interfaces(olt_id: PathId, response: Response, force: bool = False,
+async def list_interfaces(olt_id: PathId, response: Response,
+                          force: StrictBoolQuery = "false",
                           db: AsyncSession = Depends(get_db),
                           user: User = Depends(admin)):
     # Status port uplink live dari device: no-store (putaran 271).
     response.headers["Cache-Control"] = "no-store"
     """Tab Interfaces (PRD 3.4.7): status port uplink dibaca live dari device.
 
-    force=1 melewati cache koalesensi backend untuk Baca ulang
-    eksplisit (frontend belum mengirimnya).
+    force=true melewati cache koalesensi backend untuk Baca ulang
+    eksplisit. Bool query ketat true/false saja (putaran 305,
+    pola A304-5): koersi longgar bool menerima 1/yes/on sebagai
+    True, jadi nilai asing kini dijawab 422 di batas router
+    alih-alih diam-diam membuka sesi CLI baca live.
     """
-    return await olt_service.list_interfaces(db, olt_id, user, force=force)
+    return await olt_service.list_interfaces(
+        db, olt_id, user, force=parse_bool_query(force))
 
 @router.post("/{olt_id}/interfaces/{port:path}/config", response_model=JobAccepted,
              status_code=status.HTTP_202_ACCEPTED)

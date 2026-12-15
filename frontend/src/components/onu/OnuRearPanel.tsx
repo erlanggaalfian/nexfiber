@@ -39,12 +39,17 @@ function LanJack({ state, label }: { state: "up" | "down" | "unknown"; label: st
     ? "border-signal-good bg-signal-good"
     : state === "down" ? "border-signal-critical bg-signal-critical" : "border-line bg-sunken";
   const stateText = state === "up" ? "active" : state === "down" ? "inactive" : "status unknown";
+  /* Keadaan per jack juga terbaca tanpa warna (putaran 289):
+     title tidak terjangkau sentuh, jadi teks on/off/? tampil
+     di bawah label jack. */
+  const stateMark = state === "up" ? "on" : state === "down" ? "off" : "?";
   return (
     <Port label={label}>
       <span title={`${label} ${stateText}`}
             className={`flex h-7 w-7 items-end justify-center rounded-sm border bg-surface pb-1 ${box}`}>
         <span aria-hidden className={`h-2 w-2.5 rounded-sm border ${jack}`} />
       </span>
+      <span aria-hidden className="-mt-0.5 text-[10px] leading-none text-muted">{stateMark}</span>
     </Port>
   );
 }
@@ -74,9 +79,7 @@ export function OnuRearPanel(
        lain: p-4 lama membuat panel port satu-satunya inset
        Detail ONU yang lebih sempit dari kartu induknya
        (putaran 135). */
-    <div className={insetCardShell}
-         role="img"
-         aria-label={`ONU physical port panel: 1 PON port (${online ? "lit" : "dark"}), ${voipPorts} phone ports, ${lanSummary}${lanDetail ? ` (${lanDetail})` : ""}`}>
+    <div className={insetCardShell}>
       {/* gap-3 setoken kepala justify-between lain (kepala
           kartu KPI, kartu mobile Detail OLT, VPN): gap-2 lama
           membuat label dan chip hitungan panel ini
@@ -89,17 +92,27 @@ export function OnuRearPanel(
         </span>
       </div>
       {/* Strip port bisa bergulir mendatar di kartu sempit
-          tanpa anak terfokus: tabIndex + aria-label setoken
-          blok pre gulir (putaran 223) supaya terjangkau
+          tanpa anak terfokus: tabIndex supaya terjangkau
           keyboard, overscroll-x-contain menahan rambatan
           mendatarnya saja (gulir tegak tetap ke halaman),
           dan celah minimum gap-3 setoken klaster kepala
-          panel ini (putaran 225). */}
-      <div tabIndex={0} aria-label="Physical port panel" className="flex items-center justify-between gap-3 overflow-x-auto overscroll-x-contain py-2">
+          panel ini (putaran 225). role img + label ringkasan
+          menempel di strip fokusabel ini, bukan di kartu
+          induknya: bentuk lama menaruh perhentian tab
+          ber-aria-label pada div generik di dalam role img,
+          yang namanya tidak terekspos dan anak role img
+          bersifat presentational, jadi fokus keyboard mendarat
+          tanpa nama dan ringkasannya terpisah dari
+          perhentiannya (putaran 332). Kepala panel di atas
+          kini terbaca sebagai teks biasa seperti tampilannya. */}
+      <div tabIndex={0} role="img"
+           aria-label={`ONU physical port panel: 1 PON port (${online ? "lit" : "dark"}), ${voipPorts} phone ports, ${lanSummary}${lanDetail ? ` (${lanDetail})` : ""}`}
+           className="flex items-center justify-between gap-3 overflow-x-auto overscroll-x-contain py-2">
         <Port label="PON" bold>
           <span className={`flex h-7 w-7 items-center justify-center rounded-sm border bg-surface ${online ? "border-signal-good" : "border-offline"}`}>
             <span aria-hidden className={`h-2 w-2 rounded-full ${online ? "bg-signal-good" : "bg-offline"}`} />
           </span>
+          <span aria-hidden className="-mt-0.5 text-[10px] leading-none text-muted">{online ? "lit" : "dark"}</span>
         </Port>
         {Array.from({ length: ethPorts }, (_, i) => (
           <LanJack key={`lan-${i}`} label={`LAN${ethPorts > 1 ? i + 1 : ""}`}

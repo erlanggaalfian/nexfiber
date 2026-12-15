@@ -35,7 +35,14 @@ export type ActionResult = {
   job_id?: number | null;
 };
 
-export type OptionVlan = { number: number; name: string; is_management: boolean };
+export type OptionVlan = {
+  number: number; name: string; is_management: boolean;
+  /** Putusan gerbang egress backend untuk PENAMBAHAN VLAN ini ke ONU
+   *  ini (global, uplink terisi, atau terbukti dipakai ONU aktif lain
+   *  di OLT yang sama; putaran 280). VLAN yang sudah terpasang di ONU
+   *  ini dipertahankan backend tanpa syarat egress. */
+  has_egress: boolean;
+};
 export type OnuConfigOptions = {
   vlans: OptionVlan[];
   zones: { id: number; name: string }[];
@@ -44,39 +51,69 @@ export type OnuConfigOptions = {
   speed_profiles: { id: number; name: string; direction?: string | null; speed_kbps?: number; pushed?: boolean }[];
   onu_types: { id: number; name: string }[];
   wan_modes: string[];
+  /* Penanda plafon MASTER_LIST_MAX per daftar dropdown
+     (backend putaran 296): true berarti daftar terpotong
+     plafon dan ketiadaan nilai di daftar bukan bukti nilai
+     itu hilang (putaran 303). */
+  zones_truncated?: boolean;
+  splitters_truncated?: boolean;
+  onu_types_truncated?: boolean;
+  vlans_truncated?: boolean;
+  /* Plafon daftar profil kecepatan config-options (backend
+     putaran 322): vonis profil tersimpan hilang hanya dari
+     daftar utuh, pola vlans_truncated putaran 321. */
+  speed_profiles_truncated?: boolean;
 };
 
 export type LocationBody = {
   zone_id: number | null; splitter_id: number | null; splitter_port: number | null;
   customer_name: string | null; address: string | null; contact: string | null;
   latitude: number | null; longitude: number | null;
+  /* Opsional (putaran 379): tidak dikirim berarti Customer ID
+     tidak berubah; backend menolak null/kosong eksplisit dan
+     duplikat ONU lain 409, jadi modal hanya mengirimnya bila
+     isian ter-trim tidak kosong. */
+  customer_id?: string;
 };
 
 /** VLAN management disembunyikan dari semua pilihan modal (aturan pemilik: cakupan OLT).
- * config-options tidak membawa olt_id per baris, jadi nomor yang
- * salah satu barisnya management disembunyikan seluruhnya:
- * baris efektif backend (OLT menang atas global) bisa jadi
- * management, dan menawarkannya hanya menghasilkan penolakan.
- * Dedup per nomor mencegah kunci ganda (putaran 273). */
-export const serviceVlanOptions = (o: OnuConfigOptions | undefined) => {
-  const managementNumbers = new Set((o?.vlans ?? []).filter((v) => v.is_management).map((v) => v.number));
-  const seen = new Set<number>();
-  return (o?.vlans ?? []).filter((v) => {
-    if (managementNumbers.has(v.number) || seen.has(v.number)) return false;
-    seen.add(v.number);
-    return true;
-  });
-};
+ * Sejak putaran 280 config-options mengirim satu baris EFEKTIF per
+ * nomor (baris OLT menang atas global, aturan yang sama dengan
+ * gerbang aksi backend), jadi `is_management` pada baris itu adalah
+ * putusan backend sendiri: dedup konservatif putaran 273 (sembunyikan
+ * nomor yang salah satu baris mentahnya management) tidak lagi perlu
+ * dan hanya akan menyembunyikan VLAN layanan yang sah. */
+export const serviceVlanOptions = (o: OnuConfigOptions | undefined) =>
+  (o?.vlans ?? []).filter((v) => !v.is_management);
 
-export function useOnuAction(onuId: number) {
+/** Sebab VLAN tidak bisa DIPASANG BARU di modal port/attached:
+ * backend menolak VLAN tanpa jalan keluar uplink. `installed`
+ * adalah nomor yang sudah terpasang/primer di ONU ini (atau sedang
+ * dipakai port ini): gerbang eth/wifi backend tidak mengecualikan
+ * ONU ini sendiri, jadi nomor itu tetap boleh dipilih walau
+ * `has_egress` (yang menilai penambahan) false. */
+export const vlanNoEgressReason = (v: OptionVlan, installed: readonly number[]): string | undefined =>
+  !v.has_egress && !installed.includes(v.number)
+    ? "no uplink port on this OLT yet" : undefined;
+
+export function useOnuAction(onuId: number, watch = false) {
   const qc = useQueryClient();
+  /* Selagi modal aksi terbuka, dukungan aksi dan pilihan
+     config-options menyegar 15 detik (putaran 299): penjaga
+     modal (egress VLAN, profil ter-push, tipe aktif,
+     splitter hilang, dukungan driver) ditulis dengan asumsi
+     refetch selagi modal terbuka, tetapi query ini lama
+     hanya mengambil data saat halaman dimuat sehingga modal
+     yang dibuka lama sesudahnya menilai potret basi. */
   const actions = useQuery({
     queryKey: ["onu", onuId, "actions"],
     queryFn: () => api<{ actions: OnuActionInfo[] }>(`/api/onus/${onuId}/actions`),
+    refetchInterval: watch ? 15_000 : false,
   });
   const options = useQuery({
     queryKey: ["onu", onuId, "config-options"],
     queryFn: () => api<OnuConfigOptions>(`/api/onus/${onuId}/config-options`),
+    refetchInterval: watch ? 15_000 : false,
   });
   const invalidate = () => {
     qc.invalidateQueries({ queryKey: ["onu"] });

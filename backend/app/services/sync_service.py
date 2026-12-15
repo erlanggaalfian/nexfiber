@@ -4,6 +4,7 @@ session + built driver, does the work, and leaves committing to the caller.
 
 import asyncio
 import hashlib
+import ipaddress
 import logging
 from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
@@ -24,7 +25,8 @@ from app.core.serial import normalize_serial, serial_verdict
 from app.core.signal import (OPTICAL_COLUMNS, SEEN_STAMP_MAX_AGE,
                              SYNC_STAMP_MAX_AGE, clear_optical,
                              olt_reject_below_dbm, same_numeric_2dp,
-                             sync_stamp_stale, valid_rx_dbm)
+                             stamp_stale_clause, sync_stamp_stale,
+                             valid_rx_dbm)
 from app.drivers.base import OltDriver
 from app.drivers.errors import redacted_error_text, result_error
 from app.drivers.onu_report import wan_vlan_not_management
@@ -46,6 +48,63 @@ log = logging.getLogger("nexfiber.sync")
 # rancangan sinyal optik 15 menit (AGENTS.md); siklus yang lebih
 # rapat tetap memperbarui baris ONU, histori mengikuti rancangan.
 OPTICAL_HISTORY_MIN_GAP = timedelta(minutes=15)
+
+
+def _candidate_static_trio(row) -> tuple[str, str | None, str | None] | None:
+    """Trio statis kandidat ip-host yang siap disimpan, atau None.
+
+    Kandidat bentuk lama (tuple 3) dan kandidat bukan static
+    menjawab None. Parser perangkat sudah memvalidasi trio
+    sebagai kesatuan, tetapi snapshot dari driver/fixture lain
+    tidak boleh menyimpan trio mustahil: mask/gateway dinilai
+    ulang di sini, DNS tidak sah menjadi None tanpa membatalkan
+    trio (DNS bukan anggota kesatuan subnet).
+
+    Gateway sentinel 0.0.0.0 atau absen pada kandidat static
+    ber-mask sah adalah bukti perangkat tidak punya gateway
+    (render ip-host perangkat, putaran 284): mask disimpan dan
+    gateway dikosongkan. Bentuk lama menjawab None untuk trio
+    itu sehingga gateway simpanan lama bertahan menempel pada
+    IP baru dan modal Mode ONU/Mgmt IP mem-prefill gateway
+    yang tidak ada di perangkat.
+    """
+    if not row or len(row) < 5 or row[1] != "static" or not row[2]:
+        return None
+    from app.core.ipv4 import (
+        StaticIpv4Error,
+        normalize_ipv4,
+        normalize_netmask,
+        normalize_static_ipv4,
+        parse_host_ipv4,
+    )
+
+    dns = None
+    if len(row) > 5 and row[5]:
+        try:
+            dns = normalize_ipv4(row[5], "DNS")
+        except StaticIpv4Error:
+            dns = None
+    gateway_token = row[4].strip() if isinstance(row[4], str) else row[4]
+    if gateway_token in (None, "", "0.0.0.0"):
+        ip = parse_host_ipv4(row[2])
+        if ip is None:
+            return None
+        try:
+            mask = normalize_netmask(row[3])
+        except StaticIpv4Error:
+            return None
+        network = ipaddress.IPv4Network(f"{ip}/{mask}", strict=False)
+        addr = ipaddress.IPv4Address(ip)
+        if network.prefixlen < 31 and addr in (
+                network.network_address, network.broadcast_address):
+            return None
+        return mask, None, dns
+    try:
+        _ip, mask, gateway = normalize_static_ipv4(
+            row[2], row[3], row[4], ip_label="IP Address")
+    except StaticIpv4Error:
+        return None
+    return mask, gateway, dns
 
 
 def _indices_snapshot(value):
@@ -102,9 +161,12 @@ async def _detach_splitter_if_pon_mismatch(db: AsyncSession, onu) -> bool:
     splitter_id = getattr(onu, "splitter_id", None)
     if splitter_id is None:
         return False
-    splitter = await db.get(Splitter, splitter_id)
-    if splitter is None or splitter.pon_port_id is None\
-            or splitter.pon_port_id == onu.pon_port_id:
+    # pon_port_id saja (putaran 596): gerbang ini hanya menilai
+    # ikatan PON splitter; baris hilang dan pon_port_id NULL
+    # sama-sama berarti tidak melepas, persis bentuk lama.
+    pon_port_id = await db.scalar(select(Splitter.pon_port_id).where(
+        Splitter.id == splitter_id))
+    if pon_port_id is None or pon_port_id == onu.pon_port_id:
         return False
     onu.splitter_id = None
     onu.splitter_port = None
@@ -193,8 +255,8 @@ async def _upsert_pon_ports(
             where=or_(
                 PonPort.ifindex.is_distinct_from(
                     func.coalesce(stmt.excluded.ifindex, PonPort.ifindex)),
-                PonPort.last_sync_at.is_(None),
-                PonPort.last_sync_at < now - SYNC_STAMP_MAX_AGE),
+                stamp_stale_clause(
+                    PonPort.last_sync_at, now, SYNC_STAMP_MAX_AGE)),
         ))
     # IS DISTINCT FROM: sinkron status semenit memanggil fungsi ini
     # walau tidak ada port baru; tanpa penjaga ini baris OLT ditulis
@@ -294,16 +356,19 @@ async def _refresh_pon_oper_states(db: AsyncSession, olt: Olt, driver: OltDriver
     # ulang (WAL dan updated_at tidak bergerak tanpa perubahan makna),
     # dan rowcount kini menghitung baris yang benar-benar berubah.
     groups: dict[str, list[tuple[int, int]]] = {}
+    clear_pairs: list[tuple[int, int]] = []
     for (slot, port), state in states.items():
-        # Saring himpunan sah sejajar kelompok admin di bawah
-        # (putaran 211): kontrak driver hanya up/down, dan state
-        # asing dari driver masa depan tidak boleh tersimpan lalu
-        # tampil mentah sebagai keadaan port yang tidak dikenal
-        # UI. State asing dilewati, nilai lama bertahan — bukan
-        # bukti port berubah.
-        if state not in ("up", "down") or (slot, port) in busy_pairs:
+        if (slot, port) in busy_pairs:
             continue
-        groups.setdefault(state, []).append((slot, port))
+        # None = PON ada tetapi statusnya tidak terbaca agen
+        # (303 D6): tulis NULL supaya keadaan lama tidak
+        # bertahan sebagai fakta basi. State asing lain
+        # (driver masa depan) tetap dilewati seperti putaran
+        # 211: bukan bukti port berubah.
+        if state is None:
+            clear_pairs.append((slot, port))
+        elif state in ("up", "down"):
+            groups.setdefault(state, []).append((slot, port))
     written = 0
     for state, pairs in groups.items():
         result = await db.execute(
@@ -312,6 +377,15 @@ async def _refresh_pon_oper_states(db: AsyncSession, olt: Olt, driver: OltDriver
                    tuple_(PonPort.slot, PonPort.port).in_(pairs),
                    PonPort.oper_state.is_distinct_from(state))
             .values(oper_state=state)
+        )
+        written += result.rowcount or 0
+    if clear_pairs:
+        result = await db.execute(
+            update(PonPort)
+            .where(PonPort.olt_id == olt.id,
+                   tuple_(PonPort.slot, PonPort.port).in_(clear_pairs),
+                   PonPort.oper_state.is_not(None))
+            .values(oper_state=None)
         )
         written += result.rowcount or 0
     # Keadaan admin ikut disegarkan dari ifAdminStatus supaya
@@ -323,8 +397,13 @@ async def _refresh_pon_oper_states(db: AsyncSession, olt: Olt, driver: OltDriver
     # kunci, menahan kunci OLT+Job selama walk kedua.
     if admin_states is not None:
         admin_groups: dict[str, list[tuple[int, int]]] = {}
+        admin_clear: list[tuple[int, int]] = []
         for (slot, port), state in admin_states.items():
-            if state in ("enabled", "disabled") and (slot, port) not in busy_pairs:
+            if (slot, port) in busy_pairs:
+                continue
+            if state is None:
+                admin_clear.append((slot, port))
+            elif state in ("enabled", "disabled"):
                 admin_groups.setdefault(state, []).append((slot, port))
         for state, pairs in admin_groups.items():
             result = await db.execute(
@@ -333,6 +412,15 @@ async def _refresh_pon_oper_states(db: AsyncSession, olt: Olt, driver: OltDriver
                        tuple_(PonPort.slot, PonPort.port).in_(pairs),
                        PonPort.admin_state.is_distinct_from(state))
                 .values(admin_state=state)
+            )
+            written += result.rowcount or 0
+        if admin_clear:
+            result = await db.execute(
+                update(PonPort)
+                .where(PonPort.olt_id == olt.id,
+                       tuple_(PonPort.slot, PonPort.port).in_(admin_clear),
+                       PonPort.admin_state.is_not(None))
+                .values(admin_state=None)
             )
             written += result.rowcount or 0
     return written
@@ -539,8 +627,8 @@ async def sync_onu_status(db: AsyncSession, olt: Olt, driver: OltDriver,
         # statement-nya berubah mengikuti panjang daftar.
         await db.execute(update(Onu).where(
             id_in(db, Onu.id, still_online, "still_online_ids"),
-            or_(Onu.last_seen_at.is_(None),
-                Onu.last_seen_at < now - SEEN_STAMP_MAX_AGE),
+            stamp_stale_clause(
+                Onu.last_seen_at, now, SEEN_STAMP_MAX_AGE),
         ).values(last_seen_at=now))
     absent_marked = 0
     absent_skipped_mass = 0
@@ -698,7 +786,11 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
         candidate_onu = onus.get((sample.slot, sample.port, sample.onu_id))
         if candidate_onu is None or not sample.serial_number:
             continue
-        if sample.serial_number.upper() != (candidate_onu.serial_number or "").upper():
+        # normalize_serial, bukan upper() dua sisi (putaran 666,
+        # pola 654/665): upper penuh memetakan ß menjadi SS
+        # sehingga sampel serial asing cocok dengan baris ini.
+        if normalize_serial(sample.serial_number) != normalize_serial(
+                candidate_onu.serial_number or ""):
             continue
         canonical = normalize_serial(sample.serial_number)
         if candidate_onu.serial_number != canonical:
@@ -735,7 +827,8 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
             serial_unverified += 1
             unverified_positions.add((sample.slot, sample.port, sample.onu_id))
             continue
-        if sample.serial_number.upper() != (onu.serial_number or "").upper():
+        if normalize_serial(sample.serial_number) != normalize_serial(
+                onu.serial_number or ""):
             mismatch_samples.append(sample)
             continue
         matched += 1
@@ -786,11 +879,24 @@ async def sync_onu_metadata_snmp(db: AsyncSession, olt: Olt, driver: OltDriver,
         else:
             clipped_desc, desc_truncated = _clip_marked(sample.description, 512)
             dev_desc = clipped_desc or ""
+            # Baseline NULL = deskripsi perangkat belum pernah
+            # teramati (baris authorize yang form-nya tanpa
+            # deskripsi, item 22 antrean test ONU): perangkat
+            # menyajikan deskripsi bawaannya sendiri (mis.
+            # ONU-6:106) yang tidak pernah dikirim authorize.
+            # Observasi pertama itu bukan perubahan luar, jadi
+            # teksnya diadopsi sebagai baseline tanpa menandai
+            # description_changed; bentuk lama menandainya dan
+            # turunan deskripsi mengosongkan zone, splitter,
+            # port, dan external_id pilihan operator form.
+            # Deteksi perubahan mulai siklus berikutnya, dari
+            # baseline yang kini teramati.
+            first_observation = onu.device_description is None
             if dev_desc != (onu.device_description
                             if onu.device_description is not None
                             else (onu.description or "")):
                 onu.description = dev_desc or None
-                if not desc_truncated:
+                if not desc_truncated and not first_observation:
                     description_changed.add(onu.id)
                 descriptions_adopted += 1
             onu.device_description = dev_desc
@@ -1397,8 +1503,14 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver,
             "rx_power_dbm": rx_write,
             "tx_power_dbm": _bounded(sample.tx_power_dbm, -10.0, 15.0),
             "olt_rx_power_dbm": olt_rx_write,
-            "temperature_c": _bounded(sample.temperature_c, -40.0, 125.0),
-            "voltage_v": _bounded(sample.voltage_v, 0.0, 10.0),
+            # 0.0 suhu/tegangan adalah sentinel belum terukur
+            # keluarga DDM (produsen menyaringnya, putaran 233
+            # D4/236 D5): konsumen pertahanan lapis kedua ini
+            # menilai 0.0 sebagai tanpa bacaan, bukan menulis
+            # 0.00 bercap segar menimpa bacaan sah (299 D5).
+            "temperature_c": _bounded(
+                sample.temperature_c, -40.0, 125.0) or None,
+            "voltage_v": _bounded(sample.voltage_v, 0.0, 10.0) or None,
             "bias_current_ma": _bounded(sample.bias_current_ma, 0.0, 200.0),
         }
         # Tulis hanya kolom yang nilai tersimpannya benar-benar
@@ -1430,13 +1542,33 @@ async def sync_onu_optical(db: AsyncSession, olt: Olt, driver: OltDriver,
         # bukan None, sehingga nilai basi bertahan dengan cap
         # segar. Kolom pendamping di bawah sudah memakai
         # writes[...] is None dengan alasan yang sama.
+        # Dua pengecualian pengosongan sentinel (putaran 390
+        # item 10): bacaan tidak diketahui siklus ini (baris
+        # walk hilang/rusak, rx_unknown/olt_rx_unknown) bukan
+        # sentinel perangkat, dan pengukuran sah yang baru saja
+        # tercatat (titik histori optik di dalam jendela satu
+        # siklus, mis. refresh CLI yang mengukur Rx ONU online)
+        # tidak dihapus sentinel yang menyusul sesaat
+        # sesudahnya. Sentinel berikutnya sesudah jendela itu
+        # lewat tetap mengosongkan seperti aturan D15, dan
+        # status down pasti tetap mengosongkan di atas tanpa
+        # pengecualian ini.
+        fresh_measurement = onu.id in recent_history_ids
         sentinel_cleared = False
         if rx_write is None and onu.status in ("online", "unknown")\
-                and onu.rx_power_dbm is not None:
+                and onu.rx_power_dbm is not None\
+                and not getattr(sample, "rx_unknown", False)\
+                and not fresh_measurement:
             onu.rx_power_dbm = None
             sentinel_cleared = True
+        # Rx OLT tidak diketahui siklus ini (bacaan berkonflik,
+        # putaran 295, atau baris walk hilang/rusak putaran 390)
+        # bukan sentinel perangkat: nilai tersimpan
+        # dipertahankan, hanya sentinel sah yang mengosongkan.
         if olt_rx_write is None and onu.status in ("online", "unknown")\
-                and onu.olt_rx_power_dbm is not None:
+                and onu.olt_rx_power_dbm is not None\
+                and not getattr(sample, "olt_rx_unknown", False)\
+                and not fresh_measurement:
             onu.olt_rx_power_dbm = None
             sentinel_cleared = True
         # Kolom optik pendamping mengikuti aturan sentinel yang
@@ -1541,6 +1673,143 @@ def _clip_marked(value: str | None, limit: int) -> tuple[str | None, bool]:
     if len(stripped) > limit:
         return stripped[:limit - 1] + "…", True
     return (stripped or None), False
+
+
+def _heal_blocked_by_missing_template(onu, snap,
+                                      management_vlans=frozenset()) -> bool:
+    """Bukti snapshot bahwa templat provisioning operator belum
+    terpasang, menahan penyembuhan config_state (putaran 382).
+
+    Keputusan 2026-12-03 menyembuhkan failed/initial/configuring
+    hanya dari kehadiran baris ONU di perangkat, cukup untuk resync
+    entry-exists. Sejak authorize mengirim templat penuh, baris onu
+    yang terdaftar belum membuktikan service-port/ip-host/PPPoE
+    terpasang: authorize yang gagal di tengah templat (mis. flow 1
+    ditolak) meninggalkan baris terdaftar tanpa templat, dan
+    penyembuhan lama mengklaimnya success.
+
+    Aturan minimal, dinilai dari niat baris SEBELUM mutasi
+    WAN/management siklus ini:
+    - stanza interface terbaca tanpa service-port
+      (service_port_indices == []) plus niat provisioning apa pun;
+    - stanza pon-onu-mng terbaca tanpa kandidat ip-host
+      (mng_read dan management_ips == []) plus niat
+      management/WAN/TR-069;
+    - stanza terbaca tanpa username PPPoE (dan bukan
+      pppoe_unreadable) plus niat PPPoE tersimpan;
+    - kandidat terklasifikasi per sisi (putaran 383): niat WAN
+      dhcp/static tanpa kandidat non-management, atau niat
+      management dhcp/static/TR-069 tanpa kandidat management,
+      padahal master VLAN management ada sehingga kandidat bisa
+      diklasifikasi. Kandidat satu sisi tidak membuktikan sisi
+      lain terpasang. Bridging/webpage tidak memakai ip-host WAN
+      dan management inactive memang tanpa ip-host, jadi
+      ketiadaannya bukan bukti lawan; mode kandidat yang berbeda
+      dari niat juga bukan (perangkat menang, diadopsi sinkron).
+    Snapshot tidak terbaca (None) bukan bukti lawan dan tidak
+    menahan apa pun. Baris tanpa niat provisioning (adopsi
+    warisan) tidak pernah ditahan. config_method bawaan "omci"
+    bukan niat; hanya "tr069" yang dihitung.
+    """
+    wan_mode = getattr(onu, "wan_mode", None)
+    mgmt_ip_mode = getattr(onu, "mgmt_ip_mode", None)
+    tr069_intent = (
+        getattr(onu, "tr069_profile_id", None) is not None
+        or getattr(onu, "config_method", None) == "tr069")
+    pppoe_intent = bool(getattr(onu, "pppoe_username", None)) \
+        or wan_mode == "pppoe"
+    wan_ip_intent = wan_mode in ("dhcp", "static") \
+        and getattr(onu, "onu_mode", None) != "bridging"
+    mgmt_ip_intent = mgmt_ip_mode in ("dhcp", "static")
+    any_intent = bool(
+        wan_mode or mgmt_ip_intent or pppoe_intent or tr069_intent
+        or getattr(onu, "vlan_id", None) is not None)
+    if not any_intent:
+        return False
+    if getattr(snap, "service_port_indices", None) == []:
+        return True
+    if not getattr(snap, "mng_read", False):
+        return False
+    candidates = getattr(snap, "management_ips", None)
+    if candidates == [] and (
+            wan_ip_intent or mgmt_ip_intent or tr069_intent
+            or pppoe_intent):
+        return True
+    if candidates and management_vlans:
+        has_mgmt = any(row[0] in management_vlans
+                       for row in candidates)
+        has_wan = any(row[0] not in management_vlans
+                      for row in candidates)
+        if wan_ip_intent and not has_wan:
+            return True
+        if (mgmt_ip_intent or tr069_intent) and not has_mgmt:
+            return True
+    if pppoe_intent and not getattr(snap, "pppoe_username", None) \
+            and not getattr(snap, "pppoe_unreadable", False):
+        return True
+    return False
+
+
+async def _wan_chain_heal_blocked_ids(db, candidate_ids) -> set[int]:
+    """ONU kandidat penyembuhan yang rantai WAN-nya terminal gagal
+    tanpa bukti sukses sesudahnya (putaran 438, item 28).
+
+    Penilaian templat putaran 382/383 hanya membaca niat baris saat
+    ini. Niat WAN operator yang gagal terminal bisa hanya ada di
+    payload job rantainya (mis. wan_mode PPPoE) karena write-back
+    baris hanya sesudah sukses: baris tetap DHCP, kandidat ip-host
+    dua sisi hadir, lalu sinkron menyembuhkan failed menjadi
+    success padahal WAN operator belum terpasang. Job failed di
+    tabel adalah terminal (retry worker mempertahankan pending),
+    jadi kegagalan rantai WAN terakhir menahan penyembuhan sampai
+    ada sukses yang lebih baru dari jalur yang membuktikan WAN/
+    provisioning: wan_mode TR-069, onu_mode, resync, atau authorize
+    (rantai sesudah authorize/resync yang masih aktif menahan lewat
+    active_onu_ids, yang gagal terminal lebih baru menahan di sini).
+    Kegagalan di luar rantai WAN tidak menahan.
+
+    Satu query untuk kandidat failed/initial/configuring OLT ini
+    saja, bukan per ONU: DISTINCT ON mengambil baris terakhir per
+    (onu, tipe, status, section) sehingga hasil terikat enam baris
+    per kandidat, dan saringan onu_id memakai ix_jobs_onu_created.
+    """
+    if not candidate_ids:
+        return set()
+    section = Job.payload["section"].astext
+    stamp = func.coalesce(Job.finished_at, Job.created_at)
+    rows = await db.execute(
+        select(Job.onu_id, Job.job_type, Job.status, section,
+               stamp, Job.id)
+        .where(
+            Job.onu_id.in_(sorted(candidate_ids)),
+            Job.job_type.in_(("tr069_set_params", "onu_mode",
+                              "resync_onu", "authorize_onu")),
+            Job.status.in_(("failed", "success")),
+        )
+        .distinct(Job.onu_id, Job.job_type, Job.status, section)
+        .order_by(Job.onu_id, Job.job_type, Job.status, section,
+                  stamp.desc(), Job.id.desc()))
+    latest_failed: dict[int, tuple] = {}
+    latest_success: dict[int, tuple] = {}
+    for onu_id, job_type, status, job_section, job_stamp, job_id \
+            in rows:
+        wan_chain = job_type == "onu_mode" or (
+            job_type == "tr069_set_params"
+            and job_section == "wan_mode")
+        key = (job_stamp or datetime.min.replace(tzinfo=UTC),
+               job_id or 0)
+        if status == "failed" and wan_chain:
+            if key > latest_failed.get(onu_id, ()):
+                latest_failed[onu_id] = key
+        elif status == "success" and (
+                wan_chain
+                or job_type in ("resync_onu", "authorize_onu")):
+            if key > latest_success.get(onu_id, ()):
+                latest_success[onu_id] = key
+    return {
+        onu_id for onu_id, failed_key in latest_failed.items()
+        if latest_success.get(onu_id, ()) <= failed_key
+    }
 
 
 async def _adoption_pre_fetch(db: AsyncSession, olt: Olt) -> dict:
@@ -1741,6 +2010,18 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
                 ActivityLog.onu_id.is_not(None),
             )
         )).scalars())
+    # Kandidat penyembuhan config_state yang rantai WAN-nya
+    # terminal gagal tanpa sukses sesudahnya (putaran 438):
+    # dinilai sekali di sini untuk kandidat OLT ini, bukan query
+    # per ONU di loop utama.
+    wan_chain_blocked_ids = await _wan_chain_heal_blocked_ids(
+        db, {
+            onu.id for onu in existing.values()
+            if getattr(onu, "config_state", None)
+            in ("failed", "initial", "configuring")
+            and getattr(onu, "id", None) is not None
+            and onu.id not in active_onu_ids
+        })
     # Katalog Tipe ONU: tipe yang dilaporkan perangkat adalah master yang sah;
     # baris katalog dibuat otomatis saat ada ONU yang memakainya (keputusan
     # pemilik 2026-12-02). Cache per nama supaya satu siklus tidak query berulang.
@@ -1911,6 +2192,12 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
                 insert_wan_vlan = wan_vlan_not_management(
                     snap.wan_vlan, snap.management_ips, set(management_vlans))
                 with_wan_vlan += 1
+            # Trio statis baris baru (putaran 282): kandidat
+            # management untuk trio mgmt, kandidat WAN terpilih
+            # untuk trio WAN; hanya trio kesatuan yang masuk.
+            mgmt_trio = _candidate_static_trio(mgmt)
+            wan_trio = _candidate_static_trio(wan_candidate)\
+                if insert_wan_mode == "static" else None
             pending_inserts.append(dict(
                 olt_id=olt.id, pon_port_id=pon_port_id, onu_index=snap.onu_id,
                 serial_number=serial, auth_type="sn", onu_type=_clip(snap_type, 50),
@@ -1923,7 +2210,12 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
                 admin_state=snap_admin_state,
                 mgmt_ip_mode=mgmt[1] if mgmt else None,
                 ip_address=mgmt[2] if mgmt else None,
+                mgmt_subnet_mask=mgmt_trio[0] if mgmt_trio else None,
+                mgmt_gateway=mgmt_trio[1] if mgmt_trio else None,
                 wan_ip_address=wan_ip,
+                wan_subnet_mask=wan_trio[0] if wan_trio else None,
+                wan_gateway=wan_trio[1] if wan_trio else None,
+                wan_dns=wan_trio[2] if wan_trio else None,
                 wan_mode=insert_wan_mode, onu_mode=insert_onu_mode,
                 pppoe_username=snap.pppoe_username if pppoe_usable else None,
                 pppoe_password_enc=encrypt_secret(snap.pppoe_password)
@@ -1953,6 +2245,12 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
                    getattr(onu, "mgmt_ip_mode", None),
                    getattr(onu, "ip_address", None),
                    getattr(onu, "wan_ip_address", None),
+                   getattr(onu, "wan_subnet_mask", None),
+                   getattr(onu, "wan_gateway", None),
+                   getattr(onu, "wan_dns", None),
+                   getattr(onu, "wan_dns_secondary", None),
+                   getattr(onu, "mgmt_subnet_mask", None),
+                   getattr(onu, "mgmt_gateway", None),
                    getattr(onu, "wan_mode", None),
                    getattr(onu, "onu_mode", None),
                    getattr(onu, "pppoe_username", None),
@@ -2048,6 +2346,7 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
                 # meninggalkan Rx basi dan kejadian down yang
                 # tidak pernah tercatat sinkron berikutnya.
                 apply_status_transition(db, onu, snap.status, now)
+        heal_blocked = False
         if getattr(onu, "config_state", None) in ("failed", "initial", "configuring")\
                 and getattr(onu, "id", None) not in active_onu_ids:
             # Snapshot membuktikan ONU ini terdaftar di perangkat pada
@@ -2057,8 +2356,19 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             # luar _record) yang tidak boleh terus memblokir
             # diagnostik dan job tulis. Configuring hanya disembuhkan
             # bila tidak ada job aktif pemiliknya (active_onu_ids).
-            onu.config_state = "success"
-            config_healed += 1
+            # Pengecualian putaran 382: snapshot yang membuktikan
+            # templat provisioning operator belum terpasang menahan
+            # penyembuhan; baris terdaftar saja bukan bukti templat
+            # authorize penuh selesai. Pengecualian putaran 438:
+            # rantai WAN terminal gagal tanpa sukses sesudahnya
+            # menahan juga, karena niat WAN operator bisa hanya ada
+            # di payload job gagal itu dan tidak terbaca dari baris.
+            heal_blocked = _heal_blocked_by_missing_template(
+                onu, snap, management_vlans) \
+                or getattr(onu, "id", None) in wan_chain_blocked_ids
+            if not heal_blocked:
+                onu.config_state = "success"
+                config_healed += 1
         if snap_type:
             # Tipe perangkat = sumber kebenaran: string disegarkan (memperbaiki
             # nama terpotong dari parser lama) dan tautan katalog mengikuti
@@ -2073,7 +2383,16 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
         # snap None = stanza tidak terbaca, kolom tidak disentuh.
         if snap.name is not None and not changed_during_fetch:
             device_name = _clip(snap.name, 100)
-            if device_name != getattr(onu, "device_name", None):
+            # Baseline NULL (baris authorize yang belum pernah
+            # tersinkron): bandingkan dengan nama aplikasi yang
+            # memang dikirim authorize, bukan dengan NULL. Bentuk
+            # lama menilai nama perangkat yang sama sebagai
+            # perubahan luar pada sinkron pertama (pola jalur
+            # metrik SNMP).
+            name_baseline = getattr(onu, "device_name", None)
+            if name_baseline is None:
+                name_baseline = _clip(getattr(onu, "name", None), 100)
+            if device_name != name_baseline:
                 onu.name = device_name
                 # Nama pelanggan mengikuti perubahan nama perangkat supaya
                 # display `customer_name ?? name` tidak menahan nama lama.
@@ -2082,9 +2401,31 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             onu.device_name = device_name
         if snap.description is not None and not changed_during_fetch:
             device_description, desc_truncated = _clip_marked(snap.description, 512)
-            if device_description != getattr(onu, "device_description", None):
+            # Baseline NULL (baris authorize sukses yang belum
+            # pernah tersinkron, item 7 dan 22 antrean test
+            # ONU): deskripsi perangkat belum pernah teramati,
+            # jadi observasi pertama bukan perubahan luar,
+            # termasuk deskripsi bawaan perangkat (mis.
+            # ONU-6:106) saat form authorize tanpa deskripsi
+            # sehingga tidak ada perintah deskripsi terkirim.
+            # Bentuk lama membandingkannya dengan NULL atau
+            # deskripsi aplikasi kosong sehingga sinkron pertama
+            # menandai description_changed dan turunan deskripsi
+            # mengosongkan zone, splitter, port, dan
+            # external_id pilihan operator. Teks pertama
+            # diadopsi sebagai baseline; deteksi perubahan
+            # mulai siklus berikutnya. Pola jalur metrik SNMP.
+            first_observation = getattr(
+                onu, "device_description", None) is None
+            desc_baseline = getattr(onu, "device_description", None)
+            if desc_baseline is None:
+                desc_baseline = _clip_marked(
+                    getattr(onu, "description", None), 512)[0]
+            if device_description != desc_baseline:
                 onu.description = device_description
-                if getattr(onu, "id", None) is not None and not desc_truncated:
+                if getattr(onu, "id", None) is not None \
+                        and not desc_truncated \
+                        and not first_observation:
                     description_changed.add(onu.id)
                 descriptions_adopted += 1
             onu.device_description = device_description
@@ -2093,8 +2434,17 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
         # ONU berjob tulis aktif: snapshot bisa menangkap keadaan
         # tengah jalan aksi (mis. PPPoE di tengah urutan hapus-tulis),
         # jadi mutasi WAN/management siklus ini dilewati seluruhnya
-        # dan direkonsiliasi siklus berikutnya (D19).
-        wan_frozen = getattr(onu, "id", None) in active_onu_ids
+        # dan direkonsiliasi siklus berikutnya (D19). Baris yang
+        # penyembuhannya tertahan bukti templat kosong (putaran 382)
+        # atau rantai WAN terminal gagal (putaran 438)
+        # dibekukan sama: mutasi perangkat-menang siklus ini akan
+        # menghapus niat WAN/management yang menahan penyembuhan,
+        # lalu siklus berikutnya menyembuhkan baris yang sama tanpa
+        # templat. Niat operator bertahan sampai resync/authorize
+        # memasang templatnya; snapshot yang membuktikan templat
+        # terpasang membuka bekunya pada siklus itu juga.
+        wan_frozen = getattr(onu, "id", None) in active_onu_ids \
+            or heal_blocked
         # WAN: perangkat sumber kebenaran penuh. Stanza `pon-onu-mng` terbaca
         # (mng_read) membuat ketiadaan PPPoE/flow berarti konfigurasi memang
         # dicabut di perangkat, jadi kolom ikut dikosongkan. Stanza tidak
@@ -2175,10 +2525,23 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             if mgmt[2] is not None or\
                     getattr(onu, "config_method", None) != "tr069":
                 onu.ip_address = mgmt[2]
+            # Trio manajemen (putaran 282): static ber-trio
+            # kesatuan menimpa simpanan; static ber-trio tidak
+            # terbaca mempertahankan simpanan (bukan bukti trio
+            # berubah); dhcp/inactive membuktikan trio lama
+            # bukan lagi konfigurasi perangkat.
+            mgmt_trio = _candidate_static_trio(mgmt)
+            if mgmt_trio is not None:
+                onu.mgmt_subnet_mask, onu.mgmt_gateway = mgmt_trio[:2]
+            elif mgmt[1] in ("dhcp", "inactive"):
+                onu.mgmt_subnet_mask = None
+                onu.mgmt_gateway = None
         elif snap.mng_read and candidates_classifiable\
                 and snap.management_ips is not None:
             onu.mgmt_ip_mode = None
             onu.ip_address = None
+            onu.mgmt_subnet_mask = None
+            onu.mgmt_gateway = None
         if not wan_frozen and snap.wan_remote_access is not None:
             # Sama seperti field WAN lain di fungsi ini: snapshot
             # tengah aksi job tulis tidak menimpa hasil write-back
@@ -2192,6 +2555,36 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
         elif snap.mng_read and candidates_classifiable\
                 and snap.management_ips is not None:
             onu.wan_ip_address = None
+        # Trio WAN (putaran 282): kandidat static ber-trio
+        # kesatuan menimpa simpanan; mode WAN terbukti bukan
+        # static (kandidat dhcp, PPPoE terbaca, atau stanza
+        # terbaca tanpa kandidat WAN) mengosongkannya; kandidat
+        # static ber-trio tidak terbaca dan snapshot tidak
+        # terbaca mempertahankan simpanan.
+        if wan_frozen or pppoe_unusable:
+            pass
+        else:
+            wan_trio = _candidate_static_trio(wan_candidate)
+            if wan_trio is not None and not snap.pppoe_username:
+                (onu.wan_subnet_mask, onu.wan_gateway,
+                 onu.wan_dns) = wan_trio
+                # Render CLI ip-host hanya mengenal
+                # primary-dns: trio CLI terbukti berarti tidak
+                # ada DNS sekunder di perangkat (putaran 284).
+                onu.wan_dns_secondary = None
+            elif snap.pppoe_username:
+                onu.wan_subnet_mask = None
+                onu.wan_gateway = None
+                onu.wan_dns = None
+                onu.wan_dns_secondary = None
+            elif snap.mng_read and candidates_classifiable\
+                    and snap.management_ips is not None\
+                    and not (wan_candidate is not None
+                             and wan_candidate[1] == "static"):
+                onu.wan_subnet_mask = None
+                onu.wan_gateway = None
+                onu.wan_dns = None
+                onu.wan_dns_secondary = None
         _after = (getattr(onu, "serial_number", None),
                    getattr(onu, "pon_port_id", None),
                    getattr(onu, "onu_index", None),
@@ -2208,6 +2601,12 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
                    getattr(onu, "mgmt_ip_mode", None),
                    getattr(onu, "ip_address", None),
                    getattr(onu, "wan_ip_address", None),
+                   getattr(onu, "wan_subnet_mask", None),
+                   getattr(onu, "wan_gateway", None),
+                   getattr(onu, "wan_dns", None),
+                   getattr(onu, "wan_dns_secondary", None),
+                   getattr(onu, "mgmt_subnet_mask", None),
+                   getattr(onu, "mgmt_gateway", None),
                    getattr(onu, "wan_mode", None),
                    getattr(onu, "onu_mode", None),
                    getattr(onu, "pppoe_username", None),
@@ -2255,15 +2654,15 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
         await db.execute(
             update(Onu).where(
                 id_in(db, Onu.id, unchanged_seen_ids, "unchanged_seen_ids"),
-                or_(Onu.last_sync_at.is_(None),
-                    Onu.last_sync_at < now - SYNC_STAMP_MAX_AGE))
+                stamp_stale_clause(
+                    Onu.last_sync_at, now, SYNC_STAMP_MAX_AGE))
             .values(last_sync_at=now))
     if online_unchanged_ids:
         await db.execute(
             update(Onu).where(
                 id_in(db, Onu.id, online_unchanged_ids, "online_unchanged_ids"),
-                or_(Onu.last_seen_at.is_(None),
-                    Onu.last_seen_at < now - SEEN_STAMP_MAX_AGE))
+                stamp_stale_clause(
+                    Onu.last_seen_at, now, SEEN_STAMP_MAX_AGE))
             .values(last_seen_at=now))
     # Keutuhan snapshot satu definisi untuk auto-hapus DAN cap
     # rekonsiliasi penuh: state terbaca >0 baris, semua baris
@@ -2313,6 +2712,16 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             for onu in missing:
                 if onu.id in fresh_active:
                     _skip_auto_delete("job_berjalan")
+                elif onu.id in active_onu_ids:
+                    # Tulis perangkat selesai selama fetch atau
+                    # aksi langsung tercatat selama fetch
+                    # (299 C6): snapshot yang terbaca sebelum
+                    # tulis itu tidak membuktikan ONU dicabut,
+                    # dan job-nya sudah terminal sehingga
+                    # fresh_active tidak lagi melihatnya.
+                    # Siklus berikutnya merekonsiliasi dari
+                    # snapshot segar.
+                    _skip_auto_delete("tulis_selama_fetch")
                 elif onu.last_sync_at is None:
                     # Belum pernah terkonfirmasi di perangkat (mis. authorize
                     # gagal/belum selesai): bukan "sudah tidak ada di OLT".
@@ -2338,12 +2747,32 @@ async def _apply_adoption(db: AsyncSession, olt: Olt, inv, pre_fetch: dict,
             # yang kalah balapan dilewati jujur seperti sebelumnya.
             deleted_ids: set[int] = set()
             if candidates:
+                # Penjaga balapan yang sama pada UPDATE (299 C6):
+                # job tulis yang selesai atau aksi langsung yang
+                # tercatat sesudah fetch dimulai tetapi sesudah
+                # saringan kandidat di atas tetap menahan
+                # barisnya pada saat baris terkunci.
+                fetch_guards = []
+                if fetch_started_at is not None:
+                    fetch_guards = [
+                        ~exists(select(Job.id).where(
+                            Job.onu_id == Onu.id,
+                            Job.job_type.in_(
+                                job_repo.DEVICE_WRITE_JOB_TYPES),
+                            Job.finished_at.is_not(None),
+                            Job.finished_at > fetch_started_at)),
+                        ~exists(select(ActivityLog.id).where(
+                            ActivityLog.onu_id == Onu.id,
+                            ActivityLog.action.like("onu.action.%"),
+                            ActivityLog.created_at > fetch_started_at)),
+                    ]
                 res = await db.execute(update(Onu).where(
                     Onu.id.in_([o.id for o in candidates]),
                     Onu.deleted_at.is_(None),
                     ~exists(select(Job.id).where(
                         Job.onu_id == Onu.id,
                         Job.status.in_(("pending", "running")))),
+                    *fetch_guards,
                 ).values(deleted_at=now).returning(Onu.id)
                     .execution_options(synchronize_session=False))
                 deleted_ids = {int(i) for i in res.scalars()}
@@ -2760,8 +3189,11 @@ async def sync_olt_metrics(db: AsyncSession, olt: Olt, driver: OltDriver,
             if health.temperature_c is not None\
                     and -40 <= health.temperature_c <= 125:
                 olt.temperature_c = health.temperature_c
+            # Uptime dalam detik dari TimeTicks uint32 dibagi 100
+            # (putaran 466): batas lama 4.294.967.295 mencampur
+            # ticks dan detik, meloloskan 136 tahun ke kolom.
             if health.uptime_seconds is not None\
-                    and 0 <= health.uptime_seconds <= 4_294_967_295:
+                    and 0 <= health.uptime_seconds <= 42_949_672:
                 olt.uptime_seconds = health.uptime_seconds
             # Teks bebas perangkat dipotong ke lebar kolom seperti jalur
             # inventaris: satu sysName kepanjangan tidak boleh
@@ -2941,7 +3373,9 @@ async def sync_unconfigured(db: AsyncSession, olt: Olt, driver: OltDriver,
                     stmt.excluded.pon_port_id),
                 UnconfiguredOnu.onu_type.is_distinct_from(
                     stmt.excluded.onu_type),
-                UnconfiguredOnu.last_seen_at < now - SEEN_STAMP_MAX_AGE),
+                stamp_stale_clause(
+                    UnconfiguredOnu.last_seen_at, now,
+                    SEEN_STAMP_MAX_AGE)),
         ))
     await db.execute(
         delete(UnconfiguredOnu).where(UnconfiguredOnu.olt_id == olt.id,
@@ -3020,7 +3454,8 @@ async def backup_olt_config(
     return {"backup_id": backup.id, "size_bytes": backup.size_bytes}
 
 
-async def save_olt_config(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict:
+async def save_olt_config(db: AsyncSession, olt: Olt, driver: OltDriver,
+                          job=None) -> dict:
     """Simpan running-config OLT ke startup-config (`write`), terjadwal per jam
     (keputusan pemilik 2026-12-01): perubahan dari jalur mana pun — termasuk
     aplikasi lain di luar Nexfiber — tidak hilang bila OLT reboot.
@@ -3036,14 +3471,27 @@ async def save_olt_config(db: AsyncSession, olt: Olt, driver: OltDriver) -> dict
         raise ForbiddenError(
             "ALLOW_WRITE_COMMANDS=false: write commands to the OLT are disabled")
     result = await driver.save_config()
-    await log_activity(
-        db, action="olt.save_config", entity_type="olt", entity_id=str(olt.id),
-        success=result.success, olt_id=olt.id,
-        raw_command=result.raw_command, raw_output=result.raw_output,
-        after={"saved": result.success},
-    )
+
+    async def _save_log():
+        await log_activity(
+            db, action="olt.save_config", entity_type="olt",
+            entity_id=str(olt.id),
+            success=result.success, olt_id=olt.id,
+            raw_command=result.raw_command, raw_output=result.raw_output,
+            after={"saved": result.success},
+        )
+
+    await _save_log()
     if not result.success:
-        await db.commit()
+        # Commit log ter-fencing token klaim bila dipanggil
+        # sebagai job (287 C4, pola 269 C5): commit polos
+        # zombie ikut mempersistensikan mutasi pending-nya.
+        # Pemanggil non-job (job None) tetap commit biasa.
+        if job is not None:
+            await job_repo.fenced_log_commit(
+                db, job.id, getattr(job, "started_at", None), _save_log)
+        else:
+            await db.commit()
         raise result_error(result, "'write' failed")
     _mark_olt_ok(olt, datetime.now(UTC))
     return {"saved": True}

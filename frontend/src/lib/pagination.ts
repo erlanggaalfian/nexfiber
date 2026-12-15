@@ -23,6 +23,15 @@ export function canonicalIdParam(v: string | null): string {
   return n >= 1n && n <= 9223372036854775807n ? String(n) : "";
 }
 
+/** Nomor halaman dari parameter alamat dalam bentuk kanonis
+ *  1..10000: nilai tak sah menjadi 1. Penulis alamat menulis
+ *  halaman 1 sebagai ketiadaan parameter, jadi pemanggil
+ *  hanya menulis parameternya bila hasilnya > 1 (putaran 285). */
+export function canonicalPageParam(v: string | null): number {
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 1 ? Math.min(10000, Math.floor(n)) : 1;
+}
+
 export function pageWindow(page: number, pages: number, size = 5): number[] {
   const total = Math.max(Math.floor(pages) || 1, 1);
   const current = Math.min(Math.max(Math.floor(page) || 1, 1), total);

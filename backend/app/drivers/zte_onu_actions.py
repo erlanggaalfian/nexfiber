@@ -32,8 +32,14 @@ import ipaddress
 import re
 
 from app.core.exceptions import short_repr
-from app.core.ipv4 import StaticIpv4Error, normalize_ipv4, normalize_static_ipv4
-from app.core.serial import CLI_TOKEN_PATTERN
+from app.core.ipv4 import (
+    StaticIpv4Error,
+    normalize_ipv4,
+    normalize_static_ipv4,
+    validate_url_host,
+    validate_url_path,
+)
+from app.core.serial import CLI_TOKEN_PATTERN, normalize_serial
 from app.drivers.errors import CommandValidationError
 
 VLAN_MIN, VLAN_MAX = 1, 4094
@@ -242,7 +248,9 @@ def validate_static_trio(ip: str | None, netmask: str | None,
 
 # [0-9] bukan \d (putaran 155 D1): \d menerima digit Unicode
 # (mis. Arab) yang bukan bentuk UNI perangkat ASCII.
-_UNI_RE = re.compile(r"^(eth|wifi|veip)_[0-9]+/[0-9]+$")
+# \Z bukan $ (putaran 357 D1, kelas 353): $ cocok sebelum newline
+# penutup, jadi "eth_0/1\n" dikembalikan sebagai nama UNI sah.
+_UNI_RE = re.compile(r"^(eth|wifi|veip)_[0-9]+/[0-9]+\Z")
 
 
 def eth_uni(port: int) -> str:
@@ -277,7 +285,15 @@ def validate_ssid(ssid: str) -> str:
     # sama-sama berorde byte): SSID multibyte 32 karakter bisa
     # melebihi 32 byte dan ditolak/dipotong perangkat sesudah
     # perintah terkirim. Tolak di validator dengan sebab yang benar.
-    if len(ssid.encode("utf-8")) > SSID_MAX:
+    # Surogat tunggal tidak bisa dikodekan UTF-8: UnicodeEncodeError
+    # bukan CommandValidationError sehingga sebelumnya lolos menjadi
+    # 500 (putaran 288); nilai tak terkodekan adalah masukan tidak sah.
+    try:
+        ssid_bytes = ssid.encode("utf-8")
+    except UnicodeEncodeError:
+        raise CommandValidationError(
+            "SSID contains characters that cannot be encoded") from None
+    if len(ssid_bytes) > SSID_MAX:
         raise CommandValidationError(f"SSID maximum {SSID_MAX} bytes")
     # Karakter kontrol non-whitespace (\x03, \x07, \x1b, \x7f)
     # tidak tertutup cek isspace: tanpa penolakan eksplisit SSID
@@ -288,6 +304,13 @@ def validate_ssid(ssid: str) -> str:
         raise CommandValidationError("SSID contains control characters")
     if any(c.isspace() and c != " " for c in ssid) or '"' in ssid or "?" in ssid:
         raise CommandValidationError("SSID contains characters not accepted by the OLT CLI")
+    # Titik koma pemisah perintah parser perangkat (putaran
+    # 323 D3, paritas _validate_cli_token putaran 299 D2):
+    # SSID ber-";" terpasang berbeda dari yang tercatat atau
+    # fragmen sesudahnya dieksekusi sebagai perintah lain.
+    if ";" in ssid:
+        raise CommandValidationError(
+            "SSID must not contain semicolons (device CLI command separator)")
     return ssid
 
 
@@ -299,7 +322,12 @@ def validate_wpa_key(key: str) -> str:
     # multibyte bisa 252 byte dan perangkat menolak atau
     # memotongnya sehingga kunci terpasang berbeda dari yang
     # tercatat. Batas bawah tetap 8 karakter frasa.
-    if len(key) < WPA_KEY_MIN or len(key.encode("utf-8")) > WPA_KEY_MAX:
+    try:
+        key_bytes = key.encode("utf-8")
+    except UnicodeEncodeError:
+        raise CommandValidationError(
+            "WiFi Password contains characters that cannot be encoded") from None
+    if len(key) < WPA_KEY_MIN or len(key_bytes) > WPA_KEY_MAX:
         raise CommandValidationError(
             f"WiFi Password {WPA_KEY_MIN}..{WPA_KEY_MAX} characters "
             f"(max {WPA_KEY_MAX} bytes)")
@@ -316,6 +344,14 @@ def validate_wpa_key(key: str) -> str:
     if '"' in key:
         raise CommandValidationError(
             "WiFi Password must not contain quotes")
+    # Titik koma pemisah perintah parser perangkat (putaran
+    # 323 D3, paritas _validate_cli_token): kunci ber-";"
+    # terpasang berbeda dari kunci tercatat tanpa readback
+    # yang menangkapnya.
+    if ";" in key:
+        raise CommandValidationError(
+            "WiFi Password must not contain semicolons "
+            "(device CLI command separator)")
     return key
 
 
@@ -327,14 +363,44 @@ def validate_cli_text(value: str, label: str = "Text") -> str:
     device (injeksi perintah config)."""
     if not isinstance(value, str):
         raise CommandValidationError(f"{label} is invalid: {short_repr(value)}")
+    # Batas panjang titik terakhir builder (putaran 345 D3),
+    # paritas validator token/profil/SSID di berkas ini: teks
+    # raksasa dari payload/baris korup terkirim sebagai satu
+    # perintah CLI raksasa yang dipotong atau ditolak
+    # perangkat, terpasang berbeda dari nilai tercatat. 512
+    # adalah lebar kolom terlebar pemanggilnya (description
+    # ONU); skema API jauh lebih ketat (100/128/255).
+    if len(value) > 512:
+        raise CommandValidationError(
+            f"{label} must be at most 512 characters")
     if any(ord(c) < 32 or ord(c) == 127 for c in value):
         raise CommandValidationError(
             f"{label} contains control characters or newlines")
+    # Surogat tunggal lolos cek kontrol di atas (ord-nya bukan
+    # kontrol) tetapi tidak bisa dikodekan UTF-8 ke transport:
+    # tolak sebagai masukan tidak sah, bukan galat transport
+    # generik sesudah sesi CLI dibuka (putaran 288).
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise CommandValidationError(
+            f"{label} contains characters that cannot be encoded") from None
     # "?" di CLI ZTE memicu help seketika: perintah berhenti di sana
     # dan keluaran help tanpa pola error terbaca sukses palsu (D18).
     if "?" in value:
         raise CommandValidationError(
             f"{label} must not contain a question mark (triggers device CLI help)")
+    # Titik dua pada name/description ONU dibuang diam-diam
+    # oleh C300 tanpa %Error (terbukti live TGR 2026-12-11:
+    # description ONU-6:106 diterima prompt tetapi tidak
+    # pernah muncul di running-config, sedangkan ONU-6-106
+    # tersimpan): verifikasi keadaan akhir lalu gagal
+    # selamanya. Tolak di builder supaya gagalnya jujur dan
+    # bisa diperbaiki operator.
+    if ":" in value and label in ("ONU Name", "ONU Description"):
+        raise CommandValidationError(
+            f"{label} must not contain a colon (the device silently "
+            "drops colon text); use a dash instead")
     # Tanda kutip ganda membuka string terkuotasi di parser
     # perangkat: teks bebas yang memuatnya terpasang berbeda dari
     # nilai tercatat (atau menunggu penutup kutip di prompt
@@ -347,7 +413,30 @@ def validate_cli_text(value: str, label: str = "Text") -> str:
         raise CommandValidationError(
             f"{label} must not contain double quotes "
             "(opens a quoted string in the device CLI parser)")
-    return value
+    # Titik koma pemisah perintah parser perangkat (putaran
+    # 323 D3, paritas _validate_cli_token putaran 299 D2):
+    # teks bebas ber-";" mengeksekusi fragmen sesudahnya
+    # sebagai perintah terpisah di mode yang sama.
+    if ";" in value:
+        raise CommandValidationError(
+            f"{label} must not contain semicolons "
+            "(device CLI command separator)")
+    # Spasi tepi dikanonisasi dan hasil kosong ditolak, sama
+    # seperti validator SSID/profil/token CLI di berkas ini dan
+    # clean_optional_text skema (putaran 512 D1): perangkat
+    # menyimpan bentuk ter-strip-nya (verifikasi keadaan akhir
+    # _verify_onu_text_fields men-strip nilai yang diharapkan),
+    # jadi nilai warisan ber-spasi tepi yang dikembalikan apa
+    # adanya tidak pernah sama dengan keadaan terbaca dan
+    # upsert mengirim ulang name/description pada setiap jalan,
+    # sedangkan nilai spasi-saja yang truthy terkirim sebagai
+    # perintah tanpa isi. Pemeriksaan kontrol di atas tetap
+    # atas nilai mentah: newline di tepi tidak diselamatkan
+    # strip ini.
+    cleaned = value.strip()
+    if not cleaned:
+        raise CommandValidationError(f"{label} must not be empty")
+    return cleaned
 
 
 def validate_profile_name(name: str) -> str:
@@ -366,10 +455,33 @@ def _vlan_list(vlans: list[int]) -> str:
     return ",".join(str(v) for v in vlans)
 
 
-def build_attached_vlans(slot: int, port: int, onu_id: int, vlans: list[int],
-                         previous_count: int | None = None,
-                         previous_indices: list[int] | None = None) -> list[str]:
-    """Update attached VLANs lewat `service-port` di interface ONU.
+def attached_vlans_plan(slot: int, port: int, onu_id: int, vlans: list[int],
+                        previous_count: int | None = None,
+                        previous_indices: list[int] | None = None,
+                        current_map: dict[int, int] | None = None,
+                        management_vlans=None) -> tuple[list[str], dict[int, int] | None]:
+    """Rencana attached-VLAN: (perintah, peta akhir indeks->VLAN).
+
+    Dengan `current_map` (keadaan perangkat terbaca, putaran
+    295): VLAN yang sudah terpasang mempertahankan indeks dan
+    vport-nya, indeks ber-VLAN manajemen tidak pernah disentuh
+    (service-port 2/vport 2 milik IP Manajemen; menulis ulang
+    urut 1..N menukar ikatan vport WAN dan manajemen lalu
+    memutus internet dan jalur TR-069 sekaligus), VLAN baru
+    memakai ulang indeks yang dibebaskan pencabutan atau lubang
+    indeks terkecil (item 9: tukar 68 ke 69 yang mengambil
+    indeks 3/vport 3 ditolak OLT karena gemport 3 tidak ada pada
+    templat authorize, sesudah service-port 1 terlanjur dihapus),
+    baru di atas indeks terbesar bila tidak ada yang bebas, dan
+    pencabutan hanya untuk indeks yang VLAN-nya memang
+    keluar dari daftar tujuan. VLAN manajemen yang belum
+    terpasang tidak dibuat di sini: service-port manajemen
+    milik jalur IP Manajemen, bukan modal attached-VLAN.
+    Tanpa `current_map` perilaku lama dipertahankan persis
+    (tulis ulang urut 1..N, terbukti di ONU uji) dan peta
+    akhir None karena keadaan perangkat tidak diketahui.
+
+    Update attached VLANs lewat `service-port` di interface ONU.
 
     `no service-port N` dulu supaya idempotent (mengirim ulang nilai yang sama tidak
     ditolak OLT) — terbukti di ONU uji 2026-10-25.
@@ -409,6 +521,80 @@ def build_attached_vlans(slot: int, port: int, onu_id: int, vlans: list[int],
                 raise CommandValidationError(
                     f"Recorded service-port index is implausible: {short_repr(idx)}")
             known_indices.add(idx)
+    if current_map is not None:
+        if not isinstance(current_map, dict) or len(current_map) > MAX_PREVIOUS_SERVICE_PORTS:
+            raise CommandValidationError(
+                f"Recorded service-port map is implausible: {short_repr(current_map)}")
+        current: dict[int, int] = {}
+        for idx, vlan in current_map.items():
+            if isinstance(idx, bool) or not isinstance(idx, int)\
+                    or not 1 <= idx <= MAX_SERVICE_PORT_INDEX:
+                raise CommandValidationError(
+                    f"Recorded service-port index is implausible: {short_repr(idx)}")
+            current[idx] = validate_vlan(vlan)
+        mgmt = set()
+        for vlan in (management_vlans or ()):
+            mgmt.add(validate_vlan(vlan))
+        protected = {i for i, v in current.items() if v in mgmt}
+        # Satu VLAN satu indeks: duplikat VLAN yang sama di dua
+        # indeks mempertahankan indeks terkecil, sisanya
+        # pencabutan (keadaan perangkat menyimpang dari model
+        # satu service-port per VLAN).
+        by_vlan: dict[int, int] = {}
+        for idx in sorted(current):
+            if idx not in protected:
+                by_vlan.setdefault(current[idx], idx)
+        wanted = [v for v in vlans if v not in mgmt]
+        kept = {by_vlan[v]: v for v in wanted if v in by_vlan}
+        removals = {i for i in current
+                    if i not in protected and i not in kept}
+        final = {i: current[i] for i in protected}
+        final.update(kept)
+        # Alokasi indeks tambahan (item 9): lubang di bawah
+        # indeks terbesar (service-port hilang, pemulihan) lalu
+        # indeks yang dibebaskan pencabutan (tukar satu-satu
+        # memakai vport lama yang gemport-nya terbukti ada),
+        # baru indeks segar di atas terbesar. Bentuk lama selalu
+        # di atas terbesar: tukar 68 ke 69 membuat service-port
+        # 3 vport 3 yang ditolak OLT sesudah yang lama dihapus.
+        ceiling = max([*current, *known_indices], default=0)
+        holes = [i for i in range(1, ceiling + 1)
+                 if i not in current and i not in known_indices]
+        free = holes + sorted(removals)
+        additions: dict[int, int] = {}
+        for vlan in wanted:
+            if vlan in by_vlan:
+                continue
+            if free:
+                idx = free.pop(0)
+            else:
+                ceiling += 1
+                idx = ceiling
+            if idx > MAX_SERVICE_PORT_INDEX:
+                raise CommandValidationError(
+                    "No free service-port index for attached VLANs")
+            additions[idx] = vlan
+            final[idx] = vlan
+        if not removals and not additions:
+            return [], final
+        cmds = [f"interface {onu_iface(slot, port, onu_id)}"]
+        # Tambahan di indeks yang tidak perlu dihapus dulu dibuat
+        # lebih dulu: penolakannya menghentikan urutan sebelum
+        # service-port lama mana pun terhapus. Tambahan yang
+        # memakai ulang indeks pencabutan wajib sesudah no-nya.
+        for i in sorted(additions):
+            if i not in removals:
+                vlan = additions[i]
+                cmds.append(
+                    f"service-port {i} vport {i} user-vlan {vlan} vlan {vlan}")
+        for i in sorted(removals):
+            cmds.append(f"no service-port {i}")
+            if i in additions:
+                vlan = additions[i]
+                cmds.append(
+                    f"service-port {i} vport {i} user-vlan {vlan} vlan {vlan}")
+        cmds.append("exit")
+        return cmds, final
     # Indeks tujuan selalu 1..len(vlans) (builder menulis ulang urut).
     # Pencabutan memakai indeks nyata perangkat bila diketahui: indeks
     # tidak kontigu seperti 3 ikut tercabut walau jumlah VLAN hanya 2.
@@ -423,6 +609,18 @@ def build_attached_vlans(slot: int, port: int, onu_id: int, vlans: list[int],
             vlan = vlans[i - 1]
             cmds.append(f"service-port {i} vport {i} user-vlan {vlan} vlan {vlan}")
     cmds.append("exit")
+    return cmds, None
+
+
+def build_attached_vlans(slot: int, port: int, onu_id: int, vlans: list[int],
+                         previous_count: int | None = None,
+                         previous_indices: list[int] | None = None,
+                         current_map: dict[int, int] | None = None,
+                         management_vlans=None) -> list[str]:
+    cmds, _final = attached_vlans_plan(
+        slot, port, onu_id, vlans, previous_count=previous_count,
+        previous_indices=previous_indices, current_map=current_map,
+        management_vlans=management_vlans)
     return cmds
 
 
@@ -674,14 +872,30 @@ def _validate_cli_token(value: str, label: str, suffix: str = "") -> str:
     boleh sampai ke device (putaran 44 D-P2). Tanda kutip bisa
     membuka string terkuotasi di parser device sehingga token
     yang terpasang berbeda dari nilai yang tercatat (putaran 104
-    D4, paritas validator SSID/WPA).
+    D4, paritas validator SSID/WPA). Titik koma dikeluarkan
+    aturan token proyek sendiri (core.pppoe: password tanpa
+    ';') karena parser device memperlakukannya sebagai
+    pemisah/pengakhir perintah; token ber-';' yang lolos
+    memasang kredensial berbeda tanpa readback yang
+    menangkapnya (putaran 299 D2).
     """
     if not isinstance(value, str):
         raise CommandValidationError(f"{label} is invalid: {short_repr(value)}")
     value = value.strip()
+    # Surogat tunggal lolos cek spasi/kontrol di bawah tetapi
+    # tidak bisa dikodekan UTF-8 ke transport: builder adalah
+    # titik terakhir, jadi tolak sebagai validasi permanen di
+    # sini, bukan galat transport generik sesudah sesi CLI
+    # dibuka (paritas SSID/WPA/teks bebas putaran 288,
+    # tertinggal di token tunggal, putaran 613).
+    try:
+        value.encode("utf-8")
+    except UnicodeEncodeError:
+        raise CommandValidationError(
+            f"{label}{suffix} is invalid") from None
     if not value or len(value) > 255 or any(
             c.isspace() or ord(c) < 32 or ord(c) == 127 for c in value)\
-            or "?" in value or '"' in value:
+            or "?" in value or '"' in value or ";" in value:
         raise CommandValidationError(f"{label}{suffix} is invalid")
     return value
 
@@ -705,12 +919,74 @@ def build_tr069(slot: int, port: int, onu_id: int, *, acs_url: str | None,
     walau tag VLAN sudah benar.
     """
     iface = onu_iface(slot, port, onu_id)
+    # Hanya None/string kosong yang berarti nonaktifkan
+    # (putaran 467 D1): acs_url falsy bukan teks (0/False/[]/{}
+    # dari payload job lama/korup) sebelumnya jatuh ke cabang
+    # nonaktifkan lewat truthiness, sehingga lock + hapus ACS
+    # terkirim dan job sukses tanpa niat menonaktifkan yang
+    # terbaca. Builder titik terakhir semua pemanggil, pola
+    # _require_bool: tipe salah adalah validasi permanen.
+    if acs_url is not None and not isinstance(acs_url, str):
+        # Nilai tidak masuk pesan: URL bisa memuat kredensial
+        # tertanam dan pesan ini mengalir ke job/log.
+        raise CommandValidationError("URL ACS is invalid")
     if not acs_url:
         return [f"pon-onu-mng {iface}", "tr069-mgmt 1 state lock",
                 "no tr069-mgmt 1 acs", "exit"]
     url = _validate_acs_token(acs_url, "URL ACS")
-    if not (url.startswith("http://") or url.startswith("https://")):
+    # Skema URL tidak peka huruf dan validator simpan profil
+    # menilainya lewat urlsplit (skema ternormalisasi huruf
+    # kecil), jadi "HTTP://acs.../cwmp" sah tersimpan apa
+    # adanya: awalan persis huruf kecil di sini membuat profil
+    # sah itu selalu gagal di job push/templat (putaran 476).
+    # Terima bentuk yang sama dan kirim skema kanonis huruf
+    # kecil ke perangkat; sisa URL tidak diubah.
+    lowered = url.lower()
+    if lowered.startswith("https://"):
+        url = "https://" + url[len("https://"):]
+    elif lowered.startswith("http://"):
+        url = "http://" + url[len("http://"):]
+    else:
         raise CommandValidationError("ACS URL must be http:// or https://")
+    # Builder adalah titik terakhir untuk baris warisan/impor
+    # lama (putaran 291 D13): service menolak kredensial
+    # tertanam saat simpan profil, tetapi URL ber-userinfo atau
+    # tanpa host yang lolos builder terkirim ke perangkat,
+    # job menjawab sukses, dan ONU tidak pernah inform.
+    from urllib.parse import urlsplit
+
+    try:
+        parsed = urlsplit(url)
+        port = parsed.port
+    except ValueError:
+        raise CommandValidationError(
+            "ACS URL is invalid: port out of range") from None
+    if parsed.username or parsed.password:
+        raise CommandValidationError(
+            "ACS URL must not contain embedded credentials")
+    if not parsed.hostname:
+        raise CommandValidationError(
+            "ACS URL must be http:// or https:// with a host filled in")
+    # Host dinilai satu definisi dengan validator simpan profil
+    # (putaran 372): penilaian ulang worker tr069_push tidak
+    # dilewati jalur templat authorize/resync/replace, jadi host
+    # rusak/multicast/loopback/link-local baris warisan wajib
+    # ditolak di titik terakhir ini sebelum terkirim ke ONU.
+    try:
+        validate_url_host(parsed.hostname, "ACS", allow_loopback=False)
+        # Path dinilai definisi yang sama dengan validator simpan
+        # (putaran 656): baris warisan berpath bukan URI sah tidak
+        # terkirim ke ONU sebagai URL yang dibaca berbeda/ditolak
+        # klien HTTP-nya sementara job mengaku sukses.
+        validate_url_path(parsed.path, "ACS")
+    except StaticIpv4Error as exc:
+        raise CommandValidationError(str(exc)) from None
+    if port is not None and not 1 <= port <= 65535:
+        raise CommandValidationError(
+            "ACS URL is invalid: port out of range")
+    if parsed.fragment:
+        raise CommandValidationError(
+            "ACS URL must not contain a query or fragment")
     # Tipe dicek sebelum rentang: perbandingan rentang saja
     # meloloskan bool (True menjadi "pri True") dan float
     # ("pri 2.5") ke perintah CLI. Builder adalah titik terakhir
@@ -730,13 +1006,34 @@ def build_tr069(slot: int, port: int, onu_id: int, *, acs_url: str | None,
         raise CommandValidationError(
             "TR-069 management mode requires a management VLAN: without a VLAN tag "
             "and veip bind host 2, the TR-069 client cannot inform")
+    if vlan_mode == "internet" and not internet_vlan:
+        # Cermin mode management (putaran 293): jalur service
+        # menuntut VLAN utama untuk mode internet, tetapi
+        # builder yang dipanggil langsung tetap mengirim veip
+        # host 1 tanpa tag dan job melaporkan profil
+        # terpasang padahal host 1 belum tentu ber-IP.
+        raise CommandValidationError(
+            "TR-069 internet mode requires the main internet VLAN: "
+            "without a VLAN tag, host 1 may have no IP and the "
+            "TR-069 client cannot inform")
     # Pasangan pincang tidak boleh diam-diam kehilangan klausa
     # validate: job akan melaporkan profil terpasang padahal
     # autentikasi tidak terkirim dan ONU tidak bisa inform ke ACS
     # ber-auth. Titik ini dilewati semua pemanggil, jadi penolakan
     # jujurnya di sini (pintu API menolak lebih dulu dengan 422).
-    has_user = bool(username and str(username).strip())
-    has_pass = bool(password and str(password).strip())
+    # Kredensial falsy bukan teks (putaran 467 D1, pasangan
+    # acs_url di atas): dinilai absen berpasangan oleh
+    # truthiness sehingga klausa validate dibuang diam-diam
+    # dan profil terpasang tanpa autentikasi. Hanya None/
+    # string kosong yang absen; tipe lain validasi permanen.
+    for value, label in ((username, "Username ACS"),
+                         (password, "Password ACS")):
+        if value is not None and not isinstance(value, str):
+            # Nilai tidak masuk pesan (kredensial, pola
+            # _validate_cli_token).
+            raise CommandValidationError(f"{label} is invalid")
+    has_user = bool(username and username.strip())
+    has_pass = bool(password and password.strip())
     if has_user != has_pass:
         raise CommandValidationError(
             "ACS Username and Password must be paired: fill in "
@@ -765,7 +1062,11 @@ def build_replace_sn(slot: int, port: int, onu_id: int, *, onu_type: str,
     """Replace ONU by SN: daftar ulang onu id yang sama dengan SN baru."""
     if not isinstance(new_sn, str):
         raise CommandValidationError(f"Invalid Serial Number: {short_repr(new_sn)}")
-    sn = new_sn.strip().upper()
+    # normalize_serial, bukan strip().upper() (putaran 662, pola
+    # 654): upper() memetakan ß menjadi SS dan sekeluarganya,
+    # sehingga replace menghapus entry lama lalu mengauthorize
+    # serial sah lain yang tidak pernah diketik operator.
+    sn = normalize_serial(new_sn)
     if not re.match(r"^[A-Z0-9]{8,20}$", sn):
         raise CommandValidationError(f"Invalid Serial Number: {short_repr(new_sn)}")
     # onu_id diinterpolasi mentah ke perintah tulis di bawah:
@@ -859,6 +1160,181 @@ def build_mgmt_ip_host(slot: int, port: int, onu_id: int, *, mode: str,
         f"security-mgmt 1 state enable mode {ingress} ingress-type wan protocol web")
     commands.append(
         f"security-mgmt 2 state enable mode {ingress} ingress-type wan protocol telnet")
+    commands.append("exit")
+    return commands
+
+
+def build_onu_full_template(slot: int, port: int, onu_id: int, *,
+                            wan_vlan: int, mgmt_vlan: int,
+                            mgmt_profile: str,
+                            mgmt_mode: str = "dhcp",
+                            mgmt_ip: str | None = None,
+                            mgmt_subnet_mask: str | None = None,
+                            mgmt_gateway: str | None = None,
+                            wan_remote: bool = False,
+                            tr069_url: str | None = None,
+                            tr069_username: str | None = None,
+                            tr069_password: str | None = None,
+                            tr069_priority: int = 2,
+                            eth_port_count: int = 4,
+                            iface_state: dict | None = None,
+                            mng_state: dict | None = None) -> list[str]:
+    """Templat konfigurasi penuh authorize/replace (2026-12-11).
+
+    Meniru templat produksi SmartOLT yang terbukti pada ONU
+    1701 (WNG 1/2/3:20): infrastruktur manajemen tcont 2 /
+    gemport 2 / service-port 2 pada VLAN manajemen, flow 1
+    (WAN) dan flow 2 (manajemen), bind iphost 1/2 dan veip 1,
+    ip-host 2 DHCP, vlan-filter iphost 1/2, dhcp-ip ethuni
+    from-onu, tr069-mgmt (bila URL ACS diberikan), dan
+    security-mgmt LAN 998 (web https) + 999 (ftp telnet ssh
+    snmp tr069). Blok interface tcont 1/gemport 1/service-port
+    1 tetap milik blok penerapan authorize; templat ini hanya
+    menambah sisanya supaya authorize dan replace modem
+    berakhir dengan konfigurasi lengkap tanpa aksi manual
+    lanjutan. Bongkar-dulu seperti build_mgmt_ip_host supaya
+    pengiriman ulang (resync/replace) idempoten; perintah
+    `no ...` ditoleransi pengirim bila target belum ada.
+
+    Keadaan terbaca (iface_state/mng_state dari
+    parse_onu_running_state, putaran 378): penghapusan hanya
+    dikirim bila targetnya terbukti ada, dan service-port 2
+    yang sudah persis tidak dibongkar-pasang ulang (konsep
+    upsert pemilik 2026-12-04). Bongkar buta menggagalkan
+    authorize ONU baru di TGR C300 (job 232883, 2026-12-12):
+    `no service-port 2` pada target yang belum ada ditolak
+    dengan teks ketiadaan yang tidak dikenali absent_ok,
+    sehingga seluruh templat berhenti dan ONU tertinggal
+    config_state failed; resync baris failed itu menabrak
+    titik yang sama. Keadaan tidak terbaca (None) tetap
+    jatuh ke urutan penuh lama + absent_ok.
+
+    Flow 1 pada ONU baru (putaran 381): stanza pon-onu-mng
+    kosong, tetapi `flow 1 switch switch_0/1` ditolak C300
+    TGR dengan %Code 63869 "Record already exists" (job
+    233216, 2026-12-12): record flow 1 switch_0/1 implisit
+    bawaan dan tidak tampil di stanza kosong. SmartOLT
+    produksi tidak pernah mengirim baris itu, langsung flow
+    mode/pri/gemport/bind flow 1 dan hanya membuat flow 2
+    switch. Jadi bila keadaan terbaca dan flow 1 tanpa
+    jejak, baris pembuatan flow 1 switch dilewati; bila
+    flow 1 terbukti ada, `no flow 1` di atas sudah
+    membongkarnya sehingga buat ulang tetap dikirim.
+    """
+    iface = onu_iface(slot, port, onu_id)
+    w = validate_vlan(wan_vlan)
+    v = validate_vlan(mgmt_vlan)
+    prof = validate_profile_name(mgmt_profile)
+    if mgmt_mode not in ("dhcp", "static", "inactive"):
+        raise CommandValidationError(
+            "mgmt_mode must be dhcp, static, or inactive")
+    wan_remote = _require_bool(wan_remote, "WAN Remote Access")
+    if not isinstance(eth_port_count, int) or isinstance(eth_port_count, bool) \
+            or not 0 <= eth_port_count <= 8:
+        raise CommandValidationError("eth_port_count must be 0..8")
+    mgmt_on = mgmt_mode != "inactive"
+
+    def _flow_present(no: int) -> bool:
+        # Flow terbukti ada bila salah satu jejaknya terbaca:
+        # baris switch, mode, entri pri/vlan, atau ikatan
+        # gemport. Tanpa jejak apa pun `no flow N` adalah
+        # penghapusan buta yang sama dengan service-port.
+        return mng_state is None or any(
+            no in mng_state.get(key, {})
+            for key in ("flow_switch", "flow_mode", "flow_pri_vlan",
+                        "gemport_flow"))
+
+    def _mng_present(key: str, no: int) -> bool:
+        return mng_state is None or no in mng_state.get(key, {})
+
+    commands = [f"interface {iface}"]
+    if mgmt_on:
+        commands += [
+            f"tcont 2 profile {prof}",
+            "gemport 2 tcont 2",
+            f"gemport 2 traffic-limit downstream {prof}",
+        ]
+        # service-port 2 upsert (pola build_mgmt_ip_host_upsert):
+        # belum ada -> buat saja; sudah persis -> jangan sentuh
+        # (buat ulang ditolak 66661); berbeda -> bongkar lalu
+        # buat. Keadaan tidak terbaca -> bongkar dulu lama.
+        sp2 = None if iface_state is None else \
+            iface_state.get("service_port", {}).get(2)
+        sp2_target = {"vport": 2, "user_vlan": v, "vlan": v}
+        if iface_state is None or (sp2 is not None and sp2 != sp2_target):
+            commands.append("no service-port 2")
+        if iface_state is None or sp2 != sp2_target:
+            commands.append(
+                f"service-port 2 vport 2 user-vlan {v} vlan {v}")
+    commands += ["exit", f"pon-onu-mng {iface}"]
+    if _mng_present("vlan_filter_mode", 1):
+        commands.append("no vlan-filter-mode iphost 1")
+    if _flow_present(1):
+        commands.append("no flow 1")
+        # Buat ulang hanya sesudah bongkar terbukti di atas
+        # (atau keadaan tidak terbaca, urutan lama). Keadaan
+        # terbaca tanpa jejak flow 1: record switch_0/1
+        # implisit sudah ada, membuatnya ditolak 63869.
+        commands.append("flow 1 switch switch_0/1")
+    commands += [
+        "flow mode 1 tag-filter vlan-filter untag-filter discard",
+        f"flow 1 pri 0 vlan {w}",
+        "gemport 1 flow 1",
+        "switchport-bind switch_0/1 iphost 1",
+        "switchport-bind switch_0/1 veip 1",
+        "vlan-filter-mode iphost 1 tag-filter vlan-filter untag-filter discard",
+        f"vlan-filter iphost 1 pri 0 vlan {w}",
+    ]
+    if mgmt_on:
+        if _mng_present("ip_host", 2):
+            commands.append("no ip-host 2")
+        if _mng_present("vlan_filter_mode", 2):
+            commands.append("no vlan-filter-mode iphost 2")
+        if _flow_present(2):
+            commands.append("no flow 2")
+        commands += [
+            "flow 2 switch switch_0/1",
+            "flow mode 2 tag-filter vlan-filter untag-filter discard",
+            f"flow 2 pri 2 vlan {v}",
+            "gemport 2 flow 2",
+            "switchport-bind switch_0/1 iphost 2",
+            "vlan-filter-mode iphost 2 tag-filter vlan-filter "
+            "untag-filter discard",
+            f"vlan-filter iphost 2 pri 2 vlan {v}",
+        ]
+        if mgmt_mode == "dhcp":
+            commands.append(
+                "ip-host 2 dhcp-enable enable ping-response enable "
+                "traceroute-response enable")
+        else:
+            ip_c, mask_c, gw_c = validate_static_trio(
+                mgmt_ip, mgmt_subnet_mask, mgmt_gateway)
+            commands.append(
+                f"ip-host 2 ip {ip_c} mask {mask_c} gateway {gw_c}")
+    for idx in range(1, eth_port_count + 1):
+        commands.append(f"dhcp-ip ethuni eth_0/{idx} from-onu")
+    if tr069_url and mgmt_on:
+        tr069 = build_tr069(
+            slot, port, onu_id, acs_url=tr069_url,
+            username=tr069_username, password=tr069_password,
+            mgmt_vlan=v, mgmt_priority=tr069_priority,
+            vlan_mode="management")
+        # Buang pembuka/penutup blok pon-onu-mng build_tr069:
+        # barisnya menyatu ke blok templat ini.
+        commands.extend(tr069[1:-1])
+    ingress = "forward" if wan_remote else "discard"
+    commands.append(
+        f"security-mgmt 1 state enable mode {ingress} "
+        "ingress-type wan protocol web")
+    commands.append(
+        f"security-mgmt 2 state enable mode {ingress} "
+        "ingress-type wan protocol telnet")
+    commands.append(
+        "security-mgmt 998 state enable mode forward "
+        "ingress-type lan protocol web https")
+    commands.append(
+        "security-mgmt 999 state enable ingress-type lan "
+        "protocol ftp telnet ssh snmp tr069")
     commands.append("exit")
     return commands
 
@@ -959,6 +1435,13 @@ def build_mgmt_ip_host_upsert(slot: int, port: int, onu_id: int, *, mode: str,
     current_ip = mng_state.get("ip_host", {}).get(2)
     if mode == "dhcp":
         if current_ip != {"mode": "dhcp"}:
+            # Hapus dulu entri lama (putaran 295, cermin jalur
+            # L3 ip-host 1): pengiriman ulang baris ip-host
+            # adalah update parsial di firmware ini, jadi
+            # primary-dns statis lama bertahan di bawah mode
+            # DHCP dan diff yang sama muncul selamanya.
+            if current_ip is not None:
+                mng_cmds.append("no ip-host 2")
             mng_cmds.append(
                 "ip-host 2 dhcp-enable enable ping-response enable "
                 "traceroute-response enable")
@@ -973,6 +1456,14 @@ def build_mgmt_ip_host_upsert(slot: int, port: int, onu_id: int, *, mode: str,
                       "gateway": gw_c,
                       "dns": None}
         if current_ip != desired_ip:
+            # Hapus dulu entri lama (putaran 295): baris statis
+            # baru tanpa klausa primary-dns tidak mencabut
+            # primary-dns lama pada update parsial, jadi job
+            # sukses mengaku DNS kosong padahal perangkat
+            # masih memegangnya dan penerapan berikutnya
+            # mengulang diff yang sama tanpa konvergen.
+            if current_ip is not None:
+                mng_cmds.append("no ip-host 2")
             mng_cmds.append(
                 f"ip-host 2 ip {desired_ip['ip']} mask {desired_ip['mask']} "
                 f"gateway {desired_ip['gateway']}")

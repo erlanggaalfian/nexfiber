@@ -4,10 +4,11 @@ import math
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, BeforeValidator, Field
+from pydantic import BaseModel, BeforeValidator, Field, field_validator
 
 from app.core.payload_int import strict_int
-from app.schemas.base import FiniteFloat, IdInt, PatchModel, RequestModel, StrictBool, StrictBoolOpt, StrictInt
+from app.core.serial import serial_out
+from app.schemas.base import FiniteFloat, IdInt, PatchModel, RequestModel, StrictBool, StrictBoolOpt, StrictInt, bounded_text_or_none
 
 # Gerbang bool/float kini satu definisi StrictInt di schemas/base
 # (putaran 85); validator lokal putaran 51 untuk mgmt_priority
@@ -110,18 +111,20 @@ class Tr069DeviceRow(BaseModel):
     # mengubah bentuk tipe respons diam-diam.
     optical_power: FiniteFloat | None
     onu_id: int | None
-    onu_name: str | None
+    onu_name: bounded_text_or_none(100)
     config_method: str | None
 
+    # Serial device/ONU kanonis seperti OnuRow (putaran 566,
+    # pola 557/563); di luar domain tulis tampil apa adanya.
+    # onu_name opsional mengikuti name OnuRow (bounded 100).
+    _v_serial_out = field_validator("serial_number", mode="before")(
+        serial_out)
 
-class Tr069FaultRow(BaseModel):
-    id: str | None
-    device_id: str | None
-    code: str | None
-    message: str | None
-    detail: object | None
-    timestamp: str | None
-    retries: int | None
+
+# Tr069FaultRow didefinisikan sesudah validator ACS di bawah
+# supaya retries memakai batas AcsCounter yang sama (putaran
+# 277); int polos lama meneruskan retries negatif/raksasa dari
+# pohon ACS rusak menjadi angka JSON bergeser.
 
 
 # --- Detail TR-069 per ONU (putaran 259) -------------------------------
@@ -285,6 +288,31 @@ AcsU16 = Annotated[int | None, BeforeValidator(_acs_u16)]
 AcsU32 = Annotated[int | None, BeforeValidator(_acs_u32)]
 
 
+def _acs_classification(value):
+    # Klasifikasi WAN dari device_summary; bentuk asing tidak
+    # terbaca sebagai unknown, bukan internet karangan.
+    return value if value in ("internet", "non_internet",
+                              "unknown") else "unknown"
+
+
+AcsClassification = Annotated[
+    Literal["internet", "non_internet", "unknown"],
+    BeforeValidator(_acs_classification)]
+
+
+class Tr069FaultRow(BaseModel):
+    id: str | None
+    device_id: str | None
+    code: str | None
+    message: str | None
+    detail: object | None
+    timestamp: str | None
+    # Penghitung percobaan GenieACS: batas yang sama dengan
+    # penghitung ACS lain (>= 0, <= 2^53-1). Nilai di luar itu
+    # tidak terbaca (None), bukan angka mustahil (putaran 277).
+    retries: AcsCounter = None
+
+
 class Tr069PortMappingOut(BaseModel):
     index: AcsIndex = 0
     path: str = ""
@@ -314,6 +342,7 @@ class Tr069PppOut(BaseModel):
     vlan_untagged: bool = False
     nat: AcsBool = None
     service_list: AcsText = None
+    classification: AcsClassification = "unknown"
     uptime: AcsCounter = None
     service_name: AcsText = None
     trigger: AcsText = None
@@ -333,12 +362,24 @@ class Tr069IpOut(BaseModel):
     subnet_mask: AcsText = None
     gateway: AcsText = None
     dns: AcsText = None
+    # Penanda kosong terbukti trio statis (putaran 285):
+    # True berarti perangkat melaporkan parameter itu kosong,
+    # False berarti terisi atau tidak terbaca.
+    mask_absent: bool = False
+    gateway_absent: bool = False
+    dns_absent: bool = False
+    # Kelengkapan daftar DNS (putaran 287): dns_complete True
+    # berarti semua token DNSServers perangkat sah IPv4;
+    # dns_first_valid True berarti token pertamanya sah.
+    dns_complete: bool = False
+    dns_first_valid: bool = False
     mac: AcsText = None
     connection_status: AcsText = None
     vlan: AcsVlan = None
     vlan_untagged: bool = False
     nat: AcsBool = None
     service_list: AcsText = None
+    classification: AcsClassification = "unknown"
     port_mappings: list[Tr069PortMappingOut] = Field(default_factory=list)
 
 
@@ -561,10 +602,16 @@ class OnuTr069DetailOut(BaseModel):
     acs_error: str | None = None
     section_timestamps: dict[str, AcsInt] = Field(default_factory=dict)
 
+    _v_serial_out = field_validator("serial_number", mode="before")(
+        serial_out)
+
 
 class Tr069GenericItem(RequestModel):
     path: str = Field(min_length=1, max_length=300)
-    value: object = ""
+    # value wajib hadir (putaran 290): bawaan "" membuat item
+    # tanpa value mengosongkan parameter teks perangkat
+    # diam-diam; string kosong tetap sah bila dikirim eksplisit.
+    value: object
     type: str = Field("xsd:string", max_length=30)
 
 

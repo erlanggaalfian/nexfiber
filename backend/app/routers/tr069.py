@@ -14,7 +14,7 @@ from app.core.deps import get_current_user, require_roles
 from app.core.exceptions import ValidationAppError
 from app.core.rbac import MANAGERS, SUPERADMIN
 from app.models.user import User
-from app.schemas.base import PathId
+from app.schemas.base import DigitInt, PathId
 from app.schemas.olt import JobAccepted
 from app.schemas.tr069 import (
     OnuTr069DetailOut,
@@ -55,6 +55,10 @@ async def get_settings(response: Response,
     return await svc.get_settings(db)
 
 
+# PATCH adalah metode yang jujur untuk pembaruan sebagian
+# exclude_unset ini (putaran 296); PUT dipertahankan sebagai
+# alias kompatibilitas klien lama dengan semantik yang sama.
+@router.patch("/settings", response_model=Tr069SettingsOut)
 @router.put("/settings", response_model=Tr069SettingsOut)
 async def put_settings(body: Tr069SettingsUpdate, response: Response,
                        db: AsyncSession = Depends(get_db),
@@ -65,25 +69,37 @@ async def put_settings(body: Tr069SettingsUpdate, response: Response,
 
 @router.get("/profiles", response_model=list[Tr069ProfileOut])
 async def list_profiles(response: Response,
+                        limit: DigitInt | None = Query(None, ge=1, le=5000),
+                        offset: DigitInt = Query(0, ge=0, le=1_000_000),
                         db: AsyncSession = Depends(get_db),
                         user: User = Depends(manager)):
     # Username profil ACS dan penanda kata sandi: no-store
-    # (putaran 271).
+    # (putaran 271). Paginasi opsional + X-Total-Count,
+    # terplafon tanpa limit (putaran 286).
+    rows, total = await svc.list_profiles_page(
+        db, user, limit=limit, offset=offset)
     response.headers["Cache-Control"] = "no-store"
-    return await svc.list_profiles(db, user)
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 
 @router.post("/profiles", response_model=Tr069ProfileOut,
              status_code=status.HTTP_201_CREATED)
-async def create_profile(body: Tr069ProfileCreate, db: AsyncSession = Depends(get_db),
+async def create_profile(body: Tr069ProfileCreate, response: Response,
+                         db: AsyncSession = Depends(get_db),
                          user: User = Depends(superadmin)):
+    # Bentuk Tr069ProfileOut yang sama dengan daftar no-store
+    # (putaran 277).
+    response.headers["Cache-Control"] = "no-store"
     return await svc.create_profile(db, body.model_dump(), user)
 
 
 @router.patch("/profiles/{profile_id}", response_model=Tr069ProfileOut)
 async def update_profile(profile_id: PathId, body: Tr069ProfileUpdate,
+                         response: Response,
                          db: AsyncSession = Depends(get_db),
                          user: User = Depends(superadmin)):
+    response.headers["Cache-Control"] = "no-store"
     return await svc.update_profile(
         db, profile_id, body.model_dump(exclude_unset=True), user)
 
@@ -96,8 +112,8 @@ async def delete_profile(profile_id: PathId, db: AsyncSession = Depends(get_db),
 
 @router.get("/devices", response_model=list[Tr069DeviceRow])
 async def list_devices(response: Response,
-                       limit: int | None = Query(None, ge=1, le=1000),
-                       offset: int = Query(0, ge=0, le=1_000_000),
+                       limit: DigitInt | None = Query(None, ge=1, le=1000),
+                       offset: DigitInt = Query(0, ge=0, le=1_000_000),
                        db: AsyncSession = Depends(get_db),
                        user: User = Depends(manager)):
     # Daftar device tumbuh mengikuti ONU TR-069 (ribuan pada
@@ -118,15 +134,22 @@ async def list_devices(response: Response,
 
 @router.get("/faults", response_model=list[Tr069FaultRow])
 async def list_faults(response: Response,
-                      limit: int = Query(50, ge=1, le=200),
+                      limit: DigitInt = Query(50, ge=1, le=200),
+                      offset: DigitInt = Query(0, ge=0, le=1_000_000),
                       db: AsyncSession = Depends(get_db),
                       user: User = Depends(manager)):
     response.headers["Cache-Control"] = "no-store"
     # Batas Query seperti endpoint daftar lain (422 jujur), bukan
     # clamp diam-diam: limit=0/negatif/raksasa adalah kesalahan
     # klien, bukan permintaan 1/200 baris (putaran 43). Frontend
-    # mengirim limit=50.
-    return await svc.list_faults(db, user, limit)
+    # mengirim limit=50. Offset + X-Total-Count (putaran 296):
+    # fault lebih tua dari limit kini terjangkau halaman
+    # berikutnya dan total membedakan ACS bersih dari
+    # daftar terpotong, pola endpoint devices tetangganya.
+    rows, total = await svc.list_faults_page(
+        db, user, limit=limit, offset=offset)
+    response.headers["X-Total-Count"] = str(total)
+    return rows
 
 
 @onu_router.get("/{onu_id}/tr069", response_model=OnuTr069DetailOut)
@@ -150,7 +173,9 @@ ActionKind = Literal[
 #: sesudah default skema (wlan_index bawaan 1 bukan kiriman klien).
 TR069_ACTION_FIELDS: dict[str, frozenset[str]] = {
     "push-profile": frozenset({"profile_id", "vlan_mode"}),
-    "reboot": frozenset(),
+    # reboot wajib confirm (putaran 300): memutus layanan
+    # pelanggan sama seperti reboot OMCI satuan.
+    "reboot": frozenset({"confirm"}),
     "factory-reset": frozenset({"confirm"}),
     "refresh": frozenset({"paths", "path"}),
     "delete-device": frozenset({"confirm"}),
@@ -175,6 +200,24 @@ async def onu_tr069_action(onu_id: PathId, kind: ActionKind,
     if kind == "push-profile" and "profile_id" not in body.model_fields_set:
         raise ValidationAppError(
             "profile_id is required for push-profile (null to remove TR-069)")
+    # index/wlan_index hanya dipakai section tertentu (putaran
+    # 292): worker memakai index hanya untuk lan_port/voice dan
+    # wlan_index hanya untuk wlan, jadi nilai eksplisit di
+    # section lain sebelumnya diterima lalu diabaikan diam-diam.
+    # Dinilai di sini dari nilai/model_fields_set karena skema
+    # mengisi bawaan wlan_index=1 dan enqueue mengisi bawaan
+    # index=1, sehingga validator service tidak bisa
+    # membedakan kiriman eksplisit dari bawaan. Section absen
+    # dibiarkan ke galat section service yang lebih jelas.
+    if kind == "set-params" and body.section is not None:
+        if body.index is not None and body.section not in (
+                "lan_port", "voice"):
+            raise ValidationAppError(
+                f"index is not used by section {body.section}")
+        if "wlan_index" in body.model_fields_set \
+                and body.section != "wlan":
+            raise ValidationAppError(
+                f"wlan_index is not used by section {body.section}")
     payload = body.model_dump()
     if payload.get("items"):
         payload["items"] = [dict(i) for i in payload["items"]]

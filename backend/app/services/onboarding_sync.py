@@ -46,6 +46,23 @@ from app.repositories import olt_repo
 from app.services import master_data_service, speed_profile_service
 from app.services.onu_device_metadata import parse_device_description
 
+#: config_state baris niat operator yang belum terbukti teraplikasi
+#: (item 4 antrean test ONU, putaran 380): authorize yang gagal
+#: meninggalkan pilihan operator di baris (VLAN internet, profil
+#: speed, zone, splitter, external_id) sementara perangkat belum
+#: punya templatnya. Cermin sinkron tidak boleh menghapus pilihan
+#: itu dari bukti ketiadaan perangkat, dan nilai positif perangkat
+#: pun dilewati supaya niat operator menang utuh sampai resync
+#: membuktikan templatnya dan baris menjadi success. Telemetri
+#: murni perangkat (service_vlan_ids, distance_m) tetap diperbarui
+#: jujur. config_state kosong (fake tes lama; kolom DB non-null dan
+#: sync_onu_metadata memuatnya) berperilaku cermin lama.
+_OPERATOR_INTENT_STATES = ("failed", "initial", "configuring")
+
+
+def _operator_intent_row(onu) -> bool:
+    return getattr(onu, "config_state", None) in _OPERATOR_INTENT_STATES
+
 
 async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
                             *, create_master: bool = True,
@@ -106,7 +123,7 @@ async def sync_onu_metadata(db: AsyncSession, olt: Olt, driver: OltDriver,
         select(Onu).where(Onu.olt_id == olt.id, Onu.deleted_at.is_(None))
         .options(load_only(
             Onu.id, Onu.olt_id, Onu.pon_port_id, Onu.onu_index,
-            Onu.serial_number,
+            Onu.serial_number, Onu.config_state,
             Onu.description, Onu.zone_id, Onu.splitter_id, Onu.splitter_port,
             Onu.address, Onu.contact, Onu.external_id, Onu.registered_at,
             Onu.distance_m, Onu.last_sync_at, Onu.line_profile_id,
@@ -139,8 +156,21 @@ async def _metadata_from_description(db: AsyncSession, olt: Olt, onus: list[Onu]
     hilang melepas tautan dan mengosongkan kolom turunan, port splitter
     dikosongkan bila splitter-nya berpindah atau lepas. ONU lain: hanya
     mengisi kolom yang masih kosong.
+
+    Baris niat operator (config_state failed/initial/configuring,
+    putaran 380) tidak pernah di-overwrite: authorize menulis
+    deskripsi polos ke perangkat sehingga token zone/odb/extid
+    hilang dari deskripsi, padahal pilihan operator di baris belum
+    teraplikasi dan wajib bertahan untuk resync. Baris seperti itu
+    hanya diisi kolom kosongnya.
     """
-    changed = description_changed_ids or set()
+    changed = {onu.id for onu in onus
+               if onu.id in (description_changed_ids or set())
+               and not _operator_intent_row(onu)}
+    intent_skipped = sum(
+        1 for onu in onus
+        if onu.id in (description_changed_ids or set())
+        and _operator_intent_row(onu))
     structured = free_text = empty = 0
     filled = {"zone": 0, "splitter": 0, "address": 0, "registered_at": 0, "contact": 0,
               "external_id": 0}
@@ -357,7 +387,13 @@ async def _metadata_from_description(db: AsyncSession, olt: Olt, onus: list[Onu]
                         select(Splitter.zone_id).where(
                             Splitter.id == onu.splitter_id))
                 sp_zone = splitter_zones[onu.splitter_id]
-            if sp_zone is not None and onu.zone_id != sp_zone:
+            if sp_zone is not None and onu.zone_id != sp_zone\
+                    and not (_operator_intent_row(onu)
+                             and onu.zone_id is not None):
+                # Baris niat operator: zona pilihan operator tidak
+                # ditimpa zona master splitter sebelum resync
+                # membuktikan templatnya (putaran 380); mengisi
+                # zona yang masih kosong tetap boleh.
                 onu.zone_id = sp_zone
                 filled["zone"] += 1
                 if overwrite:
@@ -394,7 +430,9 @@ async def _metadata_from_description(db: AsyncSession, olt: Olt, onus: list[Onu]
                 filled["registered_at"] += 1
 
     return {"description_structured": structured, "description_free_text": free_text,
-            "description_empty": empty, "splitter_pon_skipped": splitter_pon_skipped,
+            "description_empty": empty,
+            "description_overwrite_intent_skipped": intent_skipped,
+            "splitter_pon_skipped": splitter_pon_skipped,
             "splitter_owner_skipped": splitter_owner_skipped,
             **{f"filled_{k}": v for k, v in filled.items()},
             **{f"relinked_{k}": v for k, v in relinked.items()}}
@@ -422,10 +460,13 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
     # dict ditimpa, pola _service_vlans): VLAN layanan yang hanya ada
     # sebagai master global tetap menjadi VLAN utama, bukan dikosongkan
     # tiap sinkron hanya karena barisnya global.
+    # Kolom _primary_vlan saja (putaran 595): id/vlan_id/type/
+    # is_active; JSONB uplink_ports dan kolom tampilan dibuang.
     vlan_rows = {v.vlan_id: v for v in (await db.execute(
-        select(Vlan).where(or_(Vlan.olt_id == olt.id, Vlan.olt_id.is_(None)))
+        select(Vlan.id, Vlan.vlan_id, Vlan.type, Vlan.is_active).where(
+            or_(Vlan.olt_id == olt.id, Vlan.olt_id.is_(None)))
         .order_by(Vlan.olt_id.nulls_first())
-    )).scalars()}
+    )).all()}
     profile_cache: dict[tuple[str, str], int | None] = {}
     filled = {"download": 0, "upload": 0, "vlan": 0, "distance": 0, "service_vlans": 0}
     matched = 0
@@ -507,6 +548,7 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
 
     profile_skipped_incomplete_walk = 0
     vlan_skipped_incomplete_walk = 0
+    intent_skipped = 0
     serial_mismatch_skipped = 0
     serial_unverified_skipped = 0
     for item in provisioning.onus:
@@ -534,15 +576,24 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
             continue
         matched += 1
         row_changed = False
+        # Baris niat operator (putaran 380): cermin profil dan VLAN
+        # utama dilewati utuh, termasuk nilai positif perangkat,
+        # supaya pilihan authorize yang belum teraplikasi tidak
+        # hilang atau tertimpa sebelum resync membuktikannya.
+        # service_vlan_ids dan distance di bawah tetap telemetri
+        # perangkat yang diperbarui jujur.
+        intent_row = _operator_intent_row(onu)
+        if intent_row:
+            intent_skipped += 1
         # Profil kecepatan mengikuti perangkat penuh (auto-sinkron 2026-12-03):
         # profil diganti lewat CLI -> tautan berpindah; profil dicabut ->
         # tautan lepas. Baris provisioning ONU ini ada berarti SNMP membaca
         # ONU-nya, jadi None di sini adalah "tidak ada profil", bukan
         # "tidak terbaca" — selama katalog profil terbaca (profiles_read).
-        for device_name, direction, column in (
+        for device_name, direction, column in (() if intent_row else (
             (item.download_profile, "download", "download_speed_profile_id"),
             (item.upload_profile, "upload", "upload_speed_profile_id"),
-        ):
+        )):
             if not direction_read[direction]:
                 continue
             if device_name is None and getattr(item, f"{direction}_unresolved", False):
@@ -613,6 +664,7 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
         # VLAN non-management di master. Hanya bila walk VLAN terbaca
         # (vlans_read): walk parsial tidak boleh mengosongkan VLAN primer.
         if vlans_read and pon_walk_ok and vlan_item_read\
+                and not intent_row\
                 and (item.slot, item.port) not in incomplete_pons:
             vlan = _primary_vlan(item.vlan_ids, vlan_rows)
             vlan_id = vlan.id if vlan is not None else None
@@ -633,16 +685,25 @@ async def _provisioning_from_snmp(db: AsyncSession, olt: Olt, provisioning,
                 onu.last_sync_at, now, SYNC_STAMP_MAX_AGE):
             onu.last_sync_at = now
 
+    catalog_invalid = getattr(
+        provisioning, "profile_catalog_invalid_rows", None) or {}
     return {"provisioning_rows": len(provisioning.onus), "provisioning_matched": matched,
             "provisioning_excluded_unverified": provisioning_excluded,
             "provisioning_serial_mismatch_skipped": serial_mismatch_skipped,
             "provisioning_serial_unverified_skipped": serial_unverified_skipped,
             "device_profiles": len(provisioning.profiles),
+            "profile_catalog_invalid_rows_upload": int(
+                catalog_invalid.get("upload", 0) or 0),
+            "profile_catalog_invalid_rows_download": int(
+                catalog_invalid.get("download", 0) or 0),
+            "profile_catalog_incomplete": bool(
+                catalog_invalid.get("upload") or catalog_invalid.get("download")),
             "vlan_rows_decoded": vlan_rows_decoded,
             "vlan_mirror_skipped": not vlans_read,
             "profile_unresolved_skipped": profile_unresolved,
             "profile_mirror_skipped_incomplete_walk": profile_skipped_incomplete_walk,
             "vlan_mirror_skipped_incomplete_walk": vlan_skipped_incomplete_walk,
+            "provisioning_intent_rows_skipped": intent_skipped,
             **{f"filled_{k}": v for k, v in filled.items()}}
 
 

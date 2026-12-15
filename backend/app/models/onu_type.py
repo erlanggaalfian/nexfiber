@@ -1,22 +1,25 @@
-from sqlalchemy import Boolean, CheckConstraint, Enum, Index, Integer, String, text
+from sqlalchemy import Boolean, CheckConstraint, Index, Integer, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
-from app.core.db import Base
+from app.core.db import Base, TolerantEnum
+from app.core.serial import ascii_lower_sql_text
 from app.models.mixins import TimestampMixin
 
-OnuPonType = Enum("gpon", "epon", "xgpon", "xgspon", name="onu_type_pon_type")
-OnuTypeCapability = Enum("bridging", "bridging_routing", name="onu_type_capability")
+OnuPonType = TolerantEnum("gpon", "epon", "xgpon", "xgspon", name="onu_type_pon_type")
+OnuTypeCapability = TolerantEnum("bridging", "bridging_routing", name="onu_type_capability")
 
 
 class OnuType(TimestampMixin, Base):
     """Global catalog (managed by Superadmin), not owner-scoped — PRD 4.6."""
 
     __tablename__ = "onu_types"
-    # Case-insensitive seperti cek aplikasi (lower(name)): unique polos
+    # Case-insensitive ASCII seperti cek aplikasi: unique polos
     # pada name mengizinkan "ALL-ONT" dan "all-ont" jadi dua baris
-    # katalog lewat balapan get_or_create.
+    # katalog lewat balapan get_or_create. lower(name) memetakan
+    # K warisan menjadi k dan menyatukannya dengan K (putaran 673).
     __table_args__ = (
-        Index("uq_onu_type_name_lower", text("lower(name)"), unique=True),
+        Index("uq_onu_type_name_lower",
+              text(ascii_lower_sql_text("name")), unique=True),
         Index("ix_onu_types_name_trgm", "name", postgresql_using="gin",
               postgresql_ops={"name": "gin_trgm_ops"}),
         # Jumlah port katalog 0..32 di semua penulis (skema,

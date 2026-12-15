@@ -13,7 +13,7 @@ import { CaretDown } from "@phosphor-icons/react";
 import { insetCardShell } from "../../ui/Card";
 import { useId, useState } from "react";
 import { Link } from "react-router";
-import { coordText, dashSr, fmt1, fmt2, fmtAgo, fmtDateTime, fmtTime, orDashSr, onuStatusKey, rxBucket, RX_BUCKETS, SignalSegments, statusLabel, validRxDbm } from "../../data";
+import { coordText, dashSr, fmt1, fmt2, fmtAgo, fmtDateTime, fmtTimeDay, oltDisplayName, orDashSr, kindIs, onuStatusIs, onuStatusKey, rxBucket, RX_BUCKETS, SignalSegments, statusLabel, validRxDbm } from "../../data";
 import { MetaSegments, monoNowrap, mutedText11, mutedTextXs, unitMuted } from "../../crud";
 import { IconTile } from "../../ui/KpiCard";
 import { InfoTag, StatusBadge } from "../../ui/StatusBadge";
@@ -23,7 +23,7 @@ import type { OnuModalState } from "../modals/OnuActionModals";
 import { OnuHardwareRearPanel, type OnuTypeCatalogState } from "./OnuHardwareCard";
 import {
   Block, configStateLabel, downCauseLabel, DRow, fmtDistance, fromMasterOrDescription,
-  matchStateLabel, NONE, onuOnline, orNone, stateTone, TRow,
+  matchStateLabel, NONE, oltInactive, oltInactiveReason, onuOnline, orNone, stateTone, TRow,
 } from "./shared";
 import type { DetailWithVlans } from "./shared";
 
@@ -106,11 +106,19 @@ export function RxBox({ title, value, status, lastSample, neutral }: {
           kosong dan bukan segmen tak menyala yang terbaca nol. */}
       <div className="mt-auto">
         {!neutral && <SignalSegments value={value} />}
-        {neutral && validRxDbm(value) && (
+        {neutral && (validRxDbm(value) || status === "los" || !lastSample) && (
           /* Bahasa pengguna, bukan jargon pengembang (putaran 95):
              bacaan ini terukur di sisi OLT, ambang bucket adalah
              ambang Rx ONU sehingga tidak ada label Baik/Lemah
-             yang jujur untuknya. */
+             yang jujur untuknya. Keterangan ikut tampil saat
+             tanpa bacaan dan tanpa baris sampel terakhir (ONU
+             non-online yang belum pernah terbaca, terukur live
+             putaran 570): syarat ber bacaan saja menyisakan
+             baris bawah kotak OLT kosong berhadapan bar segmen
+             kotak ONU di dasar grid yang sama, satu-satunya
+             ubin metrik pasangan ini yang dasarnya kosong.
+             Bila baris sampel terakhir tampil, keterangan ini
+             mengalah supaya baris bawah tidak bertumpuk dua. */
           <p className="mt-2 text-[11px] leading-none text-muted">Measured at the OLT</p>
         )}
         {!validRxDbm(value) && status !== "los" && lastSample && (
@@ -120,7 +128,7 @@ export function RxBox({ title, value, status, lastSample, neutral }: {
           <p className={`mt-1 ${mutedText11}`}>
             <MetaSegments segments={[
               <span key="v" className="whitespace-nowrap">Last sample <span className="font-mono-num">{fmt1(lastSample.value)}</span> dBm</span>,
-              <span key="t" className={monoNowrap}>{fmtTime(lastSample.at)}</span>,
+              <span key="t" className={monoNowrap}>{fmtTimeDay(lastSample.at)}</span>,
             ]} />
           </p>
         )}
@@ -156,7 +164,7 @@ function OpticMetric({ title, value, unit, className = "" }: { title: string; va
 export function OnuHeaderCard(
   { d, specs, catalog, onCatalogRetry }:
   { d: DetailWithVlans; specs: OnuType | undefined;
-    catalog?: OnuTypeCatalogState; onCatalogRetry?: () => void },
+    catalog?: OnuTypeCatalogState; onCatalogRetry?: () => Promise<unknown> | void },
 ) {
   // Baris Device bisa dilipat (prototipe): tertutup secara bawaan, kepala
   // memuat ringkasan kondisi fisik. Isi = panel port fisik + telemetri yang
@@ -202,7 +210,7 @@ export function OnuHeaderCard(
   // jadi pill terakhir online cukup memuat waktunya.
   const cause = downCauseLabel(d);
   const statusText = statusLabel(statusKey);
-  const showCause = d.last_down_reason !== d.status && d.status !== "los"
+  const showCause = !kindIs(d.last_down_reason, d.status) && !onuStatusIs(d.status, "los")
     && cause !== statusText && cause !== statusText.split(" · ")[0];
   return (
     <section id="device" className="entrance scroll-mt-14 overflow-hidden rounded-xl border border-subtle bg-surface">
@@ -218,7 +226,7 @@ export function OnuHeaderCard(
           akordeon lain (putaran 115). Tinggi kartu tertutup tidak
           berubah: bantalan tombol sama dengan bantalan section lama. */}
       <button type="button" id={headId} onClick={() => setOpen(!open)} aria-expanded={open} aria-controls={panelId}
-              className="group flex min-h-11 w-full items-center gap-x-2.5 px-5 py-4 text-left transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle active:scale-[0.99] sm:px-6 sm:py-5">
+              className="group flex min-h-11 w-full items-start gap-x-2.5 px-5 py-4 text-left transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-subtle active:bg-subtle active:scale-[0.99] sm:px-6 sm:py-5">
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-x-2.5 gap-y-2">
         {/* Tile ikon yang sama dengan kepala Block lain (ONU Information,
             Status dan Layanan): kepala Device sebelumnya satu-satunya
@@ -268,8 +276,15 @@ export function OnuHeaderCard(
           ]} />
         </span>
         </span>
+        {/* Chevron sejajar baris judul (mt-1.5 = tengah baris pertama
+            28px), bukan tengah seluruh kepala: pada ONU non-online
+            pill terakhir-online membuat kepala mobile tiga baris dan
+            chevron lama melayang di samping pill itu, jauh dari judul
+            Device (tangkapan putaran 478; akordeon TR-069 menaruh
+            chevron di baris judulnya). Desktop satu baris tidak
+            berubah: tengah baris pertama sama dengan tengah kepala. */}
         <CaretDown size={16} aria-hidden
-                   className={`shrink-0 text-muted transition duration-[var(--motion-hover)] ease-out group-hover:text-brand motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
+                   className={`mt-1.5 shrink-0 text-muted transition duration-[var(--motion-hover)] ease-out group-hover:text-brand motion-reduce:transition-none ${open ? "rotate-180" : ""}`} />
       </button>
       {open && (
         <div id={panelId} role="region" aria-labelledby={headId} className="px-5 pb-4 sm:px-6 sm:pb-5">
@@ -278,7 +293,7 @@ export function OnuHeaderCard(
               specs + port_configs ada di OnuHardwareRearPanel). */}
           <OnuHardwareRearPanel specs={specs} portConfigs={d.port_configs ?? null}
                                 catalog={catalog} onCatalogRetry={onCatalogRetry}
-                                online={d.status === "online" && d.admin_state !== "disabled"} />
+                                online={onuStatusIs(d.status, "online") && !kindIs(d.admin_state, "disabled")} />
           {/* items-start: kartu Distance cable memeluk isinya, bukan
               meregang setinggi kartu telemetri enam baris di
               sebelahnya dan menyisakan ruang kosong di dasar
@@ -331,13 +346,27 @@ export function OnuHeaderCard(
 }
 
 export function OnuIdentityCard(
-  { d, onuIf, isManager, onAction }:
+  { d, onuIf, onAction }:
   {
-    d: DetailWithVlans; onuIf: string; isManager: boolean;
+    d: DetailWithVlans; onuIf: string;
     onAction: (state: OnuModalState) => void;
   },
 ) {
   const meta = d.device_metadata ?? null;
+  /* OLT nonaktif menolak Replace SN dan ONU Type 409
+     (putaran 282); Location dan External ID murni database
+     tetap jalan. */
+  /* Label OLT berhost dari payload Detail ONU (backend putaran
+     321): tautan identitas dan alasan terhalang menyebut OLT
+     yang sama dengan pemilih OLT, tanpa memuat daftar OLT. */
+  const oltLabel = oltDisplayName(d.olt_name, d.olt_host);
+  const editBlocked = oltInactive(d) ? oltInactiveReason(oltLabel) : undefined;
+  /* Tautan peta hanya bila pasangan koordinatnya benar-benar
+     terbaca (putaran 394): penjaga !== null lama tetap
+     menggambar tautan kosong beraria "null: open ..." saat
+     kolom Decimal kosong atau di luar rentang bumi, karena
+     coordText mengembalikan null untuk keduanya. */
+  const locationText = coordText(d.latitude, d.longitude);
   // Tanpa h-full: items-start grid induk kalah oleh h-full (tinggi
   // 100% area grid) sehingga kartu tetap meregang setinggi kartu
   // Status dan menyisakan ruang kosong di dasar bingkainya
@@ -352,7 +381,7 @@ export function OnuIdentityCard(
                 meninggikan baris 28px, mobile 44px. Tautan teks polos
                 hanya 19px (probe putaran 39). */}
             <DRow label="OLT" value={
-              <Link className="-my-2.5 inline-flex min-h-11 items-center py-2.5 text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:underline active:scale-[0.98] lg:min-h-10" to={`/olt/${d.olt_id}`}>{d.olt_name}</Link>
+              <Link className="-my-2.5 inline-flex min-h-11 items-center py-2.5 text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:underline active:scale-[0.98] lg:min-h-10" to={`/olt/${d.olt_id}`}>{oltLabel}</Link>
             } />
             {/* Interface ONU (gpon-onu_1/1/1:21) identifier
                 teknis mono seperti serial number di kartu yang
@@ -362,13 +391,28 @@ export function OnuIdentityCard(
                 {onuIf}
               </Link>
             } />
-            <DRow label="Serial Number" value={<span className="rounded-sm border border-line bg-sunken px-2 py-0.5 font-mono-num font-semibold text-brand-text">{d.serial_number}</span>}
-                  onEdit={isManager ? () => onAction({ kind: "replace-sn" }) : undefined} linkValue />
+            {/* Replace SN dan ONU Type bukan kind manager di
+                backend (MANAGER_KINDS hanya delete, restore
+                factory, move; PRD 3.7 memberi replace ke User
+                sebagai kerja operasional): pensilnya tidak
+                digerbang peran, sama seperti baris Location di
+                bawahnya (putaran 281). */}
+            {/* leading-[18px] tanpa py: chip setinggi 20px (18 + border 2)
+                sehingga tombol nilai linkValue tepat 40px desktop dan
+                44px mobile setoken baris DRow lain; py-0.5 lama dengan
+                leading warisan 19px membuat chip 25px dan tombolnya
+                45px di kedua ukuran, satu-satunya nilai kartu ini yang
+                menembus kotak tombol 40/44px dan menggeser pitch baris
+                mobile ke 60px berbanding 59px baris bertombol lain
+                (terukur live putaran 553 ONU online: chip serial
+                107x45px desktop dan mobile, nilai lain 40/44px). */}
+            <DRow label="Serial Number" value={<span className="rounded-sm border border-line bg-sunken px-2 font-mono-num font-semibold leading-[18px] text-brand-text">{d.serial_number}</span>}
+                  onEdit={() => onAction({ kind: "replace-sn" })} linkValue editBlockedReason={editBlocked} />
             {/* ONU Type kode mono seperti permukaan Configured
                 dan Unconfigured; kosong tetap None sans
                 (putaran 149). */}
-            <DRow label="ONU Type" value={d.onu_type ? <span className="font-mono-num">{d.onu_type}</span> : orNone(d.onu_type)}
-                  onEdit={isManager ? () => onAction({ kind: "onu-type" }) : undefined} linkValue />
+            <DRow label="ONU Type" value={d.onu_type?.trim() ? <span className="font-mono-num">{d.onu_type.trim()}</span> : orNone(d.onu_type)}
+                  onEdit={() => onAction({ kind: "onu-type" })} linkValue editBlockedReason={editBlocked} />
             <DRow label="Configuration preset" value={orNone(d.preset_name)} />
             {/* Customer Name: customer_name, fallback name (ONU 702: customer_name
                 kosong di DB, name "Sdr Sulistyo Adhi Negoro" — tanpa fallback baris
@@ -376,16 +420,23 @@ export function OnuIdentityCard(
                 tidak lagi dipakai — hanya alamat hasil parse (meta?.address) bila
                 backend mengirim device_metadata; bila master kosong dan metadata
                 tidak ada, tampil "—". */}
-            <DRow label="Customer Name" value={orNone(d.customer_name || d.name)} onEdit={() => onAction({ kind: "location" })} linkValue />
+            <DRow label="Customer Name" value={orNone(d.customer_name?.trim() ? d.customer_name : d.name)} onEdit={() => onAction({ kind: "location" })} linkValue />
+            {/* Customer ID identifier mono seperti External ID
+                di kartu yang sama; kosong tetap None sans, dan
+                pensilnya membuka modal location yang sama
+                supaya bisa diisi atau diubah dari sini
+                (putaran 379, item 3 antrean test ONU). */}
+            <DRow label="Customer ID" value={d.customer_id?.trim() ? <span className="font-mono-num">{d.customer_id.trim()}</span> : orNone(d.customer_id)}
+                  onEdit={() => onAction({ kind: "location" })} linkValue />
             <DRow label="Address"
                   value={fromMasterOrDescription(d.address, meta?.address)}
                   onEdit={() => onAction({ kind: "location" })} linkValue />
             <DRow label="Contact" value={orNone(d.contact)} onEdit={() => onAction({ kind: "location" })} linkValue />
             <DRow label="Zone" value={fromMasterOrDescription(d.zone_name, meta?.zone)} onEdit={() => onAction({ kind: "location" })} linkValue />
             <DRow label="Splitter" onEdit={() => onAction({ kind: "location" })} linkValue value={
-              d.splitter_name ? (
+              d.splitter_name?.trim() ? (
                 <MetaSegments segments={[
-                  <span key="n" className="break-words">{d.splitter_name}</span>,
+                  <span key="n" className="break-words">{d.splitter_name.trim()}</span>,
                   ...(d.splitter_port ? [<span key="p" className="whitespace-nowrap">port <span className="font-mono-num">{d.splitter_port}</span></span>] : []),
                 ]} />
               ) : orNone(meta?.splitter)
@@ -396,7 +447,7 @@ export function OnuIdentityCard(
             {/* External ID identifier mono seperti serial number
                 di kartu yang sama; kosong tetap None sans
                 (putaran 149). */}
-            <DRow label="External ID" value={d.external_id ? <span className="font-mono-num">{d.external_id}</span> : orNone(d.external_id)}
+            <DRow label="External ID" value={d.external_id?.trim() ? <span className="font-mono-num">{d.external_id.trim()}</span> : orNone(d.external_id)}
                   onEdit={() => onAction({ kind: "external-id" })} linkValue />
             <DRow label="Authorization date" value={
               /* Waktu berpasangan seperti permukaan lain (putaran
@@ -419,7 +470,7 @@ export function OnuIdentityCard(
                    di daftar tautan pembaca layar tidak mengatakan
                    history apa dan milik ONU mana. */
                 <Link key="hist" className="-my-2.5 inline-flex min-h-11 items-center py-2.5 text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:underline active:scale-[0.98] lg:min-h-10" to={`/logs?q=${encodeURIComponent(d.serial_number)}`}
-                      aria-label={`ONU activity history ${d.serial_number}`}>
+                      aria-label={`History: ONU activity ${d.serial_number}`}>
                   History
                 </Link>,
               ]} />
@@ -427,11 +478,11 @@ export function OnuIdentityCard(
             {/* Koordinat angka mono seperti permukaan koordinat
                 lain; tautannya -my-2.5 py-2.5 setoken tautan
                 nilai DRow lain (putaran 151). */}
-            <DRow label="Location" value={d.latitude !== null && d.longitude !== null
+            <DRow label="Location" value={locationText
               ? <a className="-my-2.5 inline-flex min-h-11 items-center py-2.5 font-mono-num text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:underline active:scale-[0.98] lg:min-h-10" target="_blank" rel="noreferrer"
-                   aria-label={`Open ONU ${d.serial_number} location in OpenStreetMap (new tab)`}
+                   aria-label={`${locationText}: open ONU ${d.serial_number} location in OpenStreetMap (new tab)`}
                    href={`https://www.openstreetmap.org/?mlat=${d.latitude}&mlon=${d.longitude}#map=17/${d.latitude}/${d.longitude}`}>
-                  {coordText(d.latitude, d.longitude)}
+                  {locationText}
                 </a>
               : NONE} onEdit={() => onAction({ kind: "location" })} />
           </div>

@@ -12,6 +12,7 @@ import { Eye, EyeSlash, Info, Warning, X } from "@phosphor-icons/react";
 import { Dialog } from "radix-ui";
 import { Children, Fragment, cloneElement, isValidElement, useEffect, useId, useState, type ReactElement, type ReactNode } from "react";
 import { shouldAutoFocus } from "../../../lib/desktopFocus";
+import { retryRestoringFocus } from "../../data";
 import { Button } from "../../ui/button";
 import { IconTile } from "../../ui/KpiCard";
 
@@ -91,38 +92,52 @@ export function HelpPanel({ children }: { children: ReactNode }) {
  *  suntikan menimpa prop anak. Anak DOM menerima atribut aria-*
  *  langsung; anak komponen (Select/Radios/VlanMulti/PasswordInput)
  *  menerima prop aria* yang diteruskannya ke kontrol/grupnya.
- *  Fragmen dan larik ditembus sampai kontrol pertama; anak
- *  non-kontrol (teks statis) dibiarkan apa adanya. */
+ *  Fragmen, larik, dan pembungkus DOM (label/div/span) ditembus
+ *  sampai kontrol DOM pertama (putaran 335: checkbox Authorize di
+ *  dalam label pembungkusnya lama tidak menerima suntikan, jadi
+ *  htmlFor Field menggantung dan hint/galatnya tidak terhubung);
+ *  komponen di dalam pembungkus tidak disuntik karena belum tentu
+ *  kontrol form, dan anak non-kontrol (teks statis) dibiarkan
+ *  apa adanya. */
 export function injectFieldAria(children: ReactNode, opts: {
   id: string; label: string; error?: string; errorId: string;
   /** Id petunjuk yang benar-benar dirender pemanggil. */
   hintId?: string; required?: boolean;
-}): ReactNode {
+}): { node: ReactNode; controlId: string } {
   const { id, label, error, errorId, hintId, required } = opts;
   let injected = false;
-  const inject = (node: ReactNode): ReactNode => {
+  /* Id efektif kontrol pertama: kontrol ber-id eksplisit
+     mempertahankan id-nya, jadi htmlFor label harus menunjuk
+     id itu, bukan id suntikan yang tidak pernah masuk DOM.
+     htmlFor menggantung lama membuat klik label tidak
+     memfokuskan isian dan asosiasi programatiknya putus
+     (putaran 285). */
+  let controlId = id;
+  const inject = (node: ReactNode, nested = false): ReactNode => {
     if (injected || !isValidElement(node)) return node;
     if (node.type === Fragment) {
       const frag = node as ReactElement<{ children?: ReactNode }>;
-      return cloneElement(frag, {}, Children.map(frag.props.children, inject));
+      return cloneElement(frag, {}, Children.map(frag.props.children, (child) => inject(child, nested)));
     }
     if (typeof node.type === "string" && ["input", "select", "textarea"].includes(node.type)) {
       injected = true;
       const el = node as ReactElement<{ id?: string; "aria-invalid"?: boolean; "aria-describedby"?: string; "aria-required"?: boolean }>;
       const describedBy = [el.props["aria-describedby"], hintId, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
+      controlId = el.props.id ?? id;
       return cloneElement(el, {
-        id: el.props.id ?? id,
+        id: controlId,
         ...(error ? { "aria-invalid": true } : {}),
         ...(required ? { "aria-required": true } : {}),
         ...(describedBy ? { "aria-describedby": describedBy } : {}),
       });
     }
-    if (typeof node.type === "function") {
+    if (typeof node.type === "function" && !nested) {
       injected = true;
       const el = node as ReactElement<Record<string, unknown>>;
       const describedBy = [(el.props.ariaDescribedBy as string | undefined), hintId, error ? errorId : undefined].filter(Boolean).join(" ") || undefined;
+      controlId = (el.props.id as string | undefined) ?? id;
       return cloneElement(el, {
-        id: (el.props.id as string | undefined) ?? id,
+        id: controlId,
         /* Nama grup komponen (Radios) datang dari label Field/Row:
            tanpa ini grup radio tidak bernama dan label htmlFor
            hanya menunjuk radio pertama. */
@@ -132,9 +147,15 @@ export function injectFieldAria(children: ReactNode, opts: {
         ...(describedBy ? { ariaDescribedBy: describedBy } : {}),
       } as Record<string, unknown>);
     }
+    if (typeof node.type === "string") {
+      const el = node as ReactElement<{ children?: ReactNode }>;
+      if (el.props.children !== undefined) {
+        return cloneElement(el, {}, Children.map(el.props.children, (child) => inject(child, true)));
+      }
+    }
     return node;
   };
-  return Children.map(children, inject);
+  return { node: Children.map(children, (child) => inject(child)), controlId };
 }
 
 export function Row({ label, children, hint, error, required }: { label: string; children: ReactNode; hint?: ReactNode; error?: string; required?: boolean }) {
@@ -149,13 +170,13 @@ export function Row({ label, children, hint, error, required }: { label: string;
      masuk aria-describedby selagi petunjuk itu tampil. Wajib
      ditandai `*` visual saja (DESIGN §16), aria-required yang
      berbicara ke pembaca layar. */
-  const control = injectFieldAria(children, {
+  const { node: control, controlId } = injectFieldAria(children, {
     id, label, error, errorId, required,
     hintId: hint && !error ? hintId : undefined,
   });
   return (
     <div className="mb-3.5" data-field-invalid={error ? "true" : undefined}>
-      <label htmlFor={id} className={fieldLabel}>
+      <label htmlFor={controlId} className={fieldLabel}>
         {label}
         {required && <span aria-hidden className="text-down"> *</span>}
       </label>
@@ -164,9 +185,12 @@ export function Row({ label, children, hint, error, required }: { label: string;
         {/* Galat isian tampil di bawah kontrolnya, pola yang sama dengan
             Field settings: Simpan tidak lagi mati tanpa penjelasan.
             Galat terhubung ke kontrol lewat aria-describedby supaya
-            pembaca layar menyebut alasan isian tidak sah. */}
+            pembaca layar menyebut alasan isian tidak sah, dan
+            role alert mengumumkannya saat muncul seperti Field,
+            PasswordField, dan ERow TR-069 (putaran 368: Row adalah
+            satu-satunya keluarga galat isian tanpa pengumuman itu). */}
         {error
-          ? <span id={errorId} className={fieldError}>{error}</span>
+          ? <span id={errorId} className={fieldError} role="alert">{error}</span>
           : hint && <div id={hintId} className="mt-1.5">{typeof hint === "string" ? <Help>{hint}</Help> : hint}</div>}
       </div>
     </div>
@@ -232,20 +256,23 @@ export function PasswordInput(
              aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
              aria-required={ariaRequired || undefined} disabled={disabled}
              onChange={(e) => onChange(e.target.value)} />
-      {/* Target sentuh 44px (DESIGN §9): tombol 44×44 terpusat di dalam input,
-          jadi di desktop (input 32px) ia sedikit meluber vertikal, tapi tetap
-          di dalam baris form dan tidak menggeser field lain. */}
+      {/* Target sentuh 44px di ponsel (DESIGN §9) setinggi isian
+          44px; di desktop tingginya 40px di dalam isian 42px
+          supaya cincin fokusnya tidak meluber melewati bingkai
+          isian (putaran 443: tombol 44px beradius 0 lama membuat
+          outline fokus persegi menembus sudut membulat isian di
+          /password desktop dan mobile). Bentuknya mengikuti
+          tombol mata PPPoE di shared.tsx: rounded-sm, latar
+          hover sunken, dan umpan tekan scale, bukan hover
+          opasitas persegi tanpa latar. */}
       {/* Nama aksesibel dan tooltip di tombolnya sendiri, pola yang sama
           dengan tombol mata PPPoE di shared.tsx: span sr-only di dalam
           tombol terbaca terpotong tanpa title oleh probe dan hover di
-          ikon tidak memunculkan keterangan apa pun. Hover opasitas
-          bertransisi token gerak (putaran 193): tombol mata ini
-          satu-satunya kontrol hover:opacity tanpa transisi, tombol
-          mata PPPoE shared sudah bertransisi warna. */}
+          ikon tidak memunculkan keterangan apa pun. */}
       <button type="button" onClick={() => setShown(!shown)} aria-pressed={shown} disabled={disabled}
               aria-label={shown ? `Hide ${name_}` : `Show ${name_}`}
               title={shown ? "Hide" : "Show"}
-              className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center text-brand-text transition-opacity duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:opacity-80 disabled:cursor-not-allowed disabled:text-muted disabled:hover:opacity-100">
+              className="absolute right-0.5 top-1/2 flex size-11 -translate-y-1/2 items-center justify-center rounded-sm text-brand-text transition duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-sunken active:scale-[0.98] disabled:cursor-not-allowed disabled:text-muted disabled:hover:bg-transparent lg:h-10">
         {shown ? <EyeSlash size={16} aria-hidden /> : <Eye size={16} aria-hidden />}
       </button>
     </span>
@@ -273,7 +300,10 @@ export function PasswordField({ label, hint, hintTone = "muted", error, value, o
 }) {
   const autoId = useId();
   const id = idProp ?? autoId;
-  const hintId = hint ? `${id}-hint` : undefined;
+  /* Galat menggantikan petunjuk, pola Row di berkas ini: petunjuk
+     "Retype the same new password" tampil persis di atas galat
+     ketidakcocokannya (putaran 431). */
+  const hintId = hint && !error ? `${id}-hint` : undefined;
   const errorId = error ? `${id}-error` : undefined;
   const describedBy = [hintId, describedByProp, errorId].filter(Boolean).join(" ") || undefined;
   return (
@@ -286,7 +316,7 @@ export function PasswordField({ label, hint, hintTone = "muted", error, value, o
                      autoComplete={autoComplete} placeholder={placeholder} icon={icon}
                      ariaInvalid={Boolean(error)} ariaDescribedBy={describedBy}
                      ariaRequired={required} />
-      {hint && <span id={hintId} className={`mt-1.5 block text-xs ${hintTone === "up" ? "text-up" : "text-muted"}`}>{hint}</span>}
+      {hint && !error && <span id={hintId} className={`mt-1.5 block text-xs ${hintTone === "up" ? "text-up" : "text-muted"}`}>{hint}</span>}
       {error && <span id={errorId} className={fieldError} role="alert">{error}</span>}
       {minLength !== undefined && value.length > 0 && value.length < minLength && (
         <span className={fieldError}>Minimum {minLength} characters.</span>
@@ -311,9 +341,14 @@ export type OptionsState = {
 };
 
 export function VlanMulti(
-  { options, value, onChange, label, autoFocus, id, loading, ariaRequired, ariaInvalid, ariaDescribedBy, staleRemovable }:
+  { options, value, onChange, label, autoFocus, id, loading, ariaRequired, ariaInvalid, ariaDescribedBy, staleRemovable, truncated, unverified }:
   {
-    options: { number: number; name: string }[];
+    /** `blockedReason` = opsi tampil tetapi tidak bisa dipilih
+     *  (mis. VLAN tanpa port uplink, putaran 280): checkbox mati
+     *  dan sebabnya tertulis di barisnya, bukan opsi hilang
+     *  diam-diam. Nilai yang sudah terpilih tidak pernah
+     *  terhalang: pemanggil hanya menandai penambahan baru. */
+    options: { number: number; name: string; blockedReason?: string }[];
     value: number[];
     onChange: (next: number[]) => void;
     label: string;
@@ -332,19 +367,37 @@ export function VlanMulti(
      *  tidak memakainya: VLAN tersembunyinya memang wajib
      *  dipertahankan apa adanya. */
     staleRemovable?: boolean;
+    /** Daftar opsi bukan seluruh VLAN (terpotong plafon
+        master atau VLAN management disaring keluar oleh
+        pemanggil): pencarian hanya menyaring opsi termuat,
+        jadi teks kosongnya tidak boleh memvonis tidak ada
+        yang cocok di server (putaran 303, pola MultiFilter
+        putaran 302). */
+    truncated?: boolean;
+    /** Daftar opsi belum terverifikasi (muatan gagal atau
+        galat tanpa data): nilai tersimpan di luar opsi tidak
+        boleh divonis hilang dan daftar kosong tidak boleh
+        divonis tidak ada VLAN; baris basi tetap bisa dilepas
+        dengan label belum terverifikasi (putaran 313, pola
+        optionsLoaded modal Lokasi putaran 303). */
+    unverified?: boolean;
   },
 ) {
   const [q, setQ] = useState("");
   const needle = q.trim().toLowerCase();
-  const stale = staleRemovable && !loading
+  const stale: { number: number; name: string; blockedReason?: string }[] = staleRemovable && !loading
     ? value.filter((n) => !options.some((o) => o.number === n))
-      .map((n) => ({ number: n, name: "(saved, no longer available)" }))
+      .map((n) => ({ number: n, name: unverified ? "(saved, not verified yet)" : "(saved, no longer available)" }))
     : [];
   const allOptions = [...options, ...stale];
   const shown = needle
     ? allOptions.filter((o) => `${o.number} - ${o.name}`.toLowerCase().includes(needle))
     : allOptions;
-  const allShown = shown.length > 0 && shown.every((o) => value.includes(o.number));
+  /* Pilih semua hanya menyentuh opsi yang bisa dipilih: opsi
+     terhalang (blockedReason) tidak ikut terpilih diam-diam
+     lalu ditolak backend (putaran 280). */
+  const selectableShown = shown.filter((o) => o.blockedReason === undefined);
+  const allShown = selectableShown.length > 0 && selectableShown.every((o) => value.includes(o.number));
   const toggle = (n: number) =>
     onChange(value.includes(n) ? value.filter((x) => x !== n) : [...value, n].sort((a, b) => a - b));
   return (
@@ -354,23 +407,40 @@ export function VlanMulti(
     <div role="group" aria-label={label} aria-required={ariaRequired || undefined}
          aria-invalid={ariaInvalid || undefined} aria-describedby={ariaDescribedBy}
          className="rounded-md bg-sunken/20">
-      <div className="flex items-center gap-2 border-b p-2">
-        <input className={field} placeholder="Search VLANs…" value={q} aria-label={`Search ${label}`} id={id} disabled={loading}
-               autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => setQ(e.target.value)} />
+      <div className="flex items-center gap-2 border-b p-3">
+        <input className={field} placeholder="Search VLANs…" value={q} aria-label={`Search VLANs…: Search ${label}`} id={id} disabled={loading} autoComplete="off" spellCheck={false} autoCapitalize="none" autoCorrect="off" enterKeyHint="search"
+               autoFocus={autoFocus && shouldAutoFocus()} onChange={(e) => setQ(e.target.value)}
+               /* Enter saat mencari tidak men-submit Save
+                  modal (putaran 283). */
+               onKeyDown={(e) => { if (e.key === "Enter") e.preventDefault(); }} />
         {/* Setinggi isian cari di baris yang sama (md 42px):
             sm 40px lama beda 2px dari field di sebelahnya
             (putaran 125). */}
-        <Button size="md" variant="quiet" className="shrink-0" disabled={loading}
+        <Button size="md" variant="quiet" className="shrink-0" disabled={loading || selectableShown.length === 0}
                 onClick={() => onChange(allShown
-                  ? value.filter((v) => !shown.some((o) => o.number === v))
-                  : [...new Set([...value, ...shown.map((o) => o.number)])].sort((a, b) => a - b))}>
+                  ? value.filter((v) => !selectableShown.some((o) => o.number === v))
+                  : [...new Set([...value, ...selectableShown.map((o) => o.number)])].sort((a, b) => a - b))}>
           {allShown ? "Clear" : "Select All"}
         </Button>
       </div>
-      <div className="flex max-h-64 flex-col gap-1 overflow-y-auto p-2">
+      {truncated && !loading && (
+        /* Nota terpotong tampil juga sesudah termuat (pola
+           MultiFilter putaran 302): tanpa nota ini daftar
+           sebagian mengaku memuat semua VLAN. */
+        <p className="px-3 pt-2 text-xs text-muted" role="status">Only the loaded VLANs are shown.</p>
+      )}
+      {/* Daftar pilihan bernafas setoken daftar pilihan lain
+          (gap-2, bantalan 12px): gap-1/p-2 lama menempelkan
+          baris sentuh 44px berjarak 4px (putaran 285). */}
+      <div className="flex max-h-64 flex-col gap-2 overflow-y-auto p-3">
         {shown.length === 0 && (
           <p className="p-1.5 text-xs text-muted" role={loading ? "status" : undefined}>
-            {loading ? "Loading VLANs…" : allOptions.length === 0 ? "No VLANs yet" : "No matches"}
+            {loading ? "Loading VLANs…"
+              : unverified && allOptions.length === 0
+                ? "VLAN options could not be verified yet."
+                : allOptions.length === 0
+                ? truncated ? "No VLANs among the loaded options." : "No VLANs yet"
+                : truncated || unverified ? "No matches among the loaded options." : "No matches"}
           </p>
         )}
         {shown.map((o) => (
@@ -379,11 +449,16 @@ export function VlanMulti(
              keluarga centang berlabel sama yang glifnya lebih
              kecil (putaran 177). Radio Radios di atas tetap
              size-4, keluarga radio pill 16px. */
-          <label key={o.number} className="flex min-h-11 cursor-pointer items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none hover:bg-sunken">
-            <input type="checkbox" className="size-5 shrink-0 accent-brand" checked={value.includes(o.number)} onChange={() => toggle(o.number)} />
-            <span className="min-w-0 break-words">{o.name === `VLAN${o.number}`
+          /* Opsi terhalang yang sudah tercentang (egress berubah
+             sesudah refetch) tetap bisa dilepas: checkbox mati
+             total akan mengunci operator di keadaan yang Save-nya
+             tertahan tanpa jalan keluar (putaran 280). */
+          <label key={o.number} className={`flex min-h-11 items-center gap-2.5 rounded-sm px-2 py-1.5 text-sm transition-colors duration-[var(--motion-hover)] ease-out motion-reduce:transition-none ${o.blockedReason === undefined || value.includes(o.number) ? "cursor-pointer hover:bg-sunken" : "cursor-not-allowed"}`}>
+            <input type="checkbox" className="size-5 shrink-0 accent-brand" checked={value.includes(o.number)} disabled={o.blockedReason !== undefined && !value.includes(o.number)} onChange={() => toggle(o.number)} />
+            <span className={`min-w-0 break-words ${o.blockedReason === undefined ? "" : "text-muted"}`}>{o.name === `VLAN${o.number}`
               ? <span className="font-mono-num text-xs">{o.name}</span>
-              : <><span className="font-mono-num text-xs">{o.number}</span> - {o.name}</>}</span>
+              : <><span className="font-mono-num text-xs">{o.number}</span> - {o.name}</>}
+              {o.blockedReason !== undefined && <span> · {o.blockedReason}</span>}</span>
           </label>
         ))}
       </div>
@@ -457,6 +532,12 @@ const CENTER =
  * dialog konfirmasi. Varian drawer kanan 480px dihapus supaya tidak ada
  * halaman yang bisa kembali ke posisi samping diam-diam. */
 
+/* Penanda dialog pengganti untuk pemulihan fokus ModalFrame di
+   bawah: jumlah rangka dialog yang sedang terpasang dan elemen
+   pemulih dialog non-guard terakhir yang dibuka dari halaman. */
+let mountedModalFrames = 0;
+let lastModalRestoreEl: HTMLElement | null = null;
+
 export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onClose, onSubmit, onEdit, footer, busy, guard, children }: {
   /** Kelas `max-w-*` dialog tengah. */
   width?: string;
@@ -490,12 +571,35 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
      dialog terbuka dicatat saat render pertama (sebelum fokus awal
      Radix berjalan) dan difokuskan lagi saat dialog lepas, bila
      elemen itu masih ada (baris yang baru dihapus tidak ada lagi,
-     fokus dibiarkan di body). */
-  const [restoreEl] = useState<HTMLElement | null>(() =>
-    typeof document !== "undefined" && document.activeElement instanceof HTMLElement && document.activeElement !== document.body
-      ? document.activeElement : null);
-  useEffect(() => () => {
-    if (restoreEl && document.contains(restoreEl)) restoreEl.focus();
+     fokus dibiarkan di body).
+     Dialog non-guard yang terpasang selagi dialog lain masih
+     terpasang adalah dialog pengganti, bukan dialog baru dari
+     halaman: dialog status job menggantikan modal konfirmasi aksi
+     ONU, dan saat render pertamanya elemen terfokus adalah tombol
+     kirim modal lama yang akan lepas (atau body, karena tombol
+     sibuknya nonaktif), jadi mencatatnya membuat fokus jatuh ke
+     body sesudah dialog job ditutup (terbukti live desktop dan
+     mobile putaran 498 pada Detail ONU LOS dengan respons aksi
+     diganti di browser uji, tanpa mengubah data server:
+     activeElement BODY sesudah Close). Dialog pengganti mewarisi
+     elemen pemulih dialog sebelumnya; dialog guard di atas dialog
+     induk tetap mencatat elemen terfokus di dialog induknya,
+     karena menutup guard harus kembali ke dialog induk, bukan ke
+     pemicu halaman. */
+  const [restoreEl] = useState<HTMLElement | null>(() => {
+    if (typeof document === "undefined") return null;
+    if (!guard && mountedModalFrames > 0) return lastModalRestoreEl;
+    const active = document.activeElement instanceof HTMLElement && document.activeElement !== document.body
+      ? document.activeElement : null;
+    if (!guard) lastModalRestoreEl = active;
+    return active;
+  });
+  useEffect(() => {
+    mountedModalFrames += 1;
+    return () => {
+      mountedModalFrames -= 1;
+      if (restoreEl && document.contains(restoreEl)) restoreEl.focus();
+    };
   }, [restoreEl]);
   return (
     <>
@@ -551,14 +655,32 @@ export function ModalFrame({ width = "max-w-[600px]", title, icon, subtitle, onC
               untuk min/max/required) menghalangi pesan galat aplikasi
               berbahasa Indonesia di bawah isian; semua form di shell ini
               memvalidasi sendiri (zod/manual) dan menampilkan galatnya. */}
+          {/* Enter di isian menembak submit form walau tombol
+              aksi nonaktif/sibuk: selagi busy kiriman kedua
+              tidak boleh jalan (job ganda, galat 409
+              menimpa jejak job pertama) (putaran 281). */}
           <form
             noValidate
-            onSubmit={(e) => { e.preventDefault(); onSubmit?.(); }}
+            onSubmit={(e) => { e.preventDefault(); if (!busy) onSubmit?.(); }}
             onChangeCapture={onEdit}
             className="flex min-h-0 flex-1 flex-col"
           >
             {/* Badan lebih teredam dari header+footer supaya form menonjol. */}
-            <div className="min-h-0 flex-1 overflow-y-auto bg-surface px-6 py-5">{children}</div>
+            {/* Isian badan mati selagi sibuk (putaran 287):
+                ketikan perbaikan selama simpan berjalan lama
+                dibuang diam-diam oleh onSuccess yang menutup
+                drawer, seolah perbaikan itu ikut tersimpan.
+                Satu fieldset di rangka bersama menonaktifkan
+                isian dan tombol badan selama busy. */}
+            <div className="min-h-0 flex-1 overflow-y-auto bg-surface px-6 py-5">
+              {/* aria-busy (putaran 330, pola select retensi
+                  Graph Data putaran 328): isian mati selagi
+                  simpan berjalan terbaca terkunci permanen
+                  tanpa penanda sibuknya; tombol Simpan memang
+                  ber-spinner, tetapi fokus keyboard yang
+                  berhenti di isian mati tidak mendengar sebabnya. */}
+              <fieldset disabled={busy} aria-busy={busy || undefined} className="m-0 min-w-0 border-0 p-0">{children}</fieldset>
+            </div>
             {/* HP: footer jadi kolom tombol penuh lebar (target sentuh 48px dari
                 Button) supaya aksi tidak berdesakan di kanan sheet.
                 Selektor keturunan (bukan anak langsung): tombol `extra`
@@ -610,8 +732,16 @@ function useDiscardGuard(dirty: boolean | undefined, onClose: () => void) {
  *  + Coba lagi di footer selagi form dan isiannya tetap utuh. */
 export type SupportErrProps = {
   supportError?: string | null;
-  onRetrySupport?: () => void;
+  /* Promise retry dikembalikan pemanggil supaya pemulihan
+     fokus Try Again footer bisa menunggu selesainya
+     (putaran 522). */
+  onRetrySupport?: () => Promise<unknown> | unknown;
   supportRetryBusy?: boolean;
+  /** Aksi terhalang keadaan (mis. OLT nonaktif, putaran 282):
+   *  tombol aksi mati dan sebabnya tampil apa adanya di kaki
+   *  dialog, bukan awalan "Not supported yet" milik dukungan
+   *  vendor. */
+  blockedReason?: string | null;
 };
 
 export type ShellProps = {
@@ -635,9 +765,15 @@ export type ShellProps = {
   /** Galat query actions atau config-options: ditampilkan di modal
    *  dengan Coba lagi, bukan pilihan kosong tanpa sebab. */
   supportError?: string | null;
-  onRetrySupport?: () => void;
+  /* Promise retry dikembalikan pemanggil supaya pemulihan
+     fokus Try Again footer bisa menunggu selesainya
+     (putaran 522). */
+  onRetrySupport?: () => Promise<unknown> | unknown;
   /** Query dukungan sedang di-refresh: Coba lagi berpola busy. */
   supportRetryBusy?: boolean;
+  /** Aksi terhalang keadaan (mis. OLT nonaktif, putaran 282):
+   *  kirim terblokir dan sebabnya tampil apa adanya. */
+  blockedReason?: string | null;
   /** Tombol aksi memakai gaya bahaya (hapus/factory). */
   danger?: boolean;
   /** Aksi berbahaya tingkat menengah (reboot, disable, resync, pindah PON,
@@ -671,12 +807,12 @@ export type ShellProps = {
 
 export function ModalShell({
   title, icon, subtitle, onClose, onSubmit, action = "Save", busy, error, supported = true, note,
-  supportError, onRetrySupport, supportRetryBusy,
+  supportError, onRetrySupport, supportRetryBusy, blockedReason,
   danger, warn, wide, disabled, disabledReason, closeLabel = "Cancel", busyLabel = "Saving…", dirty, extra, children,
 }: ShellProps) {
   const unsupported = supported === false;
   const supportLoading = supported === null;
-  const supportBlocked = unsupported || supportLoading || !!supportError;
+  const supportBlocked = unsupported || supportLoading || !!supportError || !!blockedReason;
   /* Tombol aksi mati tidak boleh diam (pola DrawerShell putaran 68,
      kini disamakan ke modal ONU): sebab eksplisit dari pemanggil
      menang, sesudah itu keadaan bersih dinyatakan apa adanya. Sebab
@@ -709,7 +845,12 @@ export function ModalShell({
       /* Lebar acuan `.modal-dialog` 600px (760px untuk port ethernet, lihat `wide`). */
       width={wide ? "max-w-[760px]" : "max-w-[600px]"}
       onEdit={() => { if (error) setErrorDismissed(true); }}
-      onSubmit={supportBlocked ? undefined : () => { setErrorDismissed(false); onSubmit?.(); }}
+      /* Tombol aksi mati (busy, dukungan terhalang, atau
+         disabled pemanggil) juga menahan submit form:
+         Enter di isian lama melewati tombol mati itu dan
+         mengirim nilai yang gerbangnya sudah ditolak
+         (putaran 281). */
+      onSubmit={supportBlocked || busy || disabled ? undefined : () => { setErrorDismissed(false); onSubmit?.(); }}
       footer={
         <>
           {/* Umpan balik server dan dukungan hidup di footer yang
@@ -731,13 +872,25 @@ export function ModalShell({
             <span className="flex w-full flex-wrap items-center gap-x-3 gap-y-2 text-left">
               <span className="text-xs text-down" role="alert">{supportError}</span>
               {onRetrySupport && (
-                <Button size="sm" variant="secondary" aria-label="Try again to load action data" onClick={onRetrySupport} busy={supportRetryBusy}>Try Again</Button>
+                /* Try Again yang berhasil melepas galat footer ini
+                   bersama tombol yang terfokus, jadi fokus jatuh
+                   ke body tepat saat data aksi pulih di dialog
+                   yang masih terbuka; helper bersama
+                   memindahkannya ke kontrol aktif pertama dialog
+                   hanya bila fokus sungguh sudah di body
+                   (putaran 522). */
+                <Button size="sm" variant="secondary" aria-label="Try Again to load action data" onClick={(e) => void retryRestoringFocus(onRetrySupport, e.currentTarget.closest('[role="dialog"]'))} busy={supportRetryBusy}>Try Again</Button>
               )}
             </span>
           )}
           {unsupported && (
             <p className="w-full text-left text-xs text-warn" role="status">
               Not supported yet{note ? `: ${note}` : ""}
+            </p>
+          )}
+          {blockedReason && (
+            <p className="w-full text-left text-xs text-warn" role="status">
+              {blockedReason}
             </p>
           )}
           {/* Mobile (<768px): footer jadi kolom, jadi urutan visual harus
@@ -756,7 +909,7 @@ export function ModalShell({
           {onSubmit && (
             <>
               {footerReason && (
-                <span id="modal-disabled-reason" className="mr-auto text-xs text-muted max-md:mb-1 max-md:text-center">
+                <span id="modal-disabled-reason" className="mr-auto text-xs text-muted max-md:mb-1 max-md:text-center md:min-w-0 md:flex-1">
                   {footerReason}
                 </span>
               )}
@@ -825,7 +978,10 @@ export function DrawerShell({
       subtitle={subtitle}
       onClose={requestClose}
       busy={busy}
-      onSubmit={onSubmit}
+      /* Submit form mengikuti keadaan tombol Simpan:
+         Enter tidak boleh melewati Simpan yang mati
+         karena sibuk atau tidak sah (putaran 281). */
+      onSubmit={() => { if (!busy && !disabled) onSubmit(); }}
       footer={
         <>
           {/* Galat server di footer yang selalu terlihat: di dasar
@@ -833,7 +989,7 @@ export function DrawerShell({
               Simpan ditekan dari footer (putaran 124). */}
           {error && <p className="w-full text-left text-xs text-down" role="alert">{error}</p>}
           {footerReason && (
-            <span id="drawer-disabled-reason" className="mr-auto text-xs text-muted max-md:mb-1 max-md:text-center">
+            <span id="drawer-disabled-reason" className="mr-auto text-xs text-muted max-md:mb-1 max-md:text-center md:min-w-0 md:flex-1">
               {footerReason}
             </span>
           )}
@@ -885,10 +1041,30 @@ export function ConfirmShell({
       busy={busy}
       guard={guard}
       width="max-w-[400px]"
-      onSubmit={onConfirm}
+      /* Enter di dialog konfirmasi mengikuti tombol
+         aksinya: konfirmasi yang mati atau sibuk tidak
+         boleh terkirim lewat submit form (putaran 281). */
+      onSubmit={() => { if (!busy && !disabled) onConfirm(); }}
       footer={
         <>
           {error && <p className="w-full text-left text-xs text-down" role="alert">{error}</p>}
+          {/* Sebab tombol aksi mati tampil terlihat di kaki
+              dialog, pola footerReason ModalShell (putaran 300):
+              bentuk lama hanya menaruhnya di title tombol
+              nonaktif yang tak terjangkau sentuh/keyboard dan
+              aria-describedby menunjuk paragraf body yang tidak
+              memuat sebabnya. */}
+          {/* md:flex-1 + min-w-0 (putaran 452): sebab kaki yang
+              panjang membungkus teksnya sendiri, bukan mendorong
+              tombol aksi turun baris di dialog konfirmasi 400px
+              (Cancel/Delete bertumpuk di desktop, tangkapan
+              Delete ALL-ONT). Kelas yang sama di span sebab
+              ModalShell dan DrawerShell. */}
+          {disabled && !busy && disabledReason && (
+            <span id="confirm-disabled-reason" className="mr-auto text-xs text-muted max-md:mb-1 max-md:text-center md:min-w-0 md:flex-1">
+              {disabledReason}
+            </span>
+          )}
           {/* Batal terlihat jelas di samping aksi destruktif: jalan keluar
               tidak boleh hanya silang kecil di pojok. */}
           <Button size="md" variant="secondary" onClick={requestClose} disabled={busy} className="max-md:order-2">
@@ -903,7 +1079,7 @@ export function ConfirmShell({
         </>
       }
     >
-      {body && <p id={disabled && disabledReason ? "confirm-disabled-reason" : undefined} className="text-sm text-muted">{body}</p>}
+      {body && <p className="text-sm text-muted">{body}</p>}
       {children}
     </ModalFrame>
     {discardDialog}
