@@ -233,6 +233,11 @@ chmod 640 "$CONFIG_DIR/config.ini"
 "$PYTHON_BIN" -m venv "$APP_DIR/venv" >> "$LOG_FILE" 2>&1
 "$APP_DIR/venv/bin/pip" install --upgrade pip >> "$LOG_FILE" 2>&1
 "$APP_DIR/venv/bin/pip" install -r "$APP_DIR/backend/requirements.txt" >> "$LOG_FILE" 2>&1
+# venv dibuat root sesudah chown direktori aplikasi di langkah [3], dan umask
+# 027 membuat foldernya 750 root:root. Service berjalan sebagai
+# User=$APP_SYSTEM_USER, jadi tanpa chown ini uvicorn dan worker gagal
+# execute (203/EXEC Permission denied) pada instalasi bersih.
+chown -R "$APP_SYSTEM_USER:$APP_SYSTEM_USER" "$APP_DIR/venv"
 success "Python venv siap"
 
 ( cd "$APP_DIR/backend" && \
